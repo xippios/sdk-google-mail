@@ -220,12 +220,15 @@ def own_address(demo_account: str) -> str:
 
 
 def sweep(account: str) -> int:
-    """Trash every marked message an earlier run left, drafts aside; how many it trashed.
+    """Trash the marked messages earlier runs left, drafts aside; how many it trashed.
 
+    One search finds at most ``SEARCH_MAX_RESULTS`` of them, and the next sweep the rest.
     ``search_messages`` leaves the trash and spam out, and a found message is trashed
     only when its Subject carries ``MARK``: the search's words are no proof.
     """
-    found = tasks.search_messages(account, f'subject:"{MARK}" -in:drafts', max_results=50).data
+    found = tasks.search_messages(
+        account, f'subject:"{MARK}" -in:drafts', max_results=tasks.SEARCH_MAX_RESULTS
+    ).data
     trash = sync(api.messages_trash)
     left = [row.id for row in found if MARK in (row.subject or "")]
     for message_id in left:

@@ -82,8 +82,10 @@ MCP_CAPS: Mapping[str, ResultCap] = {
 }
 """Per-tool result caps, keyed by the task function's name (conventions §8, sdk-core ADR-0038)."""
 
-SEARCH_MAX_RESULTS = 50
-"""The most messages ``search_messages`` reads: 5 + 20 x 50 = 1,005 quota units."""
+SEARCH_MAX_RESULTS = 23
+"""The most messages ``search_messages`` shows: one list and 23 reads, 24 requests and
+5 + 20 x 23 = 465 quota units, about two dozen requests a call (conventions §8; sdk-core
+ADR-0061, decision 8)."""
 # The bound is the task's, so it holds for every caller, Python, MCP and HTTP alike
 # (sdk-core ADR-0001: no logic in an adapter).
 SEARCH_HEADERS = ["From", "Subject", "Date"]
@@ -209,10 +211,10 @@ async def search_messages_async(
 ) -> Result[list[SearchRow]]:
     """Search an account's messages and show each match's sender, subject, date and snippet.
 
-    In the order upstream lists them, at most ``max_results`` messages, 50 at most: a
-    search costs one list call, 5 quota units, and one call per message found, 20 units
-    each, so 50 messages are 1,005 of the 6,000 units an account may spend in a minute,
-    and the bound keeps one search well inside it. ``google_mail_get_message`` reads a
+    In the order upstream lists them, at most ``max_results`` messages, 23 at most: a
+    search sends one list request, 5 quota units, and one request per message found, 20
+    units each, so at most 24 requests in 96 attempts, retries counted, and 465 of the
+    6,000 units an account may spend in a minute. ``google_mail_get_message`` reads a
     message found, by ``id``; ``google_mail_list_messages`` pages through the ids alone.
 
     Args:
@@ -223,16 +225,16 @@ async def search_messages_async(
             ``"is:unread label:work"``.
         label_ids: Label ids every message must carry, e.g. ``["INBOX"]``;
             ``google_mail_list_labels`` lists them.
-        max_results: How many messages to show, from 1 to 50, e.g. ``10``; default 20.
+        max_results: How many messages to show, from 1 to 23, e.g. ``10``; default 20.
 
     Raises:
-        InvalidRequestError: ``max_results`` is below 1 or above 50, before any request.
+        InvalidRequestError: ``max_results`` is below 1 or above 23, before any request.
     """
     if not 1 <= max_results <= SEARCH_MAX_RESULTS:
         raise InvalidRequestError(
-            f"max_results is {max_results}; search_messages reads 1 to "
-            f"{SEARCH_MAX_RESULTS} messages, 5 + 20 quota units each, so narrow q or page "
-            "through the ids with list_messages (over MCP, the tool google_mail_list_messages)",
+            f"max_results is {max_results}; search_messages shows 1 to {SEARCH_MAX_RESULTS} "
+            "messages, each read by a request of its own, so narrow q or page through the "
+            "ids with list_messages (over MCP, the tool google_mail_list_messages)",
             source=SOURCE,
         )
     client = client_for(account)

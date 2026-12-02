@@ -98,10 +98,11 @@ serves one account can pass `--account work` in `args` and declare that account 
 
 The read server's tools are read-only and named `google_mail_<verb>_<noun>`. Results are capped, at
 200 rows or 64 KB unless a tool has a cap of its own, with a note on how to see the rest.
-`google_mail_search_messages` reads at most 50 messages a call (a list and one call per
-message, 5 + 20 quota units each), and `google_mail_get_thread` reads a long thread in
-parts with `start` and `limit`: a cut answer ends with where to resume, or says that the
-message at its start alone passes the cap, which `google_mail_get_message` reads.
+`google_mail_search_messages` shows at most 23 messages a call: one list request, 5 quota
+units, and one request per message, 20 units each, so at most 24 requests and 465 units.
+`google_mail_get_thread` reads a long thread in parts with `start` and `limit`: a cut
+answer ends with where to resume, or says that the message at its start alone passes the
+cap, which `google_mail_get_message` reads.
 `google_mail_get_message` returns a message over the cap as its first 64 KB with a note:
 `include_html=False` leaves the HTML out, and the rest is read in a mail client.
 The server serves every declared account, and every tool but `google_mail_list_accounts`
@@ -164,7 +165,7 @@ exactly tasks.__all__ and tasks_write.__all__. -->
 | `GET gmail/v1/users/{userId}/profile` (`users.getProfile`) | `get_profile(account)` | `google_mail_get_profile` | available; `userId` `me`, the account's own |
 | `GET gmail/v1/users/{userId}/labels` (`users.labels.list`) | `list_labels(account)` | `google_mail_list_labels` | available; the label ids `label_ids` takes |
 | `GET gmail/v1/users/{userId}/messages` (`users.messages.list`) | `list_messages(account, *, q=None, label_ids=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_messages` | available; ids only, one page; `q` in Gmail's search syntax, verbatim; `result_size_estimate` upstream's estimate, `meta.total` `None` |
-| `users.messages.list`, then `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=metadata`) per id | `search_messages(account, q, *, label_ids=None, max_results=20)` | `google_mail_search_messages` | available; From, Subject, Date and snippet per message; `max_results` at most 50 (5 + 20 quota units a message) |
+| `users.messages.list`, then `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=metadata`) per id | `search_messages(account, q, *, label_ids=None, max_results=20)` | `google_mail_search_messages` | available; From, Subject, Date and snippet per message; `max_results` from 1 to 23 (5 quota units for the list, 20 a message) |
 | `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=full`) | `get_message(account, id, *, include_html=False)` | `google_mail_get_message` | available; the decoded view: nine headers, the plain text, the HTML on request, the attachments' metadata (no content) |
 | `GET gmail/v1/users/{userId}/threads/{id}` (`users.threads.get`, `format=full`) | `get_thread(account, id, *, start=0, limit=None)` | `google_mail_get_thread` | available; each message's decoded view, text only; `start` and `limit` read a long thread in parts |
 | `POST gmail/v1/users/{userId}/drafts` (`users.drafts.create`) | `create_draft(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, confirm=False)` | `google_mail_create_draft` (write server) | available; a preview unless `confirm=True`; a reply reads the original's headers (`users.messages.get`, `format=metadata`) |
