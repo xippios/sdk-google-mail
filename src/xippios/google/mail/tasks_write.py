@@ -215,7 +215,10 @@ async def create_draft_async(
     References, and keeps its subject unless given another. Without ``confirm=true``
     nothing is stored: the answer is a preview (``performed`` false) with the headers
     and the body's first 10 lines; call again with ``confirm=true`` to store the draft.
-    10 quota units; a reply reads the original first, 20 more, and so does its preview.
+    10 quota units. A reply reads the original first, 20 units more: its preview sends 1
+    request in 4 attempts, retries counted, and the confirmed call 2 in 5. If the
+    confirmed call fails, ``google_mail_list_messages`` on the read server with
+    ``label_ids=["DRAFT"]`` shows whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -259,7 +262,10 @@ async def delete_draft_async(
 
     The draft is not moved to the trash: it is gone (``drafts.delete``). Without
     ``confirm=true`` nothing is deleted: the answer is a preview (``performed`` false)
-    naming the draft; call again with ``confirm=true`` to delete it. 10 quota units.
+    naming the draft; call again with ``confirm=true`` to delete it. 10 quota units. If
+    the confirmed call fails, ``google_mail_list_messages`` on the read server with
+    ``label_ids=["DRAFT"]``, which lists a draft by its message's id, shows whether it was
+    applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -307,7 +313,10 @@ async def send_message_async(
     References, and keeps its subject unless given another. Without ``confirm=true``
     nothing is sent: the answer is a preview (``performed`` false) with the headers and
     the body's first 10 lines; call again with ``confirm=true`` to send it. 100 quota
-    units; a reply reads the original first, 20 more, and so does its preview.
+    units. A reply reads the original first, 20 units more: its preview sends 1 request in
+    4 attempts, retries counted, and the confirmed call 2 in 5. If the confirmed call
+    fails, ``google_mail_search_messages`` on the read server with ``q="in:sent"`` shows
+    whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -371,7 +380,9 @@ async def modify_message_async(
     (``Label_1``); one label at least, at most 100 to add and 100 to remove. The answer
     is the message with the labels it carries afterwards. Without ``confirm=true``
     nothing changes: the answer is a preview (``performed`` false) naming the message
-    and the labels; call again with ``confirm=true`` to change them. 5 quota units.
+    and the labels; call again with ``confirm=true`` to change them. 5 quota units. If the
+    confirmed call fails, ``google_mail_get_message`` on the read server, by the message's
+    ``label_ids``, shows whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -416,7 +427,8 @@ async def trash_message_async(
     The answer is the message with the labels it carries afterwards, ``TRASH`` among
     them. Without ``confirm=true`` nothing moves: the answer is a preview (``performed``
     false) naming the message; call again with ``confirm=true`` to trash it. 20 quota
-    units.
+    units. If the confirmed call fails, ``google_mail_get_message`` on the read server, by
+    the message's ``label_ids``, shows whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
