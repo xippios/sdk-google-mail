@@ -26,10 +26,10 @@ message.
 from collections.abc import Mapping
 from typing import Any
 
-from xippios.core import InvalidRequestError, Result, ResultCap, ResultMeta, list_task, sync
+from xippios.core import Result, ResultCap, ResultMeta, list_task, sync
 
 from xippios.google.mail import api
-from xippios.google.mail._client import SOURCE, TENANTS, client_for
+from xippios.google.mail._client import SOURCE, TENANTS, client_for, refused
 from xippios.google.mail._decode import decode_message, header_value
 from xippios.google.mail.api.get_profile import ENDPOINT as GET_PROFILE
 from xippios.google.mail.api.labels_list import ENDPOINT as LABELS_LIST
@@ -82,8 +82,10 @@ MCP_CAPS: Mapping[str, ResultCap] = {
 }
 """Per-tool result caps, keyed by the task function's name (conventions §8, sdk-core ADR-0038)."""
 
-SEARCH_MAX_RESULTS = 50
-"""The most messages ``search_messages`` reads: 5 + 20 x 50 = 1,005 quota units."""
+SEARCH_MAX_RESULTS = 23
+"""The most messages ``search_messages`` shows: one list and 23 reads, 24 requests and
+5 + 20 x 23 = 465 quota units, about two dozen requests a call (conventions §8; sdk-core
+ADR-0061, decision 8)."""
 # The bound is the task's, so it holds for every caller, Python, MCP and HTTP alike
 # (sdk-core ADR-0001: no logic in an adapter).
 SEARCH_HEADERS = ["From", "Subject", "Date"]
@@ -209,10 +211,10 @@ async def search_messages_async(
 ) -> Result[list[SearchRow]]:
     """Search an account's messages and show each match's sender, subject, date and snippet.
 
-    In the order upstream lists them, at most ``max_results`` messages, 50 at most: a
-    search costs one list call, 5 quota units, and one call per message found, 20 units
-    each, so 50 messages are 1,005 of the 6,000 units an account may spend in a minute,
-    and the bound keeps one search well inside it. ``google_mail_get_message`` reads a
+    In the order upstream lists them, at most ``max_results`` messages, 23 at most: a
+    search sends one list request, 5 quota units, and one request per message found, 20
+    units each, so at most 24 requests in 96 attempts, retries counted, and 465 of the
+    6,000 units an account may spend in a minute. ``google_mail_get_message`` reads a
     message found, by ``id``; ``google_mail_list_messages`` pages through the ids alone.
 
     Args:
@@ -223,17 +225,16 @@ async def search_messages_async(
             ``"is:unread label:work"``.
         label_ids: Label ids every message must carry, e.g. ``["INBOX"]``;
             ``google_mail_list_labels`` lists them.
-        max_results: How many messages to show, from 1 to 50, e.g. ``10``; default 20.
+        max_results: How many messages to show, from 1 to 23, e.g. ``10``; default 20.
 
     Raises:
-        InvalidRequestError: ``max_results`` is below 1 or above 50, before any request.
+        InvalidRequestError: ``max_results`` is below 1 or above 23, before any request.
     """
     if not 1 <= max_results <= SEARCH_MAX_RESULTS:
-        raise InvalidRequestError(
-            f"max_results is {max_results}; search_messages reads 1 to "
-            f"{SEARCH_MAX_RESULTS} messages, 5 + 20 quota units each, so narrow q or page "
-            "through the ids with list_messages (over MCP, the tool google_mail_list_messages)",
-            source=SOURCE,
+        raise refused(
+            f"max_results is {max_results}; search_messages shows 1 to {SEARCH_MAX_RESULTS} "
+            "messages, each read by a request of its own, so narrow q or page through the "
+            "ids with list_messages (over MCP, the tool google_mail_list_messages)"
         )
     client = client_for(account)
     found = await api.messages_list(client, q=q, label_ids=label_ids, max_results=max_results)
@@ -265,7 +266,7 @@ search_messages = sync(search_messages_async)
 
 
 async def get_message_async(
-    account: str, message_id: str, *, include_html: bool = False
+    account: str, id: str, *, include_html: bool = False
 ) -> Result[DecodedMessage]:
     """Read one message of an account: its headers, its text and its attachments' names.
 
@@ -278,13 +279,13 @@ async def get_message_async(
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
             ``google_mail_list_accounts`` lists them.
-        message_id: The message's ``id``, e.g. ``"19a0b0c0d0e0f001"``, from
+        id: The message's ``id``, e.g. ``"19a0b0c0d0e0f001"``, from
             ``google_mail_list_messages`` or ``google_mail_search_messages``.
         include_html: ``True`` returns the HTML version in ``html`` as well, for a
             message whose plain text is missing or poor; it makes the answer longer.
     """
-    message = await api.messages_get(client_for(account), message_id, format="full")
-    sent = {"id": message_id, "format": "full", "include_html": include_html}
+    message = await api.messages_get(client_for(account), id, format="full")
+    sent = {"id": id, "format": "full", "include_html": include_html}
     return Result(
         data=decode_message(message, endpoint=MESSAGES_GET, include_html=include_html),
         meta=_meta(account, MESSAGES_GET, sent),
@@ -295,7 +296,7 @@ get_message = sync(get_message_async)
 
 
 async def get_thread_async(
-    account: str, thread_id: str, *, start: int = 0, limit: int | None = None
+    account: str, id: str, *, start: int = 0, limit: int | None = None
 ) -> Result[list[DecodedMessage]]:
     """Read a conversation of an account: its messages, in upstream's order, as text.
 
@@ -307,7 +308,7 @@ async def get_thread_async(
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
             ``google_mail_list_accounts`` lists them.
-        thread_id: The thread's id, a message's ``thread_id``, e.g.
+        id: The thread's ``id``, a message's ``thread_id``, e.g.
             ``"19a0b0c0d0e0f001"``.
         start: The first message to show, counted from 0 in the thread's order; e.g.
             ``0`` or ``5``.
@@ -319,17 +320,15 @@ async def get_thread_async(
             request.
     """
     if start < 0:
-        raise InvalidRequestError(f"start is {start}; it counts messages from 0", source=SOURCE)
+        raise refused(f"start is {start}; it counts messages from 0")
     if limit is not None and limit < 1:
-        raise InvalidRequestError(
-            f"limit is {limit}; show at least 1 message, or omit it", source=SOURCE
-        )
-    thread = await api.threads_get(client_for(account), thread_id, format="full")
+        raise refused(f"limit is {limit}; show at least 1 message, or omit it")
+    thread = await api.threads_get(client_for(account), id, format="full")
     end = None if limit is None else start + limit
     views = [
         decode_message(message, endpoint=THREADS_GET) for message in thread.messages[start:end]
     ]
-    sent = {"id": thread_id, "format": "full", "start": start, "limit": limit}
+    sent = {"id": id, "format": "full", "start": start, "limit": limit}
     return Result(data=views, meta=_meta(account, THREADS_GET, sent))
 
 

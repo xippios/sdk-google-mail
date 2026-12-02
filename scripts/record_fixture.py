@@ -17,25 +17,25 @@ With ``R`` for ``direnv exec . uv run scripts/record_fixture.py``::
     R list_messages query q=newer_than:1y
     R list_messages label label_ids=INBOX
     R search_messages ok q=newer_than:1y max_results=2
-    R get_message ok message_id=<a message id>
-    R get_thread ok thread_id=<its thread id>
+    R get_message ok id=<a message id>
+    R get_thread ok id=<its thread id>
 
 and, under demo's write grant (``gmail.modify``), in this order::
 
     R oauth2_token write
     R create_draft ok subject="xippios-live draft" body=<text> confirm=true
-    R delete_draft ok draft_id=<the id create_draft/ok.json answered> confirm=true
+    R delete_draft ok id=<the id create_draft/ok.json answered> confirm=true
     R send_message ok subject="xippios-live send" body=<text> confirm=true
     R create_draft reply subject="xippios-live reply" body=<text> in_reply_to_message_id=<the
       id send_message/ok.json answered>
-    R trash_message ok message_id=<that id> confirm=true
-    R modify_message ok message_id=<that id> add_label_ids=STARRED remove_label_ids=UNREAD
+    R trash_message ok id=<that id> confirm=true
+    R modify_message ok id=<that id> add_label_ids=STARRED remove_label_ids=UNREAD
       confirm=true
 
 ``<operation>`` names the wrapper the fixture belongs to, the directory of conventions
 §10: the fixture lands at ``tests/fixtures/<operation>/<case>.json``. A read task's name
 in its place (``TASKS``) records through the task itself: ``key=value`` arguments are the
-task's own parameters (``q``, ``max_results``, ``message_id``; a list parameter such as
+task's own parameters (``q``, ``max_results``, ``id``; a list parameter such as
 ``label_ids`` repeated, a flag ``true`` or ``false``), the account is demo, and every
 Gmail exchange the task makes is written under the task's name (conventions §10: a
 fixture recorded through a task lives under the task's name), the first as
@@ -667,7 +667,7 @@ def prepare_write(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         arguments = {**arguments, "to": [own]}
         self_only(arguments, own)
     elif name in MARKED_MESSAGES:
-        marked = sync(is_marked_async)(arguments["message_id"])
+        marked = sync(is_marked_async)(arguments["id"])
         print("checked: GET the message's Subject (20 quota units)")  # noqa: T201
         if not marked:
             raise ValueError(f"the message's subject carries no {MARK}")

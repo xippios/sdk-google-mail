@@ -51,7 +51,7 @@ from xippios.core.testing import (
 )
 
 from xippios.google.mail import tasks, tasks_write
-from xippios.google.mail._client import DEMO, SOURCE
+from xippios.google.mail._client import DEMO, SOURCE, client_for
 from xippios.google.mail._compose import (
     POLICY,
     PREVIEW_LINES,
@@ -141,6 +141,49 @@ def test_every_write_task_documents_its_parameters_and_the_confirm_rule(
     assert re.search(r"quota\s+units", doc), "what a call costs"
     for parameter in inspect.signature(task).parameters:
         assert re.search(rf"^\s+{parameter}:", doc, re.MULTILINE), parameter
+
+
+def description(task: Callable[..., Any]) -> str:
+    """What an agent reads of a write tool: the docstring before ``Args:``, in one line."""
+    return " ".join((inspect.getdoc(task) or "").split("Args:")[0].split())
+
+
+CHECKING_READS = {
+    "create_draft": ("google_mail_list_messages", 'label_ids=["DRAFT"]'),
+    "delete_draft": ("google_mail_list_messages", 'label_ids=["DRAFT"]'),
+    "send_message": ("google_mail_search_messages", 'q="in:sent"'),
+    "modify_message": ("google_mail_get_message", "label_ids"),
+    "trash_message": ("google_mail_get_message", "label_ids"),
+}
+"""The read tool that shows whether a failed write was applied, and what it is asked with."""
+
+
+@pytest.mark.parametrize("task", WRITE_TASKS.values(), ids=WRITE_TASKS.keys())
+def test_every_write_task_names_the_read_that_shows_whether_it_was_applied(
+    task: Callable[..., Any],
+) -> None:
+    """Conventions §6, https://github.com/xippios/sdk-core/issues/480. The tool is the read
+    server's, since no write tool reads."""
+    text = description(task)
+    tool, asked = CHECKING_READS[task.__name__]
+    assert tool in {tool_name(SOURCE, getattr(tasks, name)) for name in tasks.__all__}
+    assert re.search(
+        rf"If the confirmed call fails, ``{tool}`` on the read server.*?``{re.escape(asked)}``"
+        r".*? shows whether it was applied",
+        text,
+    ), text
+    assert len(text) < 1000, "an agent reads the whole description"
+
+
+@pytest.mark.parametrize("name", ["create_draft", "send_message"])
+def test_a_composing_task_states_the_most_a_reply_sends(name: str) -> None:
+    """A reply's preview reads the original, at the client's attempts; confirmed, the write
+    follows, which is sent once (conventions §6, §8)."""
+    attempts = client_for(DEMO).config.retry.max_attempts
+    assert (
+        f"its preview sends 1 request in {attempts} attempts, retries counted, and the "
+        f"confirmed call 2 in {attempts + 1}"
+    ) in description(WRITE_TASKS[name])
 
 
 @pytest.mark.parametrize("task", WRITE_TASKS.values(), ids=WRITE_TASKS.keys())
@@ -304,7 +347,7 @@ def test_a_reply_takes_the_original_s_thread_ids_and_subject() -> None:
         ([3], r"^to: each item is an address"),
         (
             ["j@münchen.example"],
-            r"^to: the domain must be ASCII; IDNA encoding is not applied in 0\.1\.0$",
+            r"^to: the domain must be ASCII; the package applies no IDNA encoding\. Nothing",
         ),
         (["Jürgen <j@münchen.example>"], r"^to: the domain must be ASCII"),
     ],
@@ -312,6 +355,7 @@ def test_a_reply_takes_the_original_s_thread_ids_and_subject() -> None:
 def test_addresses_are_refused_by_name_never_by_value(values: Any, message: str) -> None:
     with pytest.raises(InvalidRequestError, match=message) as info:
         addresses("to", values, required=True)
+    assert info.value.message.endswith(". Nothing was sent.")
     assert "eve@" not in info.value.message
     assert "münchen" not in info.value.message
 
@@ -324,8 +368,16 @@ def test_a_non_ascii_display_name_with_an_ascii_domain_is_accepted() -> None:
 # Previews: nothing sent --------------------------------------------------------------
 
 PREVIEWS: dict[str, tuple[Callable[..., Any], tuple[Any, ...], dict[str, Any]]] = {
-    "create_draft": (tasks_write.create_draft, (DEMO, [OWN], f"{MARK} draft", BODY), {}),
-    "send_message": (tasks_write.send_message, (DEMO, [OWN], f"{MARK} send", BODY), {}),
+    "create_draft": (
+        tasks_write.create_draft,
+        (DEMO,),
+        {"to": [OWN], "subject": f"{MARK} draft", "body": BODY},
+    ),
+    "send_message": (
+        tasks_write.send_message,
+        (DEMO,),
+        {"to": [OWN], "subject": f"{MARK} send", "body": BODY},
+    ),
     "delete_draft": (tasks_write.delete_draft, (DEMO, "r-1234567890123456789"), {}),
     "modify_message": (
         tasks_write.modify_message,
@@ -365,9 +417,9 @@ def test_a_message_s_preview_shows_its_headers_and_first_lines(
     body = "\n".join(f"line {n}" for n in range(1, 13))
     result = tasks_write.send_message(
         DEMO,
-        ["Jürgen <juergen@example.com>"],
-        f"Grüße {MARK}",
-        body,
+        to=["Jürgen <juergen@example.com>"],
+        subject=f"Grüße {MARK}",
+        body=body,
         cc=["carol@example.com"],
         bcc=["dave@example.com"],
     )
@@ -457,7 +509,7 @@ async def test_a_preview_over_mcp_sends_nothing(respx_mock: respx.MockRouter) ->
     off = await mcp_call(
         write_server,
         "google_mail_trash_message",
-        {"account": DEMO, "message_id": "m1", "confirm": "false"},
+        {"account": DEMO, "id": "m1", "confirm": "false"},
     )
     assert off["data"]["performed"] is False
     assert not respx_mock.calls
@@ -472,18 +524,24 @@ W: Any = tasks_write
 @pytest.mark.parametrize(
     ("call", "message"),
     [
-        (lambda: W.send_message("work", [OWN], "s", "b"), r"^unknown tenant 'work'"),
-        (lambda: W.delete_draft("work", "r-1"), r"^unknown tenant 'work'"),
-        (lambda: W.send_message(DEMO, OWN, "s", "b"), r"^to takes a list"),
-        (lambda: W.create_draft(DEMO, [OWN], "a\nBcc: x", "b"), r"^subject holds no"),
-        (lambda: W.create_draft(DEMO, [OWN], "s", 3), r"^body is the message's"),
+        (lambda: W.send_message(DEMO, to=OWN, subject="s", body="b"), r"^to takes a list"),
         (
-            lambda: W.send_message(DEMO, [OWN], "s", "b", cc=["a@example.com, b@x.org"]),
+            lambda: W.create_draft(DEMO, to=[OWN], subject="a\nBcc: x", body="b"),
+            r"^subject holds no",
+        ),
+        (lambda: W.create_draft(DEMO, to=[OWN], subject=3, body="b"), r"^subject is text, e\.g\. "),
+        (lambda: W.create_draft(DEMO, to=[OWN], subject="s", body=3), r"^body is the message's"),
+        (
+            lambda: W.send_message(
+                DEMO, to=[OWN], subject="s", body="b", cc=["a@example.com, b@x.org"]
+            ),
             r"^cc: each item is one address",
         ),
         (
-            lambda: W.send_message(DEMO, [OWN], "s", "b", in_reply_to_message_id=""),
-            r"^in_reply_to_message_id is an id",
+            lambda: W.send_message(
+                DEMO, to=[OWN], subject="s", body="b", in_reply_to_message_id=""
+            ),
+            r"^in_reply_to_message_id is a message's id, e\.g\. ",
         ),
         (lambda: W.modify_message(DEMO, "m1"), r"both empty; name one label"),
         (
@@ -491,17 +549,40 @@ W: Any = tasks_write
             r"^add_label_ids takes a list of label ids",
         ),
         (
+            lambda: W.modify_message(DEMO, "m1", remove_label_ids=["UNREAD", ""]),
+            r"^remove_label_ids: each item is a label id",
+        ),
+        (
             lambda: W.modify_message(DEMO, "m1", remove_label_ids=["x"] * 101),
             r"^remove_label_ids holds 101 labels; upstream takes 100 at most",
         ),
-        (lambda: W.trash_message(DEMO, " "), r"^message_id is an id"),
-        (lambda: W.delete_draft(DEMO, "", confirm=True), r"^draft_id is an id"),
+        (lambda: W.trash_message(DEMO, " "), r"^id is a message's id, e\.g\. "),
+        (lambda: W.delete_draft(DEMO, "", confirm=True), r"^id is a draft's id, e\.g\. "),
     ],
 )
 def test_a_bad_argument_is_refused_before_any_request(
     respx_mock: respx.MockRouter, call: Callable[[], Any], message: str
 ) -> None:
-    with pytest.raises(InvalidRequestError, match=message):
+    with pytest.raises(InvalidRequestError, match=message) as info:
+        call()
+    assert info.value.message.endswith(". Nothing was sent.")
+    assert info.value.source == SOURCE
+    assert not respx_mock.calls
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: W.send_message("work", to=[OWN], subject="s", body="b"),
+        lambda: W.delete_draft("work", "r-1"),
+    ],
+    ids=["composing", "by id"],
+)
+def test_an_undeclared_account_is_refused_before_any_request(
+    respx_mock: respx.MockRouter, call: Callable[[], Any]
+) -> None:
+    """The registry's refusal, which is core's and worded there."""
+    with pytest.raises(InvalidRequestError, match=r"^unknown tenant 'work'"):
         call()
     assert not respx_mock.calls
 
@@ -514,7 +595,7 @@ def test_create_draft_stores_the_message_as_a_draft(replay_fixture: ReplayFixtur
     route = replay_fixture("create_draft", "ok")
     expected = answer("create_draft", "ok")
     subject = f"{MARK} draft"
-    result = tasks_write.create_draft(DEMO, [OWN], subject, BODY, confirm=True)
+    result = tasks_write.create_draft(DEMO, to=[OWN], subject=subject, body=BODY, confirm=True)
     draft = result.data
     assert isinstance(draft, Draft)
     assert draft.id == expected["id"]
@@ -566,7 +647,7 @@ async def test_delete_draft_over_mcp(replay_fixture: ReplayFixture) -> None:
     payload = await mcp_call(
         write_server,
         "google_mail_delete_draft",
-        {"account": DEMO, "draft_id": draft_id, "confirm": True},
+        {"account": DEMO, "id": draft_id, "confirm": True},
     )
     assert payload["data"] == {"performed": True, "id": draft_id}
 
@@ -576,7 +657,7 @@ def test_send_message_sends_it(replay_fixture: ReplayFixture) -> None:
     route = replay_fixture("send_message", "ok")
     expected = answer("send_message", "ok")
     subject = f"{MARK} send"
-    result = tasks_write.send_message(DEMO, [OWN], subject, BODY, confirm=True)
+    result = tasks_write.send_message(DEMO, to=[OWN], subject=subject, body=BODY, confirm=True)
     sent_message = result.data
     assert isinstance(sent_message, Message)
     assert (sent_message.id, sent_message.thread_id) == (expected["id"], expected["threadId"])
@@ -622,7 +703,7 @@ async def test_trash_message_over_mcp(replay_fixture: ReplayFixture) -> None:
     payload = await mcp_call(
         write_server,
         "google_mail_trash_message",
-        {"account": DEMO, "message_id": message_id, "confirm": True},
+        {"account": DEMO, "id": message_id, "confirm": True},
     )
     assert "TRASH" in payload["data"]["label_ids"]
 
@@ -661,7 +742,7 @@ async def test_modify_message_over_mcp(replay_fixture: ReplayFixture) -> None:
         "google_mail_modify_message",
         {
             "account": DEMO,
-            "message_id": message_id,
+            "id": message_id,
             "add_label_ids": ["STARRED"],
             "remove_label_ids": ["UNREAD"],
             "confirm": True,
@@ -690,7 +771,7 @@ async def test_a_write_under_the_read_grant_tells_the_agent_to_re_consent(
     text = await mcp_call_text(
         write_server,
         "google_mail_modify_message",
-        {"account": DEMO, "message_id": message_id, "add_label_ids": ["STARRED"], "confirm": True},
+        {"account": DEMO, "id": message_id, "add_label_ids": ["STARRED"], "confirm": True},
     )
     assert text == (
         f"error: AuthError: POST /gmail/v1/users/me/messages/{message_id}/modify answered "
@@ -713,7 +794,9 @@ def test_a_reply_s_preview_reads_the_original_once(replay_fixture: ReplayFixture
     route = replay_fixture("create_draft", "reply")
     original = answer("create_draft", "reply")
     headers = original_headers()
-    result = tasks_write.create_draft(DEMO, [OWN], "", BODY, in_reply_to_message_id=original["id"])
+    result = tasks_write.create_draft(
+        DEMO, to=[OWN], subject="", body=BODY, in_reply_to_message_id=original["id"]
+    )
     preview = result.data
     assert isinstance(preview, ComposePreview)
     assert preview.thread_id == original["threadId"]
@@ -750,7 +833,12 @@ def test_a_confirmed_reply_joins_the_thread(replay_fixture: ReplayFixture) -> No
     original = answer("create_draft", "reply")
     headers = original_headers()
     tasks_write.create_draft(
-        DEMO, [OWN], "", BODY, in_reply_to_message_id=original["id"], confirm=True
+        DEMO,
+        to=[OWN],
+        subject="",
+        body=BODY,
+        in_reply_to_message_id=original["id"],
+        confirm=True,
     )
     sent = sent_bodies(created)[-1]
     assert sent["message"]["threadId"] == original["threadId"]

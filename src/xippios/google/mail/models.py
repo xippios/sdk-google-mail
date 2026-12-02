@@ -9,8 +9,9 @@ MCP and over HTTP alike. Types follow the schemas of ``docs/upstream/discovery.j
 ``historyId``, stays the string it is; ``internalDate``, a timestamp upstream sends as
 a string of epoch milliseconds, is parsed to an aware UTC ``datetime``
 (``EpochMillis``), since conventions §3 types dates and times. A documented value set is
-a ``StrEnum`` written here (``LabelType``), since the package packages no list. A field
-the schema has and an answer may leave out is ``None`` by default, a list ``[]``.
+a ``StrEnum`` written here (``LabelType``), since the package packages no list, and
+``tests/test_tasks.py`` holds each against the document (sdk-core ADR-0061, decision 12). A
+field the schema has and an answer may leave out is ``None`` by default, a list ``[]``.
 
 Three kinds of model live here. The models of the endpoint wrappers are faithful
 (sdk-core ADR-0028): ``Label``, ``ListLabelsResponse``, ``MessageRef``, ``ListMessagesResponse``,
@@ -464,8 +465,8 @@ class Attachment(UpstreamModel):
     """An attachment of a ``DecodedMessage``, its metadata only and never its content.
 
     A part of the MIME tree that carries a ``filename`` or whose body is held as an
-    attachment (``body.attachmentId``); ``messages.attachments.get`` would fetch its
-    content, which 0.1.0 serves over no tool.
+    attachment (``body.attachmentId``). ``messages.attachments.get`` answers its content,
+    which no task returns (https://github.com/xippios/sdk-google-mail/issues/7).
 
     Attributes:
         part_id: The part's ``partId``.

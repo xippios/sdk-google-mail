@@ -4,4 +4,4 @@ The decisions of this repository, one line per record, written by `scripts/adr_i
 from the headers of the records in `docs/adr/`. A record changes, and this file follows
 when the script runs again.
 
-No record yet.
+- [ADR-0001](adr/0001-scope-sets-consent-decoded-view-and-loopback.md): Two scope sets, one consent per account, the decoded view and servers on loopback · Accepted · 2026-12-02

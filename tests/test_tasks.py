@@ -2,15 +2,19 @@
 
 Every Gmail exchange replays the refresh first: ``oauth2_token/ok`` answers the token
 request ``RefreshTokenAuth`` sends ahead of the call, the API fixture the call itself.
+The last tests hold the value sets written by hand against the discovery document.
 """
 
+import importlib
 import inspect
 import json
+import pkgutil
 import typing
 from collections.abc import Callable
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import pytest
@@ -24,11 +28,12 @@ from xippios.core.testing import (
     fixture_path,
     load_fixture,
     mcp_call,
+    mcp_call_text,
     response_from_fixture,
     sent_urls,
 )
 
-from xippios.google.mail import tasks
+from xippios.google.mail import api, models, tasks
 from xippios.google.mail._auth import SCOPE_SETS, TOKEN_URL, RefreshTokenAuth
 from xippios.google.mail._client import (
     DAILY_LIMIT_WAIT,
@@ -41,8 +46,15 @@ from xippios.google.mail._client import (
     quota_spent,
     refresh_auth,
 )
+from xippios.google.mail.api.messages_get import MessageFormat
+from xippios.google.mail.api.threads_get import ThreadFormat
 from xippios.google.mail.mcp import server
-from xippios.google.mail.models import Profile
+from xippios.google.mail.models import (
+    LabelListVisibility,
+    LabelType,
+    MessageListVisibility,
+    Profile,
+)
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 TENANT_LIST = "list_accounts"
@@ -272,10 +284,16 @@ def documented(status: int, reason: str, message: str) -> httpx.Response:
     NOT RECORDED: composed from the page, a sample's ``reason``, or a row of its table of
     status codes where it shows no sample (the 429, the 404), in the samples' ``error``
     shape, which the recorded refusals share (conventions §10, kind 2). ``classify`` reads
-    the ``reason`` of a 401 or 403 alone, ``quota_spent`` that of a 403; neither reads
-    ``message``.
+    the ``reason`` of a 400, 401 or 403 and the ``message`` of a 400 alone, ``quota_spent``
+    the ``reason`` of a 403.
     """
-    body = {"error": {"errors": [{"reason": reason, "message": message}], "code": status}}
+    body = {
+        "error": {
+            "code": status,
+            "errors": [{"reason": reason, "message": message}],
+            "message": message,
+        }
+    }
     return httpx.Response(status, json=body, request=httpx.Request("GET", PROFILE_URL))
 
 
@@ -309,6 +327,59 @@ def test_a_spent_limit_is_a_rate_limit_error(reason: str, wait: float) -> None:
     assert error.message.startswith(f"GET /gmail/v1/users/me/profile answered HTTP 403 {reason}")
 
 
+SORTING = (
+    "Sorting is not supported for queries with fullText terms. Results are always in "
+    "descending relevance order."
+)
+"""The ``message`` of the sample for ``badRequest`` in ``docs/upstream/pages/handle-errors.md``."""
+
+
+def test_a_documented_400_is_an_invalid_request_with_upstream_s_message() -> None:
+    """The page: "These errors mean that the request has an error", and "To fix this error,
+    check the ``message`` field and adjust your code accordingly"."""
+    error = classify(documented(400, "badRequest", SORTING), auth=refresh_auth(DEMO))
+    assert isinstance(error, InvalidRequestError)
+    assert error.source == SOURCE
+    assert error.message == (
+        f"GET /gmail/v1/users/me/profile answered HTTP 400 badRequest: {SORTING}"
+    )
+
+
+def test_a_400_of_another_reason_is_an_invalid_request_too() -> None:
+    """The page's list of reasons "isn't exhaustive", so the shape decides, not the reason.
+
+    NOT RECORDED as such: the recorded 403 refusal served at the status 400 (conventions
+    §10, kind 4).
+    """
+    fixture = recorded("messages_modify", "insufficient_permissions")
+    request = httpx.Request(fixture.request.method, fixture.request.url)
+    error = classify(httpx.Response(400, text=fixture.response.body, request=request))
+    assert isinstance(error, InvalidRequestError)
+    said = json.loads(fixture.response.body)["error"]["message"]
+    assert error.message.endswith(f" answered HTTP 400 insufficientPermissions: {said}")
+
+
+@pytest.mark.anyio
+async def test_a_documented_400_reaches_an_agent_and_is_sent_once(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    replay_fixture("oauth2_token", "ok")
+    sample = documented(400, "badRequest", SORTING)
+    route = respx_mock.get(PROFILE_URL).respond(400, json=json.loads(sample.content))
+    text = await mcp_call_text(server, "google_mail_get_profile", {"account": DEMO})
+    assert text == (
+        "error: InvalidRequestError: GET /gmail/v1/users/me/profile answered HTTP 400 "
+        f"badRequest: {SORTING}"
+    )
+    assert route.call_count == 1, "a refusal of the request as given is never retried"
+
+
+def another_400(body: str) -> httpx.Response:
+    """NOT RECORDED: a 400 whose ``body`` has no shape upstream documents or was seen to
+    send, for core to map (conventions §10, kind 5)."""
+    return httpx.Response(400, text=body, request=httpx.Request("GET", PROFILE_URL))
+
+
 def test_the_domain_policy_is_an_auth_error() -> None:
     sample = documented(403, "domainPolicy", "The domain administrators have disabled Gmail apps.")
     error = classify(sample, auth=refresh_auth(DEMO))
@@ -326,13 +397,31 @@ def test_the_domain_policy_is_an_auth_error() -> None:
         documented(404, "notFound", "Not Found"),
         documented(500, "backendError", "Backend Error"),
         httpx.Response(200, json={}, request=httpx.Request("GET", PROFILE_URL)),
+        another_400("<html>Bad Request</html>"),
+        another_400("{}"),
+        another_400('{"error": {"errors": [{"reason": "badRequest"}], "code": 400}}'),
+        another_400('{"error": {"errors": [{"reason": "badRequest"}], "message": " "}}'),
+        another_400('{"error": {"message": "Bad Request", "code": 400}}'),
     ],
-    ids=["429", "403-other", "401-other", "404", "500", "200"],
+    ids=[
+        "429",
+        "403-other",
+        "401-other",
+        "404",
+        "500",
+        "200",
+        "400-text",
+        "400-empty",
+        "400-no-message",
+        "400-blank-message",
+        "400-no-reason",
+    ],
 )
 def test_everything_else_is_core_s_mapping(response: httpx.Response) -> None:
-    """NOT RECORDED, all six: the recorded 403 and 401 refusals, each with a reason
+    """NOT RECORDED, all eleven: the recorded 403 and 401 refusals, each with a reason
     ``classify`` does not name (kind 4), the page's 429, 404 and 500 (kind 2), and a 200
-    ``{}`` of no shape upstream sends (conventions §10, kind 5). Each is core's to map."""
+    ``{}`` and five 400s of no shape upstream sends (conventions §10, kind 5). Each is
+    core's to map."""
     assert classify(response, auth=refresh_auth(DEMO)) is None
 
 
@@ -385,3 +474,59 @@ def test_the_recorded_refusal_is_f19_s_shape() -> None:
     challenge = dict(fixture.response.headers)["www-authenticate"]
     assert 'error="insufficient_scope"' in challenge
     assert "https://www.googleapis.com/auth/gmail.modify" in challenge
+
+
+# The value sets written by hand, held against the snapshot -----------------------------
+
+DISCOVERY = json.loads(
+    (Path(__file__).resolve().parents[1] / "docs/upstream/discovery.json").read_text("utf-8")
+)
+LABEL = DISCOVERY["schemas"]["Label"]["properties"]
+USERS = DISCOVERY["resources"]["users"]["resources"]
+VALUE_SETS: dict[str, tuple[list[str], dict[str, Any], set[str]]] = {
+    "LabelType": ([*LabelType], LABEL["type"], set()),
+    "LabelListVisibility": ([*LabelListVisibility], LABEL["labelListVisibility"], set()),
+    "MessageListVisibility": ([*MessageListVisibility], LABEL["messageListVisibility"], set()),
+    # raw is left out: no task reads a message as its RFC 2822 text
+    # (https://github.com/xippios/sdk-google-mail/issues/27).
+    "MessageFormat": (
+        [*typing.get_args(MessageFormat)],
+        USERS["messages"]["methods"]["get"]["parameters"]["format"],
+        {"raw"},
+    ),
+    "ThreadFormat": (
+        [*typing.get_args(ThreadFormat)],
+        USERS["threads"]["methods"]["get"]["parameters"]["format"],
+        set(),
+    ),
+}
+"""Each value set written by hand: its values, upstream's property or parameter in
+``docs/upstream/discovery.json``, and upstream's values that the package leaves out."""
+
+
+@pytest.mark.parametrize(
+    ("values", "documented_as", "left_out"), VALUE_SETS.values(), ids=VALUE_SETS
+)
+def test_a_value_set_written_by_hand_is_upstream_s(
+    values: list[str], documented_as: dict[str, Any], left_out: set[str]
+) -> None:
+    """In upstream's order, so that a refresh of the snapshot that adds, drops or renames a
+    value fails here (sdk-core ADR-0061, decision 12)."""
+    assert left_out <= set(documented_as["enum"]), "a value left out is one of upstream's"
+    assert values == [value for value in documented_as["enum"] if value not in left_out]
+
+
+def test_every_value_set_written_by_hand_is_held() -> None:
+    """The enumerations of ``models.py`` and the ``Literal`` types of the wrappers' modules."""
+    enumerations = {
+        name
+        for name, value in vars(models).items()
+        if isinstance(value, type) and issubclass(value, StrEnum) and value is not StrEnum
+    }
+    literals = {
+        name
+        for module in pkgutil.iter_modules(api.__path__, f"{api.__name__}.")
+        for name, value in vars(importlib.import_module(module.name)).items()
+        if typing.get_origin(value) is Literal
+    }
+    assert enumerations | literals == set(VALUE_SETS)

@@ -17,12 +17,13 @@ never written down; ``self_addressed`` refuses, before any write, a To, Cc or Bc
 than that address or a Subject without ``MARK``, ``xippios-live``. Each sequence sweeps
 first: the marked messages an earlier run left outside the trash are trashed, drafts
 aside (``sweep``; a leftover draft is not reachable by its draft id without
-``drafts.list``, which 0.1.0 does not wrap). Then it
-creates, reads back with ``get_message`` and deletes the draft or trashes the message
-through the task, and in a ``finally`` through the wrapper should an assertion fail
-first. The draft sequence previews, creates, reads back and deletes one draft; the
-message sequence sends one message, reads it back, previews a reply to it (the
-original's metadata read), stars and unstars it with two modifies and trashes it.
+``drafts.list``, which the package does not wrap,
+https://github.com/xippios/sdk-google-mail/issues/7). Then it creates, reads back with
+``get_message`` and deletes the draft or trashes the message through the task, and in a
+``finally`` through the wrapper should an assertion fail first. The draft sequence
+previews, creates, reads back and deletes one draft; the message sequence sends one
+message, reads it back, previews a reply to it (the original's metadata read), stars and
+unstars it with two modifies and trashes it.
 
 The calls of one run, 544 quota units (``docs/upstream/pages/quota.md``) with nothing to
 sweep: one token request per test, which costs no quota; the reads, 242:
@@ -220,12 +221,15 @@ def own_address(demo_account: str) -> str:
 
 
 def sweep(account: str) -> int:
-    """Trash every marked message an earlier run left, drafts aside; how many it trashed.
+    """Trash the marked messages earlier runs left, drafts aside; how many it trashed.
 
+    One search finds at most ``SEARCH_MAX_RESULTS`` of them, and the next sweep the rest.
     ``search_messages`` leaves the trash and spam out, and a found message is trashed
     only when its Subject carries ``MARK``: the search's words are no proof.
     """
-    found = tasks.search_messages(account, f'subject:"{MARK}" -in:drafts', max_results=50).data
+    found = tasks.search_messages(
+        account, f'subject:"{MARK}" -in:drafts', max_results=tasks.SEARCH_MAX_RESULTS
+    ).data
     trash = sync(api.messages_trash)
     left = [row.id for row in found if MARK in (row.subject or "")]
     for message_id in left:
@@ -243,10 +247,12 @@ def test_a_draft_to_demo_itself_is_created_read_back_and_deleted(
     sweep(demo_account)
     to, subject = [own_address], f"{MARK} draft"
     self_addressed(own_address, to=to, subject=subject)
-    preview = tasks_write.create_draft(demo_account, to, subject, BODY).data
+    preview = tasks_write.create_draft(demo_account, to=to, subject=subject, body=BODY).data
     as_kind(preview, ComposePreview, "the answer without confirm")
     self_addressed(own_address, to=to, subject=subject)
-    created = tasks_write.create_draft(demo_account, to, subject, BODY, confirm=True).data
+    created = tasks_write.create_draft(
+        demo_account, to=to, subject=subject, body=BODY, confirm=True
+    ).data
     draft = as_kind(created, Draft, "the confirmed answer")
     deleted = False
     try:
@@ -277,7 +283,9 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
     sweep(demo_account)
     to, subject = [own_address], f"{MARK} send"
     self_addressed(own_address, to=to, subject=subject)
-    answer = tasks_write.send_message(demo_account, to, subject, BODY, confirm=True).data
+    answer = tasks_write.send_message(
+        demo_account, to=to, subject=subject, body=BODY, confirm=True
+    ).data
     sent = as_kind(answer, Message, "the confirmed answer")
     trashed = False
     try:
@@ -292,7 +300,7 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
         assert {"from", "date", "message-id"} <= names, "Gmail sets From, Date and Message-ID"
         reply = as_kind(
             tasks_write.create_draft(
-                demo_account, to, "", BODY, in_reply_to_message_id=sent.id
+                demo_account, to=to, subject="", body=BODY, in_reply_to_message_id=sent.id
             ).data,
             ComposePreview,
             "the reply's preview",

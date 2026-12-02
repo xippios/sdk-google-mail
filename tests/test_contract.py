@@ -12,6 +12,7 @@ which no answer of Gmail's carries.
 """
 
 import importlib.util
+import inspect
 import json
 from pathlib import Path
 from typing import Any
@@ -91,6 +92,52 @@ def test_the_read_server_is_held_to_loopback_bound_or_not() -> None:
     assert is_loopback_only(mcp_write.server), "a write server, by core's rule"
 
 
+POSITIONAL: dict[str, list[str]] = {
+    "list_accounts": [],
+    "get_profile": ["account"],
+    "list_labels": ["account"],
+    "list_messages": ["account"],
+    "search_messages": ["account", "q"],
+    "get_message": ["account", "id"],
+    "get_thread": ["account", "id"],
+    "create_draft": ["account"],
+    "delete_draft": ["account", "id"],
+    "send_message": ["account"],
+    "modify_message": ["account", "id"],
+    "trash_message": ["account", "id"],
+}
+
+
+def test_only_the_account_and_what_names_the_record_are_positional() -> None:
+    """``account``, then upstream's ``id`` of the record or the query of a search; every
+    other argument is taken by name alone, a message's ``to``, ``subject`` and ``body``
+    among them (sdk-core ADR-0061, decision 5;
+    https://github.com/xippios/sdk-usda-esr/issues/60, part 1)."""
+    functions = {name: getattr(tasks, name) for name in tasks.__all__}
+    functions |= {name: getattr(tasks_write, name) for name in tasks_write.__all__}
+    positional = {
+        name: [
+            parameter.name
+            for parameter in inspect.signature(function).parameters.values()
+            if parameter.kind is not inspect.Parameter.KEYWORD_ONLY
+        ]
+        for name, function in functions.items()
+    }
+    assert positional == POSITIONAL
+
+
+def test_every_refusal_before_a_request_is_worded_in_one_place() -> None:
+    """``_client.refused`` says ``Nothing was sent.`` after the problem (conventions §5), so
+    no other module builds an ``InvalidRequestError`` of its own."""
+    (package,) = xippios.google.mail.__path__
+    building = [
+        path.relative_to(package).as_posix()
+        for path in sorted(Path(package).rglob("*.py"))
+        if "InvalidRequestError(" in path.read_text(encoding="utf-8")
+    ]
+    assert building == ["_client.py"]
+
+
 # What a caller sees of core 0.4.0 -----------------------------------------------------
 
 
@@ -111,8 +158,8 @@ async def call(server: Any, name: str, arguments: dict[str, Any]) -> tuple[bool,
         (
             mcp_write,
             "google_mail_delete_draft",
-            {"account": DEMO, "draft_id": "d", "foo": 1},
-            "account, draft_id, confirm",
+            {"account": DEMO, "id": "d", "foo": 1},
+            "account, id, confirm",
         ),
     ],
     ids=["read", "write"],
@@ -149,13 +196,13 @@ async def test_a_bound_server_refuses_a_call_that_still_names_the_account() -> N
         (
             mcp,
             "google_mail_get_thread",
-            {"account": DEMO, "thread_id": "t", "start": "abc"},
+            {"account": DEMO, "id": "t", "start": "abc"},
             "start: Input should be a valid integer",
         ),
         (
             mcp_write,
             "google_mail_trash_message",
-            {"account": "nope", "message_id": "m"},
+            {"account": "nope", "id": "m"},
             "unknown tenant 'nope'",
         ),
     ],
@@ -174,10 +221,11 @@ async def test_an_error_answer_is_flagged(
 async def test_the_search_bound_names_the_tool_of_list_messages() -> None:
     """An error that names another task names that task's MCP tool too (conventions §8)."""
     _, text = await call(
-        mcp.server, "google_mail_search_messages", {"account": DEMO, "q": "x", "max_results": 51}
+        mcp.server, "google_mail_search_messages", {"account": DEMO, "q": "x", "max_results": 24}
     )
     assert text.endswith(
-        "page through the ids with list_messages (over MCP, the tool google_mail_list_messages)"
+        "page through the ids with list_messages (over MCP, the tool "
+        "google_mail_list_messages). Nothing was sent."
     )
 
 
@@ -193,7 +241,7 @@ def test_an_unknown_account_names_the_source_google_mail() -> None:
     ("path", "detail"),
     [
         (
-            "/google-mail/get_thread?account=demo&thread_id=t&start=abc",
+            "/google-mail/get_thread?account=demo&id=t&start=abc",
             "start: Input should be a valid integer, unable to parse string as an integer",
         ),
         ("/google-mail/get_profile", "account: Field required"),
@@ -236,7 +284,7 @@ def test_a_thread_cut_whose_first_message_alone_passes_the_cap_names_no_resume()
     meta = ResultMeta(
         source=SOURCE,
         endpoint="gmail.users.threads.get",
-        request={"account": DEMO, "thread_id": "t", "start": 0},
+        request={"account": DEMO, "id": "t", "start": 0},
         retrieved_at="2026-11-20T00:00:00Z",
     )
     capped = json.loads(
