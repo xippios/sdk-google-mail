@@ -72,9 +72,11 @@ message it writes carries ``MARK``, ``xippios-live``, in its Subject.
   reads (a reply's, the original's metadata) records that read.
 
 The request a write records holds its JSON body; ``MessageScrub`` reads it as it reads an
-answer, so its ``raw``, the whole message with demo's address and the text, is dropped
-and every other string scrubbed, and ``check`` refuses a request body that still holds a
-``raw``.
+answer and scrubs every string, but its ``raw``, the whole message with demo's address and
+the text, stands as ``REDACTED``: a recorder redacts a field of a request and drops none
+(sdk-core ADR-0066, decision 7). ``check`` refuses a request body whose ``raw`` is anything
+else. It runs after the write was sent, so a change of the one without the other sends a
+message and writes no file.
 
 The account is not a parameter (``--account`` is no option and ``account=`` is refused).
 The recorder removes ``GOOGLE_ACCOUNTS`` from its own
@@ -130,7 +132,8 @@ investigation's §2.7 list for messages and threads, numbering within the one fi
   ``size`` left as served;
 - every ``attachmentId``, in the body and in an ``/attachments/<id>`` path, becomes
   ``att-<n>``;
-- a ``raw`` field, a whole message as text, is dropped: it is never recorded;
+- a ``raw`` field, a whole message as text, is never recorded: an answer's is dropped, and
+  a request's becomes ``REDACTED``;
 - a Google account's profile-picture URL (``https://lh3.googleusercontent.com/a/...``),
   which a security notice shows beside the account it names, becomes ``.../a/REDACTED``
   in a body and in every string, since it identifies the person whose address went;
@@ -147,7 +150,8 @@ the secret values in any of those forms, Google's token shapes (``ya29.``, ``1//
 ``user@example.com``, a ``<...@...>`` other than ``<n@example.com>`` and
 ``<user@example.com>``, a profile-picture URL, a token field whose value is not
 ``REDACTED``, a part's header
-outside the allowlist, an ``attachmentId`` that is not ``att-<n>`` and a ``raw`` field.
+outside the allowlist, an ``attachmentId`` that is not ``att-<n>`` and a ``raw`` field, a
+request's that is exactly ``REDACTED`` aside.
 Any of them means nothing is written and the exit status is 1; a refusal names what,
 never a value. Only the status, the method, the scrubbed URL and the quota units are
 printed.
@@ -485,26 +489,31 @@ class MessageScrub:
             lambda match: match["head"] + self.attachment_id(match["id"]), url
         )
 
-    def node(self, node: Any) -> Any:
-        """A decoded JSON value, scrubbed (the module docstring's list)."""
+    def node(self, node: Any, *, sent: bool = False) -> Any:
+        """A decoded JSON value, scrubbed (the module docstring's list).
+
+        ``sent`` says that it is a request's, whose ``raw`` becomes ``REDACTED``; an
+        answer's is dropped.
+        """
         if isinstance(node, list):
-            return [self.node(item) for item in node]
+            return [self.node(item, sent=sent) for item in node]
         if isinstance(node, str):
             return scrub_avatars(scrub_emails(node))
         if not isinstance(node, dict):
             return node
         scrubbed: dict[str, Any] = {}
         for key, value in node.items():
-            if key == "raw":
-                continue  # a whole message as base64url text: never recorded
-            if key == "headers" and _is_header_list(value):
+            if key == "raw":  # a whole message as base64url text: never recorded
+                if sent:
+                    scrubbed[key] = REDACTED
+            elif key == "headers" and _is_header_list(value):
                 scrubbed[key] = [self.header(item) for item in value if _allowed(item)]
             elif key == "data" and isinstance(value, str):
                 scrubbed[key] = self.data(value)
             elif key == "attachmentId" and isinstance(value, str):
                 scrubbed[key] = self.attachment_id(value)
             else:
-                scrubbed[key] = self.node(value)
+                scrubbed[key] = self.node(value, sent=sent)
         return scrubbed
 
     def header(self, item: dict[str, Any]) -> dict[str, Any]:
@@ -517,13 +526,16 @@ class MessageScrub:
             item = {**item, "value": scrub_display_names(value)}
         return {key: self.node(field) for key, field in item.items()}
 
-    def body(self, body: str) -> str:
-        """A JSON answer scrubbed and written again; any other text, or one unchanged, as is."""
+    def body(self, body: str, *, sent: bool = False) -> str:
+        """A JSON body scrubbed and written again; any other text, or one unchanged, as is.
+
+        ``sent`` says that it is a request's, as in ``node``.
+        """
         try:
             decoded = json.loads(body)
         except ValueError:
             return body
-        scrubbed = self.node(decoded)
+        scrubbed = self.node(decoded, sent=sent)
         if scrubbed == decoded:
             return body
         return json.dumps(scrubbed, indent=2, ensure_ascii=False) + "\n"
@@ -766,7 +778,7 @@ def rewrite(fixture: Fixture, secrets: Sequence[str]) -> Fixture:
     body = request.body
     if body is not None and not request.body_base64:
         if (request.content_type or "").startswith("application/json"):
-            body = messages.body(body)  # a write's body: its raw goes
+            body = messages.body(body, sent=True)  # a write's body: its raw is redacted
         body = text(body)
         if (request.content_type or "").startswith("application/x-www-form-urlencoded"):
             body = scrub_form(body)
@@ -826,13 +838,16 @@ def _objects(node: Any) -> Iterator[dict[str, Any]]:
             yield from _objects(item)
 
 
-def _message_leaks(decoded: Any, url: str) -> tuple[list[str], list[str]]:
-    """The §2.7 refusals of a decoded JSON answer, and the text of its decoded bodies."""
+def _message_leaks(decoded: Any, url: str, *, sent: bool = False) -> tuple[list[str], list[str]]:
+    """The §2.7 refusals of a decoded JSON answer, and the text of its decoded bodies.
+
+    ``sent`` says that it is a request's, whose ``raw`` may be ``REDACTED`` and nothing else.
+    """
     leaks: list[str] = []
     bodies: list[str] = []
     outside: set[str] = set()
     for item in _objects(decoded):
-        if "raw" in item:
+        if "raw" in item and not (sent and item["raw"] == REDACTED):
             leaks.append("a raw field, a whole message")
         headers = item.get("headers")
         if _is_header_list(headers):
@@ -873,7 +888,7 @@ def check(text: str, fixture: Fixture, secrets: Sequence[str]) -> list[str]:
         except ValueError:
             sent_decoded = None
         texts.extend(_strings(sent_decoded))
-        sent_leaks, sent_bodies = _message_leaks(sent_decoded, "")
+        sent_leaks, sent_bodies = _message_leaks(sent_decoded, "", sent=True)
         message_leaks += [f"{leak}, in the request body" for leak in sent_leaks]
         bodies += sent_bodies
     unquoted = [unquote_plus(item) for item in texts]  # a form body's or a query's
