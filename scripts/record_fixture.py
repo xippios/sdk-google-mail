@@ -53,8 +53,8 @@ each Gmail operation to its method and path under ``BASE_URL`` and counts its qu
 the auth sends it, which costs no Gmail quota. ``key=value`` arguments are a GET's query
 parameters, named as upstream names them; ``id=`` fills the path of
 ``messages_modify``, which sends an empty JSON body, ``{}``, and nothing else: under a
-grant without ``gmail.modify`` upstream refuses it (the scope refusal, F19), and under one
-with it, an empty modify changes no label.
+grant without ``gmail.modify`` upstream refuses it (the scope refusal,
+``docs/upstream/OBSERVED.md``), and under one with it, an empty modify changes no label.
 
 A write task's name (``WRITE_TASKS``) records through the task the same way, under the
 write safety rule (``CLAUDE.md``, Gmail specifics): demo writes to itself only, and every
@@ -112,8 +112,8 @@ and 2), on the scrubbed ``Fixture``:
 - every e-mail address, in the URL, the response headers and both bodies, ``@`` plain or
   ``%40``, becomes ``user@example.com``, the profile's ``emailAddress`` among them.
 
-Before those text rewrites, ``MessageScrub`` reads a JSON answer as JSON, the
-investigation's §2.7 list for messages and threads, numbering within the one fixture:
+Before those text rewrites, ``MessageScrub`` reads a JSON answer as JSON and applies this
+list to messages and threads (sdk-core ADR-0025), numbering within the one fixture:
 
 - every part's ``headers``, at any depth of the MIME tree, are cut to ``HEADER_ALLOWLIST``
   (From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To, References, Content-Type,
@@ -466,7 +466,7 @@ def _b64url_decode(data: str) -> bytes:
 
 
 class MessageScrub:
-    """The §2.7 list for one fixture's JSON: headers, ids, bodies, attachments (module doc).
+    """The module doc's list for one fixture's JSON: headers, ids, bodies, attachments.
 
     One instance per fixture, so a Message-ID and an attachment id get the same number
     wherever they appear in it, the URL included.
@@ -893,7 +893,7 @@ def _objects(node: Any) -> Iterator[dict[str, Any]]:
 
 
 def _message_leaks(decoded: Any, url: str, *, sent: bool = False) -> tuple[list[str], list[str]]:
-    """The §2.7 refusals of a decoded JSON answer, and the text of its decoded bodies.
+    """What breaks the module doc's list in a decoded JSON answer, and its decoded bodies' text.
 
     ``sent`` says that it is a request's, whose ``raw`` may be ``REDACTED`` and nothing else.
     """

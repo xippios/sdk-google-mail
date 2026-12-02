@@ -760,7 +760,7 @@ async def test_modify_message_over_mcp(replay_fixture: ReplayFixture) -> None:
 async def test_a_write_under_the_read_grant_tells_the_agent_to_re_consent(
     replay_fixture: ReplayFixture,
 ) -> None:
-    """F19's refusal through the write server: the readonly refresh, then the 403.
+    """The recorded refusal through the write server: the readonly refresh, then the 403.
 
     ``oauth2_token/ok`` grants ``gmail.readonly`` alone, and
     ``messages_modify/insufficient_permissions`` is upstream's refusal of a modify under

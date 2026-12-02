@@ -238,6 +238,7 @@ over the organization's, switches it off.
 - sdk-core: [docs/review-checklist.md](https://github.com/xippios/sdk-core/blob/main/docs/review-checklist.md) — what the review of a pull request checks, in order.
 - sdk-google-mail: [docs/adr.md](https://github.com/xippios/sdk-google-mail/blob/main/docs/adr.md) — the index of this package's own decisions, generated from the records in `docs/adr/`.
 - sdk-google-mail: [docs/upstream/FETCHED.md](https://github.com/xippios/sdk-google-mail/blob/main/docs/upstream/FETCHED.md) — the snapshot of the upstream documentation, the reference for names, parameters and semantics.
+- sdk-google-mail: [docs/upstream/OBSERVED.md](https://github.com/xippios/sdk-google-mail/blob/main/docs/upstream/OBSERVED.md) — what Gmail and Google's token endpoint do that no page of the documentation states, each note with its probe.
 
 ## Licence
 

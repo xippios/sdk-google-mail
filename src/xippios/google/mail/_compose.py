@@ -12,7 +12,7 @@ base64 otherwise, as the library chooses. ``encode_raw`` encodes the bytes base6
 
 The message carries To, Cc, Bcc, Subject and, for a reply, In-Reply-To and References;
 ``From`` is left out, and so are ``Date`` and ``Message-ID``: Gmail sets them for the
-account whose bearer sends, as the live suite asserts on the message that it reads back.
+account whose bearer sends (``docs/upstream/OBSERVED.md``).
 ``Bcc`` stays in the text: ``messages.send`` "Sends the specified message to the
 recipients in the ``To``, ``Cc``, and ``Bcc`` headers".
 

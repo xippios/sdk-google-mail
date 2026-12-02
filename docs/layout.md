@@ -54,6 +54,9 @@ tests/
                    tests' safety helper
   test_record_fixture.py  the recorder's step, its check and its write safety rule, offline
   test_refresh_upstream.py  the capture script's declaration and its hook, offline
+  test_observed.py  docs/upstream/OBSERVED.md: each note's operation, recording and date, no
+                   recorded answer with a quota header, no dated note and no citation of
+                   evidence that the repository does not hold outside it
 docs/
   adr/0001-scope-sets-consent-decoded-view-and-loopback.md  the two scope sets, the consent,
                    the decoded view and both servers on loopback

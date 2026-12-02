@@ -232,7 +232,7 @@ def test_the_second_401_names_the_scope_set_the_account_was_granted(scopes: str,
 async def test_the_scope_refusal_names_the_grant_and_the_reconsent(
     replay_fixture: ReplayFixture,
 ) -> None:
-    """F19's shape: a readonly grant refused a modify with 403 ``insufficientPermissions``.
+    """The recorded shape: a readonly grant refused a modify with 403 ``insufficientPermissions``.
 
     The recording's two calls, replayed through demo's client: the list for an id, then
     the empty modify; the message names the granted scope the refresh answer reported.
