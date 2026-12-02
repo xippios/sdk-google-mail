@@ -62,7 +62,8 @@ TENANT_LIST = "list_accounts"
 ACCOUNT_TASKS: dict[str, Callable[..., object]] = {
     name: getattr(tasks, name) for name in tasks.__all__ if name != TENANT_LIST
 }
-PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
+BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
+PROFILE_URL = f"{BASE}/profile"
 
 
 def recorded(endpoint: str, case: str) -> Fixture:
@@ -189,7 +190,7 @@ def test_an_undeclared_account_is_refused_before_any_request(
 # classify ----------------------------------------------------------------------------
 
 
-def test_the_second_401_names_the_account_and_the_path() -> None:
+def test_a_read_s_second_401_names_the_account_and_the_path() -> None:
     """Before any refresh the auth knows no grant: the hint names no ``--scopes``."""
     response = response_from_fixture(recorded("get_profile", "unauthenticated"))
     error = classify(response, auth=refresh_auth(DEMO))
@@ -201,6 +202,27 @@ def test_the_second_401_names_the_account_and_the_path() -> None:
         "re-run xippios-google-mail-auth --account demo and set GOOGLE_DEMO_REFRESH_TOKEN"
     )
     assert "gmail.googleapis.com" not in error.message
+
+
+@pytest.mark.parametrize(
+    ("method", "path"), [("POST", "messages/m1/trash"), ("DELETE", "drafts/r-1")]
+)
+def test_a_write_s_401_says_that_it_was_refused_and_can_be_sent_again(
+    method: str, path: str
+) -> None:
+    """A write goes out once (conventions §6; sdk-core ADR-0011), so no refresh lies behind its
+    401: Gmail refused the token before it acted, and the next call refreshes first."""
+    response = documented(401, "authError", "Invalid Credentials", method=method, path=path)
+    error = classify(response, auth=granted(" ".join(SCOPE_SETS["write"])))
+    assert isinstance(error, AuthError)
+    assert error.status == 401
+    assert error.message == (
+        f"{method} /gmail/v1/users/me/{path} answered HTTP 401 authError: Gmail refused "
+        "account demo's access token and did nothing, so the call can be sent again; the next "
+        "one refreshes the token first; if the account's grant was revoked, re-run "
+        "xippios-google-mail-auth --account demo --scopes write and set "
+        "GOOGLE_DEMO_REFRESH_TOKEN"
+    )
 
 
 def granted(scopes: str) -> RefreshTokenAuth:
@@ -278,7 +300,9 @@ def test_the_scope_refusal_without_an_auth_names_no_account() -> None:
     )
 
 
-def documented(status: int, reason: str, message: str) -> httpx.Response:
+def documented(
+    status: int, reason: str, message: str, *, method: str = "GET", path: str = "profile"
+) -> httpx.Response:
     """An answer shaped as ``docs/upstream/pages/handle-errors.md``'s sample for ``reason``.
 
     NOT RECORDED: composed from the page, a sample's ``reason``, or a row of its table of
@@ -294,7 +318,7 @@ def documented(status: int, reason: str, message: str) -> httpx.Response:
             "message": message,
         }
     }
-    return httpx.Response(status, json=body, request=httpx.Request("GET", PROFILE_URL))
+    return httpx.Response(status, json=body, request=httpx.Request(method, f"{BASE}/{path}"))
 
 
 def with_reason(endpoint: str, case: str, reason: str) -> httpx.Response:
@@ -346,7 +370,8 @@ def test_a_documented_400_is_an_invalid_request_with_upstream_s_message() -> Non
 
 
 def test_a_400_of_another_reason_is_an_invalid_request_too() -> None:
-    """The page's list of reasons "isn't exhaustive", so the shape decides, not the reason.
+    """The page lists causes of a 400 under ``badRequest`` and says that the list "isn't
+    exhaustive; other issues can cause a 400 error", so the shape decides, not the reason.
 
     NOT RECORDED as such: the recorded 403 refusal served at the status 400 (conventions
     §10, kind 4).
@@ -440,8 +465,8 @@ def test_a_spent_minute_holds_the_account_s_next_call_back(
 ) -> None:
     """The account's QuotaPolicy: after a 403 rate limit nothing is sent for 60 s.
 
-    The wait is over the policy's 30 s ``pause_cap``, so the next call is refused at once
-    without sending (sdk-core ADR-0037).
+    The wait is over the 30 s that core's policy waits out, so the next call is refused at
+    once without sending (sdk-core ADR-0037).
     """
     replay_fixture("oauth2_token", "ok")
     sample = documented(403, "userRateLimitExceeded", "User Rate Limit Exceeded")

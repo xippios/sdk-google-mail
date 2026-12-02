@@ -136,7 +136,7 @@ async def test_the_answer_s_granted_scopes_and_refresh_lifetime_are_kept(
     await client.aclose()
 
 
-def test_a_401_refreshes_once_and_sends_the_request_again(
+def test_a_read_s_401_refreshes_once_and_sends_it_again(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
     token = replay_fixture("oauth2_token", "ok")
@@ -150,7 +150,7 @@ def test_a_401_refreshes_once_and_sends_the_request_again(
     assert (token.call_count, profile.call_count) == (2, 2)
 
 
-def test_a_second_401_is_an_auth_error(
+def test_a_read_s_second_401_is_an_auth_error(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
     token = replay_fixture("oauth2_token", "ok")

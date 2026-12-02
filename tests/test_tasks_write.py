@@ -38,7 +38,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from xippios.core import InvalidRequestError, Result
+from xippios.core import AuthError, InvalidRequestError, Result
 from xippios.core.mcp import tool_name
 from xippios.core.testing import (
     REDACTED,
@@ -807,6 +807,34 @@ async def test_a_write_under_the_read_grant_tells_the_agent_to_re_consent(
         "needs gmail.modify; re-run xippios-google-mail-auth --account demo --scopes write"
     )
     assert refused.call_count == 1, "an AuthError is never retried"
+
+
+def test_a_write_s_401_is_sent_once_and_the_next_write_refreshes_first(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """What ``classify`` says of a write's 401, kept: one send, then a refresh and the write.
+
+    NOT RECORDED: the 401 is the sample for ``authError`` in
+    ``docs/upstream/pages/handle-errors.md`` (conventions §10, kind 2); the 200 is
+    ``trash_message/ok`` at its own request.
+    """
+    token = replay_fixture("oauth2_token", "write")
+    trashed = recorded("trash_message", "ok")
+    error = {"domain": "global", "reason": "authError", "message": "Invalid Credentials"}
+    refusal = {"error": {"errors": [error], "code": 401, "message": "Invalid Credentials"}}
+    route = respx_mock.post(trashed.request.url)
+    route.side_effect = [
+        httpx.Response(401, json=refusal),
+        httpx.Response(200, content=trashed.response.content),
+    ]
+    message_id = answer("trash_message", "ok")["id"]
+    with pytest.raises(AuthError, match="did nothing, so the call can be sent again") as info:
+        tasks_write.trash_message(DEMO, message_id, confirm=True)
+    assert info.value.status == 401
+    assert (token.call_count, route.call_count) == (1, 1), "neither renewed nor sent again"
+    result = tasks_write.trash_message(DEMO, message_id, confirm=True)
+    assert isinstance(result.data, Message)
+    assert (token.call_count, route.call_count) == (2, 2), "the refresh, then the write"
 
 
 # Replies, from the recorded metadata read --------------------------------------------
