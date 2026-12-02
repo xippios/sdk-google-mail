@@ -12,9 +12,8 @@ messages in that format. Quota units (``docs/upstream/pages/quota.md``): 40, or 
 from typing import Literal
 from urllib.parse import quote
 
-from xippios.core import AsyncClient, parse
+from xippios.core import Answer, AsyncClient
 
-from xippios.google.mail._client import SOURCE
 from xippios.google.mail.models import Thread
 
 __all__ = ["ThreadFormat", "threads_get"]
@@ -32,7 +31,7 @@ async def threads_get(
     *,
     format: ThreadFormat | None = None,
     metadata_headers: list[str] | None = None,
-) -> Thread:
+) -> Answer[Thread]:
     """gmail.users.threads.get: one thread and its messages; 40 units, 120 with ``full``.
 
     A parameter left ``None`` is not sent, so upstream's default applies: ``format``
@@ -48,5 +47,5 @@ async def threads_get(
     """
     sent = {"format": format, "metadataHeaders": metadata_headers}
     params = {name: value for name, value in sent.items() if value is not None}
-    raw = await client.get_json(f"threads/{quote(id, safe='')}", params=params or None)
-    return parse(Thread, raw, source=SOURCE, endpoint=ENDPOINT)
+    path = f"threads/{quote(id, safe='')}"
+    return await client.get_answer(path, params=params or None, parse=Thread, endpoint=ENDPOINT)

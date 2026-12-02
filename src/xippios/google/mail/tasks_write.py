@@ -37,7 +37,10 @@ and ``0`` into ``False``, and refuses anything else.
 ``cc``, ``bcc``, ``subject`` and ``in_reply_to_message_id`` under the task's names and
 the ``threadId`` sent, for a modify ``id``, ``addLabelIds`` and ``removeLabelIds`` under
 upstream's; never the message's ``body``, which goes to upstream inside ``raw`` and
-nowhere else (sdk-core ADR-0017; conventions §4). ``published_at`` and ``vintage`` stay empty.
+nowhere else (sdk-core ADR-0017; conventions §4). ``meta.retrieved_at`` of a reply, its preview
+and its confirmed call alike, is when the original was read, the older of the call's answers;
+of every other call it is when the task answered, since core's ``post_json`` gives no time and
+a preview without a read has none. ``published_at`` and ``vintage`` stay empty.
 
 Quota units (``docs/upstream/pages/quota.md``): ``create_draft`` 10, ``send_message``
 100, ``delete_draft`` 10, ``modify_message`` 5, ``trash_message`` 20; a reply 20 more for
@@ -45,6 +48,7 @@ the original's read, and its preview 20.
 """
 
 from collections.abc import Sequence
+from datetime import datetime
 from email.message import EmailMessage
 from typing import Any
 
@@ -149,11 +153,12 @@ async def _compose(
     cc: object,
     bcc: object,
     in_reply_to_message_id: object,
-) -> tuple[EmailMessage, Reply | None, str]:
-    """The message, the reply's part of the original (or ``None``) and the body checked.
+) -> tuple[EmailMessage, Reply | None, datetime | None, str]:
+    """The message, the reply's part of the original, its time and the body checked.
 
     Every argument is checked and the account looked up before the one request a reply
-    makes, the original's ``format=metadata`` read.
+    makes, the original's ``format=metadata`` read. The time is when that read was answered;
+    both are ``None`` for a message that answers none.
     """
     recipients = addresses("to", to, required=True)
     copies = addresses("cc", cc, required=False)
@@ -166,14 +171,14 @@ async def _compose(
         else _check_id("in_reply_to_message_id", in_reply_to_message_id, MESSAGE_ID)
     )
     client = client_for(account)
-    reply = None
+    reply, read_at = None, None
     if original_id is not None:
         original = await api.messages_get(
             client, original_id, format="metadata", metadata_headers=REPLY_HEADERS
         )
-        reply = Reply.of(original)
+        reply, read_at = Reply.of(original.payload), original.retrieved_at
     message = compose(to=recipients, cc=copies, bcc=blind, subject=given, body=text, reply=reply)
-    return message, reply, text
+    return message, reply, read_at, text
 
 
 def _sent(
@@ -250,7 +255,7 @@ async def create_draft_async(
             ``google_mail_list_messages`` on the read server.
         confirm: ``true`` stores the draft; ``false`` (the default) only previews it.
     """
-    message, reply, text = await _compose(
+    message, reply, read_at, text = await _compose(
         account, to, subject, body, cc, bcc, in_reply_to_message_id
     )
     sent = _sent(to, subject, cc, bcc, in_reply_to_message_id, reply)
@@ -259,11 +264,15 @@ async def create_draft_async(
             f"store this message as a draft in the mailbox of account {account}; nothing is sent"
         )
         preview = _compose_preview(DRAFTS_CREATE, action, message, text, reply)
-        return Result[DraftOutcome](data=preview, meta=_meta(account, DRAFTS_CREATE, sent))
+        return Result[DraftOutcome](
+            data=preview, meta=_meta(account, DRAFTS_CREATE, sent, retrieved_at=read_at)
+        )
     draft = await api.drafts_create(
         client_for(account), raw=encode_raw(message), thread_id=sent["threadId"]
     )
-    return Result[DraftOutcome](data=draft, meta=_meta(account, DRAFTS_CREATE, sent))
+    return Result[DraftOutcome](
+        data=draft, meta=_meta(account, DRAFTS_CREATE, sent, retrieved_at=read_at)
+    )
 
 
 create_draft = sync(create_draft_async)
@@ -300,9 +309,13 @@ async def delete_draft_async(
             ),
             id=id,
         )
-        return Result[DeleteOutcome](data=preview, meta=_meta(account, DRAFTS_DELETE, sent))
+        return Result[DeleteOutcome](
+            data=preview, meta=_meta(account, DRAFTS_DELETE, sent, retrieved_at=None)
+        )
     await api.drafts_delete(client, id)
-    return Result[DeleteOutcome](data=DraftDeleted(id=id), meta=_meta(account, DRAFTS_DELETE, sent))
+    return Result[DeleteOutcome](
+        data=DraftDeleted(id=id), meta=_meta(account, DRAFTS_DELETE, sent, retrieved_at=None)
+    )
 
 
 delete_draft = sync(delete_draft_async)
@@ -349,7 +362,7 @@ async def send_message_async(
             ``google_mail_list_messages`` on the read server.
         confirm: ``true`` sends the message; ``false`` (the default) only previews it.
     """
-    message, reply, text = await _compose(
+    message, reply, read_at, text = await _compose(
         account, to, subject, body, cc, bcc, in_reply_to_message_id
     )
     sent = _sent(to, subject, cc, bcc, in_reply_to_message_id, reply)
@@ -359,11 +372,15 @@ async def send_message_async(
             "once sent it cannot be called back"
         )
         preview = _compose_preview(MESSAGES_SEND, action, message, text, reply)
-        return Result[SendOutcome](data=preview, meta=_meta(account, MESSAGES_SEND, sent))
+        return Result[SendOutcome](
+            data=preview, meta=_meta(account, MESSAGES_SEND, sent, retrieved_at=read_at)
+        )
     answer = await api.messages_send(
         client_for(account), raw=encode_raw(message), thread_id=sent["threadId"]
     )
-    return Result[SendOutcome](data=answer, meta=_meta(account, MESSAGES_SEND, sent))
+    return Result[SendOutcome](
+        data=answer, meta=_meta(account, MESSAGES_SEND, sent, retrieved_at=read_at)
+    )
 
 
 send_message = sync(send_message_async)
@@ -425,9 +442,13 @@ async def modify_message_async(
             add_label_ids=add,
             remove_label_ids=remove,
         )
-        return Result[ChangeOutcome](data=preview, meta=_meta(account, MESSAGES_MODIFY, sent))
+        return Result[ChangeOutcome](
+            data=preview, meta=_meta(account, MESSAGES_MODIFY, sent, retrieved_at=None)
+        )
     answer = await api.messages_modify(client, id, add_label_ids=add, remove_label_ids=remove)
-    return Result[ChangeOutcome](data=answer, meta=_meta(account, MESSAGES_MODIFY, sent))
+    return Result[ChangeOutcome](
+        data=answer, meta=_meta(account, MESSAGES_MODIFY, sent, retrieved_at=None)
+    )
 
 
 modify_message = sync(modify_message_async)
@@ -460,9 +481,13 @@ async def trash_message_async(
             action=f"move the message {id} of account {account} to the trash",
             id=id,
         )
-        return Result[ChangeOutcome](data=preview, meta=_meta(account, MESSAGES_TRASH, sent))
+        return Result[ChangeOutcome](
+            data=preview, meta=_meta(account, MESSAGES_TRASH, sent, retrieved_at=None)
+        )
     answer = await api.messages_trash(client, id)
-    return Result[ChangeOutcome](data=answer, meta=_meta(account, MESSAGES_TRASH, sent))
+    return Result[ChangeOutcome](
+        data=answer, meta=_meta(account, MESSAGES_TRASH, sent, retrieved_at=None)
+    )
 
 
 trash_message = sync(trash_message_async)

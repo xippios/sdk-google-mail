@@ -15,9 +15,8 @@ lists its attachments' metadata only.
 
 from urllib.parse import quote
 
-from xippios.core import AsyncClient, parse
+from xippios.core import Answer, AsyncClient
 
-from xippios.google.mail._client import SOURCE
 from xippios.google.mail.models import MessagePartBody
 
 __all__ = ["messages_attachments_get"]
@@ -30,7 +29,7 @@ async def messages_attachments_get(
     client: AsyncClient,
     message_id: str,
     id: str,
-) -> MessagePartBody:
+) -> Answer[MessagePartBody]:
     """gmail.users.messages.attachments.get: an attachment's body, base64url; 20 units.
 
     Args:
@@ -41,5 +40,4 @@ async def messages_attachments_get(
             segment.
     """
     path = f"messages/{quote(message_id, safe='')}/attachments/{quote(id, safe='')}"
-    raw = await client.get_json(path)
-    return parse(MessagePartBody, raw, source=SOURCE, endpoint=ENDPOINT)
+    return await client.get_answer(path, parse=MessagePartBody, endpoint=ENDPOINT)

@@ -21,13 +21,13 @@ async def drafts_delete(client: AsyncClient, id: str) -> None:
     """gmail.users.drafts.delete: delete a draft permanently; 10 units; no answer body.
 
     An error answer raises through the client (``classify``, then core's mapping: a 404
-    is ``NotFoundError``); for a success's body, empty, ``delete_json`` returns ``None``. A
-    ``DELETE`` is not
-    retried after a 5xx or a transport failure (sdk-core ADR-0011).
+    is ``NotFoundError``); a success carries no body, so there is nothing to return. A
+    ``DELETE`` is sent once: core repeats no write after a 429, a 5xx or a transport failure
+    (sdk-core ADR-0011).
 
     Args:
         client: The account's client, ``_client.client_for(account)``.
         id: ``id``, the draft's id, e.g. ``"r-1234567890123456789"``, a ``Draft``'s
             ``id``; sent as one path segment.
     """
-    await client.delete_json(f"drafts/{quote(id, safe='')}")
+    await client.request("DELETE", f"drafts/{quote(id, safe='')}")

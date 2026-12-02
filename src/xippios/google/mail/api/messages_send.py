@@ -30,8 +30,8 @@ async def messages_send(client: AsyncClient, *, raw: str, thread_id: str | None 
     """gmail.users.messages.send: send a message to its To, Cc and Bcc; 100 units.
 
     Sends ``{"raw": raw, "threadId": thread_id}``, ``threadId`` left out when ``None``.
-    A ``POST`` is never retried after a 5xx or a transport failure (sdk-core ADR-0011): the
-    message may have gone.
+    A ``POST`` is sent once: core repeats no write after a 429, a 5xx or a transport failure
+    (sdk-core ADR-0011), since the message may have gone.
 
     Args:
         client: The account's client, ``_client.client_for(account)``.

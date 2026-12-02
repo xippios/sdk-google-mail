@@ -31,8 +31,8 @@ async def drafts_create(client: AsyncClient, *, raw: str, thread_id: str | None 
     """gmail.users.drafts.create: store a message as a draft; 10 units.
 
     Sends ``{"message": {"raw": raw, "threadId": thread_id}}``, ``threadId`` left out
-    when ``None``. A ``POST`` is never retried after a 5xx or a transport failure
-    (sdk-core ADR-0011).
+    when ``None``. A ``POST`` is sent once: core repeats no write after a 429, a 5xx or a
+    transport failure (sdk-core ADR-0011).
 
     Args:
         client: The account's client, ``_client.client_for(account)``.
