@@ -101,6 +101,8 @@ The read server's tools are read-only and named `google_mail_<verb>_<noun>`. Res
 200 rows or 64 KB unless a tool has a cap of its own, with a note on how to see the rest.
 `google_mail_search_messages` shows at most 23 messages a call: one list request, 5 quota
 units, and one request per message, 20 units each, so at most 24 requests and 465 units.
+When Gmail names a next page, a sentence in `meta.notes` says that more messages match, and
+`google_mail_list_messages` pages through their ids.
 `google_mail_get_thread` reads a long thread in parts with `start` and `limit`: a cut
 answer ends with where to resume, or says that the message at its start alone passes the
 cap, which `google_mail_get_message` reads.
