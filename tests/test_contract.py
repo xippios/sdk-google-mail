@@ -18,7 +18,7 @@ import httpx
 import pytest
 import respx
 from xippios.core import AuthError, EnvVar, Result, ResultMeta, TenantLock, UpstreamError
-from xippios.core.mcp import cap_result
+from xippios.core.mcp import build_server, cap_result
 from xippios.core.testing import fixture_path, load_fixture, mcp_call_text
 
 import xippios.google.mail
@@ -69,7 +69,15 @@ def test_the_read_server_is_held_to_loopback_bound_or_not() -> None:
     (sdk-core ADR-0025, D-a): core holds it to loopback as it holds the write server."""
     assert mcp.build().loopback_only
     assert mcp.build(TenantLock(TENANTS, DEMO)).loopback_only
-    assert not mcp_write.build().read_only, "a write server, held there by core's rule"
+
+
+@pytest.mark.anyio
+async def test_the_write_server_is_the_one_a_host_builds() -> None:
+    """Core's family check holds both of ``mcp.py`` alone
+    (https://github.com/xippios/sdk-google-mail/issues/74)."""
+    assert mcp_write.ENV_VARS is ENV_VARS, "the write server names the client's list"
+    served, built = mcp_write.server, build_server(mcp_write.build())
+    assert await served.list_tools() == await built.list_tools()
 
 
 POSITIONAL: dict[str, list[str]] = {

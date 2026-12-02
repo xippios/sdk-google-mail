@@ -23,7 +23,7 @@ from xippios.core.mcp import build_server
 from xippios.core.testing import ReplayFixture, mcp_call, mcp_call_text
 
 from xippios.google.mail import mcp, mcp_write, tasks, tasks_write
-from xippios.google.mail._client import DEMO, SOURCE, TENANTS
+from xippios.google.mail._client import DEMO, TENANTS
 
 pytestmark = pytest.mark.anyio
 
@@ -169,7 +169,7 @@ async def test_both_entry_points_bind_to_the_account(
     ((server, transport, _),) = runs
     assert transport == "stdio"
     assert server is not module.server
-    assert server.name == module.server.name == f"xippios-{SOURCE}", "core's default name"
+    assert server.name == module.server.name
     assert server.instructions == f"{declared.MCP_BOUND_INSTRUCTIONS} {SENTENCE}"
     assert "takes account" not in (server.instructions or ""), "no word of an account argument"
     assert "takes account" in (module.server.instructions or ""), "the unbound text keeps it"

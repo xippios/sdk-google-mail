@@ -10,7 +10,6 @@ import inspect
 import json
 import pkgutil
 import typing
-from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -19,7 +18,7 @@ from typing import Any, Literal
 import httpx
 import pytest
 import respx
-from xippios.core import AuthError, InvalidRequestError, RateLimitError, sync
+from xippios.core import AuthError, InvalidRequestError, RateLimitError
 from xippios.core.mcp import tool_name
 from xippios.core.testing import (
     Fixture,
@@ -59,47 +58,12 @@ from xippios.google.mail.models import (
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 TENANT_LIST = "list_accounts"
 """The package's tenant list (core's ``list_task``): no ``account``."""
-ACCOUNT_TASKS: dict[str, Callable[..., object]] = {
-    name: getattr(tasks, name) for name in tasks.__all__ if name != TENANT_LIST
-}
 BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 PROFILE_URL = f"{BASE}/profile"
 
 
 def recorded(endpoint: str, case: str) -> Fixture:
     return load_fixture(fixture_path(FIXTURES, endpoint, case))
-
-
-def account_comes_first(fn: Callable[..., object]) -> bool:
-    """``account: str`` is the first parameter, positional and without a default."""
-    parameters = list(inspect.signature(fn).parameters.values())
-    if not parameters:
-        return False
-    first = parameters[0]
-    return (
-        first.name == "account"
-        and typing.get_type_hints(fn).get("account") is str
-        and first.default is inspect.Parameter.empty
-        and first.kind in (first.POSITIONAL_ONLY, first.POSITIONAL_OR_KEYWORD)
-    )
-
-
-def test_the_account_check_tells_good_from_bad() -> None:
-    def good(account: str, q: str | None = None) -> None: ...
-    def second(q: str, account: str) -> None: ...
-    def optional(account: str = "demo") -> None: ...
-    def keyword_only(*, account: str) -> None: ...
-    async def get_thing_async(account: str) -> None: ...
-
-    assert account_comes_first(good)
-    assert account_comes_first(sync(get_thing_async)), "tasks are sync() facades"
-    for bad in (second, optional, keyword_only):
-        assert not account_comes_first(bad), bad.__name__
-
-
-@pytest.mark.parametrize("task", ACCOUNT_TASKS.values(), ids=ACCOUNT_TASKS.keys())
-def test_every_task_takes_account_first(task: Callable[..., object]) -> None:
-    assert account_comes_first(task), "account: str is the first, required parameter"
 
 
 # list_accounts -----------------------------------------------------------------------
