@@ -776,6 +776,25 @@ def test_a_composing_recording_is_written_and_keeps_nothing_of_the_message(
     assert not [piece for piece in pieces if piece in text], "no piece of the base64url text"
 
 
+def test_a_draft_is_deleted_and_recorded_by_its_id(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """What cleans up after ``create_draft``: one request, answered without a body."""
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    token = replay_fixture("oauth2_token", "write")
+    delete = replay_fixture("delete_draft", "ok")
+    served = load_fixture(fixture_path(ROOT / "tests" / "fixtures", "delete_draft", "ok"))
+    draft_id = served.request.url.rsplit("/", 1)[-1]
+    assert recorder.main(["delete_draft", "ok", f"id={draft_id}", "confirm=true"]) == 0
+    assert (token.call_count, delete.call_count) == (1, 1)
+    written = load_fixture(tmp_path / "fixtures" / "delete_draft" / "ok.json")
+    assert (written.request, written.response) == (served.request, served.response)
+
+
 @pytest.mark.parametrize(("subject", "status"), [("Lunch", 1), ("xippios-live send", 0)])
 def test_only_a_marked_message_is_trashed(
     recorder: ModuleType,
@@ -788,7 +807,7 @@ def test_only_a_marked_message_is_trashed(
 ) -> None:
     monkeypatch.setattr(recorder, "ROOT", tmp_path)
     monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
-    replay_fixture("oauth2_token", "ok")
+    token = replay_fixture("oauth2_token", "ok")
     metadata = {"id": "m1", "payload": {"headers": [{"name": "Subject", "value": subject}]}}
     read = respx_mock.get(f"{GMAIL}/messages/m1").respond(200, json=metadata)
     trash = respx_mock.post(f"{GMAIL}/messages/m1/trash").respond(
@@ -797,7 +816,7 @@ def test_only_a_marked_message_is_trashed(
     assert recorder.main(["trash_message", "ok", "id=m1", "confirm=true"]) == status
     assert read.call_count == 1
     assert httpx.URL(sent_urls(read)[0]).params.get_list("metadataHeaders") == ["Subject"]
-    assert trash.call_count == (1 if status == 0 else 0)
+    assert (token.call_count, trash.call_count) == ((2, 1) if status == 0 else (1, 0))
     assert (tmp_path / "fixtures" / "trash_message").exists() == (status == 0)
 
 
