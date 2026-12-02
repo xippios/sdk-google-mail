@@ -2,15 +2,19 @@
 
 Every Gmail exchange replays the refresh first: ``oauth2_token/ok`` answers the token
 request ``RefreshTokenAuth`` sends ahead of the call, the API fixture the call itself.
+The last tests hold the value sets written by hand against the discovery document.
 """
 
+import importlib
 import inspect
 import json
+import pkgutil
 import typing
 from collections.abc import Callable
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import pytest
@@ -29,7 +33,7 @@ from xippios.core.testing import (
     sent_urls,
 )
 
-from xippios.google.mail import tasks
+from xippios.google.mail import api, models, tasks
 from xippios.google.mail._auth import SCOPE_SETS, TOKEN_URL, RefreshTokenAuth
 from xippios.google.mail._client import (
     DAILY_LIMIT_WAIT,
@@ -42,8 +46,15 @@ from xippios.google.mail._client import (
     quota_spent,
     refresh_auth,
 )
+from xippios.google.mail.api.messages_get import MessageFormat
+from xippios.google.mail.api.threads_get import ThreadFormat
 from xippios.google.mail.mcp import server
-from xippios.google.mail.models import Profile
+from xippios.google.mail.models import (
+    LabelListVisibility,
+    LabelType,
+    MessageListVisibility,
+    Profile,
+)
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 TENANT_LIST = "list_accounts"
@@ -463,3 +474,59 @@ def test_the_recorded_refusal_is_f19_s_shape() -> None:
     challenge = dict(fixture.response.headers)["www-authenticate"]
     assert 'error="insufficient_scope"' in challenge
     assert "https://www.googleapis.com/auth/gmail.modify" in challenge
+
+
+# The value sets written by hand, held against the snapshot -----------------------------
+
+DISCOVERY = json.loads(
+    (Path(__file__).resolve().parents[1] / "docs/upstream/discovery.json").read_text("utf-8")
+)
+LABEL = DISCOVERY["schemas"]["Label"]["properties"]
+USERS = DISCOVERY["resources"]["users"]["resources"]
+VALUE_SETS: dict[str, tuple[list[str], dict[str, Any], set[str]]] = {
+    "LabelType": ([*LabelType], LABEL["type"], set()),
+    "LabelListVisibility": ([*LabelListVisibility], LABEL["labelListVisibility"], set()),
+    "MessageListVisibility": ([*MessageListVisibility], LABEL["messageListVisibility"], set()),
+    # raw is left out: no task reads a message as its RFC 2822 text
+    # (https://github.com/xippios/sdk-google-mail/issues/27).
+    "MessageFormat": (
+        [*typing.get_args(MessageFormat)],
+        USERS["messages"]["methods"]["get"]["parameters"]["format"],
+        {"raw"},
+    ),
+    "ThreadFormat": (
+        [*typing.get_args(ThreadFormat)],
+        USERS["threads"]["methods"]["get"]["parameters"]["format"],
+        set(),
+    ),
+}
+"""Each value set written by hand: its values, upstream's property or parameter in
+``docs/upstream/discovery.json``, and upstream's values that the package leaves out."""
+
+
+@pytest.mark.parametrize(
+    ("values", "documented_as", "left_out"), VALUE_SETS.values(), ids=VALUE_SETS
+)
+def test_a_value_set_written_by_hand_is_upstream_s(
+    values: list[str], documented_as: dict[str, Any], left_out: set[str]
+) -> None:
+    """In upstream's order, so that a refresh of the snapshot that adds, drops or renames a
+    value fails here (sdk-core ADR-0061, decision 12)."""
+    assert left_out <= set(documented_as["enum"]), "a value left out is one of upstream's"
+    assert values == [value for value in documented_as["enum"] if value not in left_out]
+
+
+def test_every_value_set_written_by_hand_is_held() -> None:
+    """The enumerations of ``models.py`` and the ``Literal`` types of the wrappers' modules."""
+    enumerations = {
+        name
+        for name, value in vars(models).items()
+        if isinstance(value, type) and issubclass(value, StrEnum) and value is not StrEnum
+    }
+    literals = {
+        name
+        for module in pkgutil.iter_modules(api.__path__, f"{api.__name__}.")
+        for name, value in vars(importlib.import_module(module.name)).items()
+        if typing.get_origin(value) is Literal
+    }
+    assert enumerations | literals == set(VALUE_SETS)
