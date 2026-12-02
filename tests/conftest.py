@@ -5,11 +5,14 @@ import sys
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
+from datetime import datetime
 from typing import Any
 
 import pytest
+from xippios.core import Answer
 from xippios.core.testing import keep_reserved_tenants
 
+from xippios.google.mail import api
 from xippios.google.mail._client import DEMO, TENANTS
 
 # Core's plugin keeps the default run offline and free of real keys (sdk-core ADR-0035),
@@ -49,6 +52,25 @@ def demo_account() -> str:
     names = TENANTS.names()
     assert names == (DEMO,), "live tests run against the demo account and nothing else"
     return DEMO
+
+
+@pytest.fixture
+def dated(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """``dated("messages_get", first, second)``: that wrapper's next answers, at those times.
+
+    The payload stays the one the wrapper read from the replayed recording; each time is an
+    input of the test, not an answer from Gmail.
+    """
+
+    def date(wrapper: str, *times: datetime) -> None:
+        read, left = getattr(api, wrapper), iter(times)
+
+        async def answer(*args: Any, **kwargs: Any) -> Answer[Any]:
+            return Answer((await read(*args, **kwargs)).payload, next(left))
+
+        monkeypatch.setattr(api, wrapper, answer)
+
+    return date
 
 
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC

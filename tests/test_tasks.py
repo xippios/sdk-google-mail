@@ -255,8 +255,8 @@ async def test_the_scope_refusal_names_the_grant_and_the_reconsent(
     replay_fixture("messages_list", "one")
     refused = replay_fixture("messages_modify", "insufficient_permissions")
     client = client_for(DEMO)
-    listed = await client.get_json("messages", params={"maxResults": 1})
-    message_id = listed["messages"][0]["id"]
+    listed = await api.messages_list(client, max_results=1)
+    message_id = listed.payload.messages[0].id
     with pytest.raises(AuthError) as info:
         await client.request("POST", f"messages/{message_id}/modify", json={})
     assert info.value.status == 403

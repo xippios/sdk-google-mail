@@ -11,6 +11,8 @@ document's shape for the decoder's rules the recorded mailbox does not show (kin
 
 import base64
 import json
+import typing
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -19,7 +21,15 @@ import httpx
 import pydantic
 import pytest
 import respx
-from xippios.core import InvalidRequestError, ResultCap, ValidationError, parse, sync
+from xippios.core import (
+    Answer,
+    InvalidRequestError,
+    Result,
+    ResultCap,
+    ValidationError,
+    parse,
+    sync,
+)
 from xippios.core.mcp import cap_result
 from xippios.core.testing import (
     Fixture,
@@ -42,10 +52,13 @@ from xippios.google.mail.mcp import server
 from xippios.google.mail.models import (
     DecodedMessage,
     Label,
+    ListLabelsResponse,
     ListMessagesResponse,
     Message,
     MessagePartBody,
+    Profile,
     SearchRow,
+    Thread,
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -83,6 +96,73 @@ def assert_meta(result: Any, endpoint: str, request: dict[str, Any]) -> None:
     assert (meta.source, meta.endpoint, meta.tenant) == (SOURCE, endpoint, DEMO)
     assert meta.request == {"account": DEMO, **request}
     assert (meta.published_at, meta.vintage, meta.total) == (None, None, None)
+
+
+# The answers and their times -----------------------------------------------------------
+
+READ_WRAPPERS: dict[str, type[Any]] = {
+    "get_profile": Profile,
+    "labels_list": ListLabelsResponse,
+    "messages_attachments_get": MessagePartBody,
+    "messages_get": Message,
+    "messages_list": ListMessagesResponse,
+    "threads_get": Thread,
+}
+AT = datetime(2026, 12, 2, 9, 0, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(("name", "model"), READ_WRAPPERS.items(), ids=READ_WRAPPERS)
+def test_a_read_wrapper_returns_core_s_answer_of_its_model(name: str, model: type[Any]) -> None:
+    """The parsed answer with the time it was retrieved (conventions §4)."""
+    returned = typing.get_type_hints(getattr(api, name))["return"]
+    assert (typing.get_origin(returned), typing.get_args(returned)) == (Answer, (model,))
+
+
+ONE_ANSWER: dict[str, tuple[str, str, Callable[[], Result[Any]]]] = {
+    "get_profile": ("get_profile", "get_profile", lambda: tasks.get_profile(DEMO)),
+    "list_labels": ("labels_list", "list_labels", lambda: tasks.list_labels(DEMO)),
+    "list_messages": (
+        "messages_list",
+        "list_messages",
+        lambda: tasks.list_messages(DEMO, max_results=2),
+    ),
+    "get_message": (
+        "messages_get",
+        "get_message",
+        lambda: tasks.get_message(DEMO, answer("get_message", "ok")["id"]),
+    ),
+    "get_thread": (
+        "threads_get",
+        "get_thread",
+        lambda: tasks.get_thread(DEMO, answer("get_thread", "ok")["id"]),
+    ),
+}
+"""A task of one request: its wrapper, its fixtures' directory and the recorded call."""
+
+
+@pytest.mark.parametrize(("wrapper", "endpoint", "call"), ONE_ANSWER.values(), ids=ONE_ANSWER)
+def test_a_task_states_when_its_answer_was_retrieved(
+    replay_fixture: ReplayFixture,
+    dated: Callable[..., None],
+    wrapper: str,
+    endpoint: str,
+    call: Callable[[], Result[Any]],
+) -> None:
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture(endpoint, "ok")
+    dated(wrapper, AT)
+    assert call().meta.retrieved_at == AT
+
+
+def test_a_search_states_the_time_of_its_oldest_answer(
+    replay_fixture: ReplayFixture, dated: Callable[..., None]
+) -> None:
+    """The list and one read for each message: the oldest of the three (conventions §4)."""
+    mount_search(replay_fixture)
+    dated("messages_list", AT + timedelta(seconds=1))
+    dated("messages_get", AT, AT + timedelta(seconds=2))
+    result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
+    assert result.meta.retrieved_at == AT
 
 
 # list_labels -------------------------------------------------------------------------
@@ -682,7 +762,8 @@ async def test_messages_attachments_get_sends_both_ids_as_path_segments(
     replay_fixture("oauth2_token", "ok")
     url = f"{BASE}/messages/19a0b0c0d0e0f001/attachments/att%2F1"
     route = respx_mock.get(url).respond(200, json={"size": 3, "data": b64url("abc")})
-    body = await api.messages_attachments_get(client_for(DEMO), "19a0b0c0d0e0f001", "att/1")
+    read = await api.messages_attachments_get(client_for(DEMO), "19a0b0c0d0e0f001", "att/1")
+    body = read.payload
     assert isinstance(body, MessagePartBody)
     assert (body.size, text_of(body.data or "")) == (3, "abc")
     assert sent_urls(route) == [url]

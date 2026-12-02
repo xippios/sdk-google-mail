@@ -29,6 +29,7 @@ import re
 import sys
 import typing
 from collections.abc import Callable
+from datetime import UTC, datetime
 from email.message import EmailMessage
 from pathlib import Path
 from types import ModuleType
@@ -806,6 +807,33 @@ def test_a_reply_s_preview_reads_the_original_once(replay_fixture: ReplayFixture
             "threadId": original["threadId"],
         },
     )
+
+
+@pytest.mark.parametrize("confirm", [False, True], ids=["preview", "confirmed"])
+def test_a_reply_states_when_its_original_was_read(
+    replay_fixture: ReplayFixture, dated: Callable[..., None], confirm: bool
+) -> None:
+    """The oldest answer of the call (conventions §4): the original's, which the headers and
+    the thread of the reply come from, confirmed too.
+
+    NOT RECORDED as such: ``create_draft/ok``, the recorded new draft, answers the confirmed
+    reply's ``drafts.create``, and the test asserts the time of the read before it alone
+    (conventions §10, kind 3, within one operation).
+    """
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("create_draft", "reply")
+    replay_fixture("create_draft", "ok")
+    read_at = datetime(2026, 12, 2, 9, 0, 0, tzinfo=UTC)
+    dated("messages_get", read_at)
+    result = tasks_write.create_draft(
+        DEMO,
+        to=[OWN],
+        subject="",
+        body=BODY,
+        in_reply_to_message_id=answer("create_draft", "reply")["id"],
+        confirm=confirm,
+    )
+    assert result.meta.retrieved_at == read_at
 
 
 def test_a_confirmed_reply_joins_the_thread(replay_fixture: ReplayFixture) -> None:
