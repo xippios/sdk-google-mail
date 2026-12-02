@@ -132,6 +132,24 @@ def _meta(
     )
 
 
+MESSAGE_ID = "a message's id, e.g. '19a0b0c0d0e0f001'"
+THREAD_ID = "a thread's id, e.g. '19a0b0c0d0e0f001'"
+"""What a refusal says of an ``id`` that names no message, and no thread (``_check_id``)."""
+
+
+def _check_id(name: str, value: object, what: str) -> str:
+    """``value`` when it can name a record; the refusal says that ``name`` is ``what``.
+
+    An id is a segment of the request's path. An empty one leaves the path of the list, and
+    ``.`` and ``..`` are dropped from a URL's path, so the request would reach another
+    operation than the one asked for. Every task that takes an id checks it here, the write
+    tasks too, before the account's client is asked for.
+    """
+    if not isinstance(value, str) or value.strip() in ("", ".", ".."):
+        raise refused(f"{name} is {what}, not {value!r}")
+    return value
+
+
 LIST_ACCOUNTS_DOC = """List the Gmail accounts this server can reach, by name.
 
 On a server that serves every declared account, every other tool takes one of these names
@@ -325,7 +343,11 @@ async def get_message_async(
             ``google_mail_list_messages`` or ``google_mail_search_messages``.
         include_html: ``True`` returns the HTML version in ``html`` as well, for a
             message whose plain text is missing or poor; it makes the answer longer.
+
+    Raises:
+        InvalidRequestError: ``id`` is empty, ``.`` or ``..``, before any request.
     """
+    _check_id("id", id, MESSAGE_ID)
     answer = await api.messages_get(client_for(account), id, format="full")
     sent = {"id": id, "format": "full", "include_html": include_html}
     return Result(
@@ -358,9 +380,10 @@ async def get_thread_async(
             message from ``start`` on.
 
     Raises:
-        InvalidRequestError: ``start`` is below 0 or ``limit`` below 1, before any
-            request.
+        InvalidRequestError: ``id`` is empty, ``.`` or ``..``, ``start`` is below 0 or
+            ``limit`` below 1, before any request.
     """
+    _check_id("id", id, THREAD_ID)
     if start < 0:
         raise refused(f"start is {start}; it counts messages from 0")
     if limit is not None and limit < 1:
