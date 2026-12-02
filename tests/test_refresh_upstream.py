@@ -149,13 +149,28 @@ def test_a_page_becomes_its_title_its_article_and_its_footer(script: ModuleType)
     ), "the navigation, the widgets and the icons left out"
 
 
+def test_a_path_through_the_console_stays_one_sentence(script: ModuleType) -> None:
+    """The quota page prints a path's ``>`` at the start of a line, after an icon: no line of
+    the Markdown starts a quote there, and the dropped icon leaves no blank line."""
+    page = page_of(script, "pages/handle-errors.md")
+    article = (
+        "<p>Click <strong>Menu</strong>\n<span class='material-icons'>menu</span>\n"
+        "<span aria-label='and then'>&gt;</span> <strong>Dashboard</strong>.</p>"
+    )
+    text = script.reduce(
+        page, served(page.url, devsite(script, title="Resolve errors", article=article))
+    ).decode("utf-8")
+    assert "\n\nClick **Menu**\n\\> **Dashboard**.\n\n" in text
+
+
 def test_a_table_with_merged_cells_stays_html(script: ModuleType) -> None:
     page = page_of(script, "pages/quota.md")
     table = (
         "<table><tr><th colspan='2' class='x'>Limits</th></tr><tr><td>a</td><td>b</td></tr></table>"
     )
     text = script.reduce(
-        page, served(page.url, devsite(script, title="Usage limits", article=table))
+        page,
+        served(page.url, devsite(script, title="Gmail API and MCP server quotas", article=table)),
     ).decode("utf-8")
     assert (
         '\n\n<table>\n<tr><th colspan="2">Limits</th></tr>\n<tr><td>a</td><td>b</td></tr>\n'
