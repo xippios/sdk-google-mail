@@ -51,7 +51,7 @@ from xippios.core.testing import (
 )
 
 from xippios.google.mail import tasks, tasks_write
-from xippios.google.mail._client import DEMO, SOURCE
+from xippios.google.mail._client import DEMO, SOURCE, client_for
 from xippios.google.mail._compose import (
     POLICY,
     PREVIEW_LINES,
@@ -141,6 +141,49 @@ def test_every_write_task_documents_its_parameters_and_the_confirm_rule(
     assert re.search(r"quota\s+units", doc), "what a call costs"
     for parameter in inspect.signature(task).parameters:
         assert re.search(rf"^\s+{parameter}:", doc, re.MULTILINE), parameter
+
+
+def description(task: Callable[..., Any]) -> str:
+    """What an agent reads of a write tool: the docstring before ``Args:``, in one line."""
+    return " ".join((inspect.getdoc(task) or "").split("Args:")[0].split())
+
+
+CHECKING_READS = {
+    "create_draft": ("google_mail_list_messages", 'label_ids=["DRAFT"]'),
+    "delete_draft": ("google_mail_list_messages", 'label_ids=["DRAFT"]'),
+    "send_message": ("google_mail_search_messages", 'q="in:sent"'),
+    "modify_message": ("google_mail_get_message", "label_ids"),
+    "trash_message": ("google_mail_get_message", "label_ids"),
+}
+"""The read tool that shows whether a failed write was applied, and what it is asked with."""
+
+
+@pytest.mark.parametrize("task", WRITE_TASKS.values(), ids=WRITE_TASKS.keys())
+def test_every_write_task_names_the_read_that_shows_whether_it_was_applied(
+    task: Callable[..., Any],
+) -> None:
+    """Conventions §6, https://github.com/xippios/sdk-core/issues/480. The tool is the read
+    server's, since no write tool reads."""
+    text = description(task)
+    tool, asked = CHECKING_READS[task.__name__]
+    assert tool in {tool_name(SOURCE, getattr(tasks, name)) for name in tasks.__all__}
+    assert re.search(
+        rf"If the confirmed call fails, ``{tool}`` on the read server.*?``{re.escape(asked)}``"
+        r".*? shows whether it was applied",
+        text,
+    ), text
+    assert len(text) < 1000, "an agent reads the whole description"
+
+
+@pytest.mark.parametrize("name", ["create_draft", "send_message"])
+def test_a_composing_task_states_the_most_a_reply_sends(name: str) -> None:
+    """A reply's preview reads the original, at the client's attempts; confirmed, the write
+    follows, which is sent once (conventions §6, §8)."""
+    attempts = client_for(DEMO).config.retry.max_attempts
+    assert (
+        f"its preview sends 1 request in {attempts} attempts, retries counted, and the "
+        f"confirmed call 2 in {attempts + 1}"
+    ) in description(WRITE_TASKS[name])
 
 
 @pytest.mark.parametrize("task", WRITE_TASKS.values(), ids=WRITE_TASKS.keys())
