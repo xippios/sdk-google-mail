@@ -16,11 +16,11 @@ and ``0`` into ``False``, and refuses anything else.
   the standard library renders them (``_compose``), the body's first ``PREVIEW_LINES``
   (10) lines and its line count, and the ``threadId``; for ``delete_draft``,
   ``modify_message`` and ``trash_message`` an ``ActionPreview``, the id and, for a modify,
-  the labels. Each says in ``action`` what the confirmed call does. A preview reads
-  nothing, but that of a reply: the headers a reply sends are the original's, so its
-  preview reads the original once (``messages.get``, ``format=metadata`` with
-  Message-ID, References and Subject, 20 quota units), and the confirmed call reads it
-  again.
+  the labels. Each says in ``action`` what the confirmed call does, and names in ``reads`` the
+  operations it read (sdk-core ADR-0050). A preview reads nothing, but that of a reply: the
+  headers a reply sends are the original's, so its preview reads the original once
+  (``messages.get``, ``format=metadata`` with Message-ID, References and Subject, 20 quota
+  units), and the confirmed call reads it again.
 - **Confirmed.** With ``confirm=True`` a task sends the write and returns upstream's
   answer: the ``Draft`` stored, the ``Message`` sent, modified or trashed, as Gmail
   answers them (ids and labels), and for a draft's deletion, which upstream answers
@@ -68,6 +68,7 @@ from xippios.google.mail._compose import (
 )
 from xippios.google.mail.api.drafts_create import ENDPOINT as DRAFTS_CREATE
 from xippios.google.mail.api.drafts_delete import ENDPOINT as DRAFTS_DELETE
+from xippios.google.mail.api.messages_get import ENDPOINT as MESSAGES_GET
 from xippios.google.mail.api.messages_modify import ENDPOINT as MESSAGES_MODIFY
 from xippios.google.mail.api.messages_send import ENDPOINT as MESSAGES_SEND
 from xippios.google.mail.api.messages_trash import ENDPOINT as MESSAGES_TRASH
@@ -207,6 +208,7 @@ def _compose_preview(
     return ComposePreview(
         endpoint=endpoint,
         action=action,
+        reads=[] if reply is None else [MESSAGES_GET],
         thread_id=None if reply is None else reply.thread_id,
         headers=preview_headers(message),
         body_lines=lines[:PREVIEW_LINES],
@@ -235,9 +237,10 @@ async def create_draft_async(
     nothing is stored: the answer is a preview (``performed`` false) with the headers
     and the body's first 10 lines; call again with ``confirm=true`` to store the draft.
     10 quota units. A reply reads the original first, 20 units more: its preview sends 1
-    request in 4 attempts, retries counted, and the confirmed call 2 in 5. If the
-    confirmed call fails, ``google_mail_list_messages`` on the read server with
-    ``label_ids=["DRAFT"]`` shows whether it was applied.
+    request in 4 attempts, retries counted, and the confirmed call 2 in 5; the preview's
+    ``reads`` names that read, else it is empty. If the confirmed call fails,
+    ``google_mail_list_messages`` on the read server with ``label_ids=["DRAFT"]`` shows
+    whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -285,10 +288,10 @@ async def delete_draft_async(
 
     The draft is not moved to the trash: it is gone (``drafts.delete``). Without
     ``confirm=true`` nothing is deleted: the answer is a preview (``performed`` false)
-    naming the draft; call again with ``confirm=true`` to delete it. 10 quota units. If
-    the confirmed call fails, ``google_mail_list_messages`` on the read server with
-    ``label_ids=["DRAFT"]``, which lists a draft by its message's id, shows whether it was
-    applied.
+    naming the draft; call again with ``confirm=true`` to delete it. The preview sends no
+    request, and its ``reads`` is empty. 10 quota units. If the confirmed call fails,
+    ``google_mail_list_messages`` on the read server with ``label_ids=["DRAFT"]``, which
+    lists a draft by its message's id, shows whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -308,6 +311,7 @@ async def delete_draft_async(
                 "permanently; it is not moved to the trash"
             ),
             id=id,
+            reads=[],
         )
         return Result[DeleteOutcome](
             data=preview, meta=_meta(account, DRAFTS_DELETE, sent, retrieved_at=None)
@@ -341,9 +345,9 @@ async def send_message_async(
     nothing is sent: the answer is a preview (``performed`` false) with the headers and
     the body's first 10 lines; call again with ``confirm=true`` to send it. 100 quota
     units. A reply reads the original first, 20 units more: its preview sends 1 request in
-    4 attempts, retries counted, and the confirmed call 2 in 5. If the confirmed call
-    fails, ``google_mail_search_messages`` on the read server with ``q="in:sent"`` shows
-    whether it was applied.
+    4 attempts, retries counted, and the confirmed call 2 in 5; the preview's ``reads`` names
+    that read, else it is empty. If the confirmed call fails, ``google_mail_search_messages``
+    on the read server with ``q="in:sent"`` shows whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -411,9 +415,10 @@ async def modify_message_async(
     (``Label_1``); one label at least, at most 100 to add and 100 to remove. The answer
     is the message with the labels it carries afterwards. Without ``confirm=true``
     nothing changes: the answer is a preview (``performed`` false) naming the message
-    and the labels; call again with ``confirm=true`` to change them. 5 quota units. If the
-    confirmed call fails, ``google_mail_get_message`` on the read server, by the message's
-    ``label_ids``, shows whether it was applied.
+    and the labels; call again with ``confirm=true`` to change them. The preview sends no
+    request, and its ``reads`` is empty. 5 quota units. If the confirmed call fails,
+    ``google_mail_get_message`` on the read server, by the message's ``label_ids``, shows
+    whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -439,6 +444,7 @@ async def modify_message_async(
             endpoint=MESSAGES_MODIFY,
             action=f"{_change(add, remove)} the message {id} of account {account}",
             id=id,
+            reads=[],
             add_label_ids=add,
             remove_label_ids=remove,
         )
@@ -461,9 +467,10 @@ async def trash_message_async(
 
     The answer is the message with the labels it carries afterwards, ``TRASH`` among
     them. Without ``confirm=true`` nothing moves: the answer is a preview (``performed``
-    false) naming the message; call again with ``confirm=true`` to trash it. 20 quota
-    units. If the confirmed call fails, ``google_mail_get_message`` on the read server, by
-    the message's ``label_ids``, shows whether it was applied.
+    false) naming the message; call again with ``confirm=true`` to trash it. The preview
+    sends no request, and its ``reads`` is empty. 20 quota units. If the confirmed call
+    fails, ``google_mail_get_message`` on the read server, by the message's ``label_ids``,
+    shows whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -480,6 +487,7 @@ async def trash_message_async(
             endpoint=MESSAGES_TRASH,
             action=f"move the message {id} of account {account} to the trash",
             id=id,
+            reads=[],
         )
         return Result[ChangeOutcome](
             data=preview, meta=_meta(account, MESSAGES_TRASH, sent, retrieved_at=None)

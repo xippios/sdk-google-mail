@@ -407,6 +407,9 @@ class ComposePreview(UpstreamModel):
         endpoint: The operation the confirmed call sends, ``gmail.users.drafts.create``
             or ``gmail.users.messages.send``.
         action: What the confirmed call does, in one sentence.
+        reads: The operations the preview read (sdk-core ADR-0050):
+            ``["gmail.users.messages.get"]`` for a reply, whose headers and thread are the
+            original's; ``[]`` for a new conversation, whose preview sends no request.
         thread_id: The ``threadId`` the confirmed call sends, the original's for a
             reply; ``None`` for a new conversation.
         headers: The message's To, Cc, Bcc, Subject, In-Reply-To and References, each
@@ -418,6 +421,7 @@ class ComposePreview(UpstreamModel):
     performed: Literal[False] = False
     endpoint: str
     action: str
+    reads: list[str]
     thread_id: str | None
     headers: list[MessagePartHeader]
     body_lines: list[str]
@@ -427,7 +431,7 @@ class ComposePreview(UpstreamModel):
 class ActionPreview(UpstreamModel):
     """What ``delete_draft``, ``modify_message`` or ``trash_message`` would do; nothing was.
 
-    Returned while ``confirm`` is false; the preview reads nothing.
+    Returned while ``confirm`` is false; the preview sends no request.
 
     Attributes:
         performed: ``False``: nothing was changed. The tag that tells a preview from
@@ -436,6 +440,8 @@ class ActionPreview(UpstreamModel):
             ``gmail.users.messages.trash``.
         action: What the confirmed call does, in one sentence.
         id: The draft's id (``delete_draft``) or the message's (the others).
+        reads: The operations the preview read, ``[]``: it shows what the call was given and
+            not the record (sdk-core ADR-0050).
         add_label_ids: The label ids ``modify_message`` would add; ``[]`` otherwise.
         remove_label_ids: The label ids ``modify_message`` would remove; ``[]``
             otherwise.
@@ -445,6 +451,7 @@ class ActionPreview(UpstreamModel):
     endpoint: str
     action: str
     id: str
+    reads: list[str]
     add_label_ids: list[str] = Field(default_factory=list)
     remove_label_ids: list[str] = Field(default_factory=list)
 
