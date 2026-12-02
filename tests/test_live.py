@@ -1,4 +1,9 @@
-"""Live smoke tests, one per task, skipped unless XIPPIOS_LIVE_TESTS=1 (conventions §10).
+"""Live smoke tests, skipped unless XIPPIOS_LIVE_TESTS=1 (conventions §10).
+
+One test per read task, and the five write tasks in two sequences, so every task is called
+once at least. After a run, xippios-core's testing plugin prints the requests they sent in
+one line, ``requests sent by the live run: <n>``: in the log of ``live.yml``, that line is the
+count a release cites (``/release-prep``), so this header states none.
 
 Every live test takes the ``demo_account`` fixture: live runs reach the demo account only,
 a throwaway gmail.com mailbox, with ``GOOGLE_DEMO_REFRESH_TOKEN`` and the OAuth client pair
@@ -24,16 +29,6 @@ https://github.com/xippios/sdk-google-mail/issues/7). Then it creates, reads bac
 previews, creates, reads back and deletes one draft; the message sequence sends one
 message, reads it back, previews a reply to it (the original's metadata read), stars and
 unstars it with two modifies and trashes it.
-
-The calls of one run, 544 quota units (``docs/upstream/pages/quota.md``) with nothing to
-sweep: one token request per test, which costs no quota; the reads, 242:
-``users.getProfile`` 1; ``labels.list`` 1; ``messages.list`` 5, three times (the list,
-and an id each for the message and the thread); the search of two messages, 5 + 2 x 20;
-``messages.get`` with ``format=full`` 60; ``threads.get`` with ``format=full`` 120;
-``list_accounts`` sends nothing; the writes, 302: per sequence ``users.getProfile`` 1 and
-the sweep's search 5 (20 more and a trash, 20, per leftover); the draft's create 10,
-read-back 60 and delete 10; the message's send 100, read-back 60, reply preview 20, two
-modifies 5 each and trash 20.
 """
 
 from datetime import timedelta

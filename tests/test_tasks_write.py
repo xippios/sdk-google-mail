@@ -14,9 +14,8 @@ route and decoded, and compared with what the task was given.
 
 The composer's, the previews' and the refusals' tests need no fixture: a preview sends
 nothing, which ``respx`` shows by answering nothing; a message built in memory tests the
-composer, not a fixture. NOT RECORDED (conventions §10): the original a reply is composed
-from in memory (kind 2), and the recorded answer two confirmed tests serve to a request it
-was not recorded for, within its operation (kind 3); each test says which.
+composer, not a fixture, and is an input of its test. A test that serves an answer that was
+not recorded for its request says which one and names its kind (conventions §10).
 """
 
 import base64
@@ -49,6 +48,7 @@ from xippios.core.testing import (
     load_fixture,
     mcp_call,
     mcp_call_text,
+    response_from_fixture,
     sent_bodies,
     sent_urls,
 )
@@ -283,9 +283,9 @@ def test_a_non_ascii_subject_and_body_survive_raw_as_seven_bit_text() -> None:
 
 
 def test_a_reply_takes_the_original_s_thread_ids_and_subject() -> None:
-    """NOT RECORDED: the original is composed from the discovery document's
-    ``schemas.Message``, its headers as ``create_draft/reply`` recorded them, with a
-    ``References`` that recording lacks (conventions §10, kind 2)."""
+    """The original is composed from the discovery document's ``schemas.Message``, its headers
+    as ``create_draft/reply`` recorded them, with a ``References`` that recording lacks: it is
+    an input of the test, not an answer from Gmail."""
     original = Message.model_validate(
         {
             "id": "m1",
@@ -825,7 +825,7 @@ def test_a_write_s_401_is_sent_once_and_the_next_write_refreshes_first(
     route = respx_mock.post(trashed.request.url)
     route.side_effect = [
         httpx.Response(401, json=refusal),
-        httpx.Response(200, content=trashed.response.content),
+        response_from_fixture(trashed),
     ]
     message_id = answer("trash_message", "ok")["id"]
     with pytest.raises(AuthError, match="did nothing, so the call can be sent again") as info:

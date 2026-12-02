@@ -3,10 +3,9 @@
 Every exchange is a recorded one: the refresh (``oauth2_token/ok``), the token endpoint's
 ``invalid_grant`` and ``invalid_client``, the profile and its 401 to a garbage bearer
 (``get_profile/unauthenticated``). One test serves the refresh's answer changed in memory
-and says so (conventions §10). Offline, core's plugin pins
-``RenewingBearerAuth.credential`` and sets ``GOOGLE_DEMO_REFRESH_TOKEN``,
-``GOOGLE_CLIENT_ID`` and ``GOOGLE_CLIENT_SECRET`` to its placeholder
-(``xippios_placeholder_key_envs``), so the refresh sends the placeholder.
+and says so (conventions §10). Offline, core's plugin sets the secret variables of
+``_client.ENV_VARS`` to its placeholder and pins ``RenewingBearerAuth.credential``, so the
+refresh sends the placeholder (``placeholder_api_key``).
 """
 
 import json
@@ -16,12 +15,16 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from urllib.parse import parse_qsl
 
-import httpx
 import pytest
 import respx
 from xippios.core import AsyncClient, AuthError, ConfigError, ValidationError
-from xippios.core.testing import Fixture, ReplayFixture, fixture_path, load_fixture
-from xippios.core.testing.plugin import PLACEHOLDER_KEY
+from xippios.core.testing import (
+    Fixture,
+    ReplayFixture,
+    fixture_path,
+    load_fixture,
+    response_from_fixture,
+)
 
 from xippios.google.mail import api, tasks
 from xippios.google.mail._auth import (
@@ -44,15 +47,6 @@ REVOKED = (
 
 def recorded(endpoint: str, case: str) -> Fixture:
     return load_fixture(fixture_path(FIXTURES, endpoint, case))
-
-
-def answer(fixture: Fixture) -> httpx.Response:
-    """The recorded answer as a fresh response, for a route that answers in turn."""
-    return httpx.Response(
-        fixture.response.status,
-        headers=fixture.response.headers,
-        content=fixture.response.content,
-    )
 
 
 class Clock:
@@ -85,7 +79,7 @@ def test_one_refresh_serves_every_call_within_the_expiry(replay_fixture: ReplayF
 
 
 def test_the_refresh_sends_the_documented_form_and_the_bearer_the_access_token(
-    replay_fixture: ReplayFixture,
+    replay_fixture: ReplayFixture, placeholder_api_key: str
 ) -> None:
     """``oauth2-web-server.md``'s refresh: four form fields; then the access token as bearer."""
     token = replay_fixture("oauth2_token", "ok")
@@ -94,8 +88,8 @@ def test_the_refresh_sends_the_documented_form_and_the_bearer_the_access_token(
     form = dict(parse_qsl(token.calls.last.request.content.decode()))
     assert sorted(form) == ["client_id", "client_secret", "grant_type", "refresh_token"]
     assert form["grant_type"] == "refresh_token"
-    assert form["refresh_token"] == PLACEHOLDER_KEY, "the key is the refresh token"
-    assert form["client_id"] == form["client_secret"] == PLACEHOLDER_KEY
+    assert form["refresh_token"] == placeholder_api_key, "the key is the refresh token"
+    assert form["client_id"] == form["client_secret"] == placeholder_api_key
     sent = profile.calls.last.request.headers["authorization"]
     assert sent == "Bearer REDACTED", "the recorded access token, never the refresh token"
 
@@ -142,8 +136,8 @@ def test_a_read_s_401_refreshes_once_and_sends_it_again(
     token = replay_fixture("oauth2_token", "ok")
     profile = respx_mock.get(PROFILE_URL)
     profile.side_effect = [
-        answer(recorded("get_profile", "unauthenticated")),
-        answer(recorded("get_profile", "ok")),
+        response_from_fixture(recorded("get_profile", "unauthenticated")),
+        response_from_fixture(recorded("get_profile", "ok")),
     ]
     result = tasks.get_profile(DEMO)
     assert result.data.email_address == "user@example.com"
@@ -253,9 +247,11 @@ def test_nothing_is_written_to_disk(
     monkeypatch.chdir(cwd)
     before = _files(ROOT)
     token = replay_fixture("oauth2_token", "ok")
-    ok, refused = recorded("get_profile", "ok"), recorded("get_profile", "unauthenticated")
     profile = respx_mock.get(PROFILE_URL)
-    profile.side_effect = [answer(ok), answer(ok), answer(ok), answer(refused), answer(ok)]
+    profile.side_effect = [
+        response_from_fixture(recorded("get_profile", case))
+        for case in ("ok", "ok", "ok", "unauthenticated", "ok")
+    ]
     tasks.get_profile(DEMO)  # outside the watch: the first imports
     TENANTS.reset()
     with no_writes() as writes:

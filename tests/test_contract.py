@@ -143,7 +143,10 @@ def test_an_unknown_account_names_the_source_google_mail() -> None:
 
 def test_a_thread_cut_whose_first_message_alone_passes_the_cap_names_no_resume() -> None:
     """The note says so and names no offset, where it ended ``resume with start=0``, the
-    start the call had just used."""
+    start the call had just used.
+
+    The message is an input of the test, not an answer from Gmail.
+    """
     message = DecodedMessage.model_validate(
         {
             "id": "m1",

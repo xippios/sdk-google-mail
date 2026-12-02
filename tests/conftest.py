@@ -1,4 +1,3 @@
-# This file is the template's, edited by hand for the account model; keep the edits at an update.
 import contextlib
 import os
 import sys
@@ -16,13 +15,10 @@ from xippios.google.mail import api
 from xippios.google.mail._client import DEMO, TENANTS
 
 # Core's plugin keeps the default run offline and free of real keys (sdk-core ADR-0035),
-# runs anyio tests on asyncio and serves the family check in tests/test_family.py; the
-# variables it sets to the placeholder are named under xippios_placeholder_key_envs in
-# pyproject.toml, not here: GOOGLE_DEMO_REFRESH_TOKEN, GOOGLE_CLIENT_ID and
-# GOOGLE_CLIENT_SECRET. No network outside a test marked live or network, no rate-limit
-# waits, and every RefreshTokenAuth sends PLACEHOLDER_KEY as every credential of the
-# refresh, pinned on RenewingBearerAuth.credential. What stays here is which accounts
-# exist in a test: demo only.
+# runs anyio tests on asyncio and serves the family check in tests/test_family.py; it sets
+# each secret variable of _client.ENV_VARS to its placeholder, so none is named here, and
+# every RefreshTokenAuth sends the placeholder as every credential of the refresh. What
+# stays here is which accounts exist in a test: demo only.
 pytest_plugins = ["xippios.core.testing.plugin"]
 
 # Once, when pytest imports this file, before any fixture of any scope: GOOGLE_ACCOUNTS and

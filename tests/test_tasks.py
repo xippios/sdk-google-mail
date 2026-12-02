@@ -228,10 +228,10 @@ def test_a_write_s_401_says_that_it_was_refused_and_can_be_sent_again(
 def granted(scopes: str) -> RefreshTokenAuth:
     """Demo's auth after a refresh whose answer granted ``scopes``.
 
-    NOT RECORDED: the token answer composed from its table in
-    ``docs/upstream/pages/oauth2-web-server.md``, in the shape ``oauth2_token/ok`` was
-    recorded, its access token made up and ``scopes`` its ``scope``, the documented scopes
-    space-delimited (conventions §10, kind 2).
+    The token answer is composed from its table in ``docs/upstream/pages/oauth2-web-server.md``,
+    in the shape ``oauth2_token/ok`` was recorded, its access token made up and ``scopes`` its
+    ``scope``, the documented scopes space-delimited. Given to ``read_token`` alone, it is an
+    input of the test, not an answer from Google's token endpoint.
     """
     auth = refresh_auth(DEMO)
     request = httpx.Request("POST", TOKEN_URL)
@@ -388,6 +388,11 @@ def test_a_400_of_another_reason_is_an_invalid_request_too() -> None:
 async def test_a_documented_400_reaches_an_agent_and_is_sent_once(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
+    """The tool's text is upstream's message, after one request.
+
+    NOT RECORDED: the page's sample for ``badRequest``, as ``documented`` composes it
+    (conventions §10, kind 2).
+    """
     replay_fixture("oauth2_token", "ok")
     sample = documented(400, "badRequest", SORTING)
     route = respx_mock.get(PROFILE_URL).respond(400, json=json.loads(sample.content))
@@ -467,6 +472,9 @@ def test_a_spent_minute_holds_the_account_s_next_call_back(
 
     The wait is over the 30 s that core's policy waits out, so the next call is refused at
     once without sending (sdk-core ADR-0037).
+
+    NOT RECORDED: the page's sample for ``userRateLimitExceeded``, as ``documented``
+    composes it (conventions §10, kind 2).
     """
     replay_fixture("oauth2_token", "ok")
     sample = documented(403, "userRateLimitExceeded", "User Rate Limit Exceeded")
