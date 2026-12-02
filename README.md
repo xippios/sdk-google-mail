@@ -6,6 +6,63 @@ Typed Python client, MCP server and FastAPI routes for
 upstream documentation; every response carries its metadata (source, endpoint,
 retrieved_at, request).
 
+## Scope
+
+Gmail's discovery document (`docs/upstream/discovery.json`) gives each method an id, and the
+names here are what stands in it after `gmail.users.`. The package wraps 11 of the 79 methods:
+six that read, `getProfile`, `labels.list`, `messages.list`, `messages.get`,
+`messages.attachments.get` and `threads.get`, and five that write, `drafts.create`,
+`drafts.delete`, `messages.send`, `messages.modify` and `messages.trash`. The table under Status
+below gives the task of each but `messages.attachments.get`, a wrapper of
+`xippios.google.mail.api` that has no task yet
+(https://github.com/xippios/sdk-google-mail/issues/7).
+
+The package leaves out these methods:
+
+- of the drafts, to read them, `drafts.get` and `drafts.list`
+  (https://github.com/xippios/sdk-google-mail/issues/7), and to change and send one,
+  `drafts.update` and `drafts.send` (https://github.com/xippios/sdk-google-mail/issues/21);
+- of the labels, `labels.get`, `labels.create`, `labels.update`, `labels.patch` and
+  `labels.delete` (https://github.com/xippios/sdk-google-mail/issues/22);
+- of the messages, `messages.untrash` (https://github.com/xippios/sdk-google-mail/issues/24),
+  `messages.batchModify`, which relabels many in one call
+  (https://github.com/xippios/sdk-google-mail/issues/47), and `messages.import` and
+  `messages.insert`, which put a message into the mailbox without sending it
+  (https://github.com/xippios/sdk-google-mail/issues/48);
+- of the threads, `threads.list`, `threads.modify`, `threads.trash` and `threads.untrash`
+  (https://github.com/xippios/sdk-google-mail/issues/43);
+- permanent deletion, `messages.delete`, `messages.batchDelete` and `threads.delete`
+  (https://github.com/xippios/sdk-google-mail/issues/46);
+- the changes of a mailbox since a history id, `history.list`
+  (https://github.com/xippios/sdk-google-mail/issues/44);
+- the 45 methods under `settings`, the vacation responder, forwarding, filters, send-as aliases,
+  delegates and the rest (https://github.com/xippios/sdk-google-mail/issues/45);
+- push notifications, `watch` and `stop` (https://github.com/xippios/sdk-google-mail/issues/49).
+
+A documented choice that a caller of a task cannot make stands here with its issue:
+
+- The next page of `search_messages`, and the messages in spam and trash, which `list_messages`
+  takes as `page_token` and `include_spam_trash`. A search shows 20 messages unless it is told
+  otherwise, where Gmail's own default is 100, and 23 at most
+  (https://github.com/xippios/sdk-google-mail/issues/26).
+- The `format`, the `metadataHeaders` and the partial answer (`fields`) of a read: `get_message`
+  and `get_thread` read a message whole and show nine of its headers
+  (https://github.com/xippios/sdk-google-mail/issues/76). Reply-To is not among the nine
+  (https://github.com/xippios/sdk-google-mail/issues/25), and no task returns a message as its
+  RFC 2822 text, `format=raw` (https://github.com/xippios/sdk-google-mail/issues/27).
+- Attachments and an HTML part in a composed message and the upload that a larger one takes
+  (https://github.com/xippios/sdk-google-mail/issues/23), a recipient whose domain is not ASCII
+  (https://github.com/xippios/sdk-google-mail/issues/7) and an alias as its sender
+  (https://github.com/xippios/sdk-google-mail/issues/45).
+- The scopes of a grant: `xippios-google-mail-auth` asks for `gmail.readonly` or for
+  `gmail.modify`, and for none of the narrower scopes that the discovery document names
+  (https://github.com/xippios/sdk-google-mail/issues/86).
+
+`userId` is no such choice: a grant opens the mailbox of its own account, which the argument
+`account` names, so the package sends `me`. Nor are the parameters beside `fields` that the
+document gives every method, such as `alt` and `quotaUser`: the package reads JSON, and the
+account that signs a request is the user whose quota it spends.
+
 ## Install
 
 ```bash

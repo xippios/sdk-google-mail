@@ -44,19 +44,21 @@ tests/
   test_account_lock.py  the package's wiring of core's --account lock on both servers
   test_contract.py the package contract's own part: ENV_VARS, what each tasks module declares
                    for its server, the read server's hold to loopback among it, what a caller is
-                   told, and no reference scaffold
+                   told, the README's Scope against the discovery document, and no reference
+                   scaffold
   test_tasks_messages.py  the read tasks on labels, messages and threads: replays, MCP
-                   calls, the search bound, the thread's slice and cut note, and the decoder's
+                   calls, the search's bound, its note and its default page against the
+                   discovery document, the thread's slice and cut note, and the decoder's
                    rules on messages built in memory
   test_tasks_write.py  the write tasks: previews that send nothing, the refusals before
-                   any request, the composer, replays and MCP calls of the confirmed
-                   tools, the write server (core's assert_write_tools) and the live
-                   tests' safety helper
+                   any request, those of an id for the read tasks too, the composer, replays
+                   and MCP calls of the confirmed tools, the write server (core's
+                   assert_write_tools) and the live tests' safety helper
   test_record_fixture.py  the recorder's step, its check and its write safety rule, offline
   test_refresh_upstream.py  the capture script's declaration and its hook, offline
   test_observed.py  docs/upstream/OBSERVED.md: each note's operation, recording and date, no
-                   recorded answer with a quota header, no dated note and no citation of
-                   evidence that the repository does not hold outside it
+                   recorded answer with a quota header, no dated note outside the file and no
+                   citation of evidence that the repository does not hold
 docs/
   adr/0001-scope-sets-consent-decoded-view-and-loopback.md  the two scope sets, the consent,
                    the decoded view and both servers on loopback
