@@ -11,4 +11,54 @@ namespace package, and so is `src/xippios/google/`, the provider level.
 Where the API's operation ids repeat across its services, `api/` keeps one module per service
 instead, named after the service, and this file says so (conventions §2).
 
-<!-- What this package adds to the family's tree, in a code block laid out as that tree is: a line per file or directory with what it holds, the modules of `api/` and the package's own scripts and tests among them. -->
+```
+src/xippios/google/mail/
+  _auth.py         RefreshTokenAuth, the renewing bearer, a subclass of core's
+                   RenewingBearerAuth, and SCOPE_SETS
+  _consent.py      xippios-google-mail-auth, the loopback PKCE consent that prints a
+                   refresh token once
+  _compose.py      the RFC 2822 text a write task sends (EmailMessage, 7-bit, CRLF; no
+                   From), its base64url raw, the address and subject checks, a reply's
+                   headers from the original (Reply)
+  _decode.py       decode_message, the decoded view of a message's MIME tree
+src/xippios/google/mail/api/
+  <operation>.py   one module per operation, named by its method id minus the shared
+                   gmail.users. (conventions §2): the reads get_profile, labels_list,
+                   messages_list, messages_get, threads_get and messages_attachments_get,
+                   the last behind no task, and the writes drafts_create, drafts_delete,
+                   messages_send, messages_modify and messages_trash
+scripts/
+  record_fixture.py  records one exchange of the demo account, sent once by core's send_once,
+                     or every exchange of a task run for demo, a write task under the write
+                     safety rule; core's Scrub takes the credentials in their every form, then
+                     its own step the addresses, names, ids and tokens, inside core's frame
+tests/
+  fixtures/        recorded responses, never hand-written: <wrapper>/<case>.json, or
+                   <task>/<case>.json for an exchange recorded through a task (conventions
+                   §10), the k-th exchange of one recording <task>/<case>_<k>.json
+  conftest.py      beside the family's: the demo account alone, dated, which gives a wrapper's
+                   answers their times, and no_writes, a session-wide audit hook
+                   (sys.addaudithook) that watches every file write of the tests that take it
+  test_auth.py     RefreshTokenAuth: the refresh, a read's 401 sent again, the refusals, no disk
+  test_consent.py  the consent tool, offline
+  test_account_lock.py  the package's wiring of core's --account lock on both servers
+  test_contract.py the package contract's own part: ENV_VARS, what each tasks module declares
+                   for its server, the read server's hold to loopback among it, what a caller is
+                   told, and no reference scaffold
+  test_tasks_messages.py  the read tasks on labels, messages and threads: replays, MCP
+                   calls, the search bound, the thread's slice and cut note, and the decoder's
+                   rules on messages built in memory
+  test_tasks_write.py  the write tasks: previews that send nothing, the refusals before
+                   any request, the composer, replays and MCP calls of the confirmed
+                   tools, the write server (core's assert_write_tools) and the live
+                   tests' safety helper
+  test_record_fixture.py  the recorder's step, its check and its write safety rule, offline
+  test_refresh_upstream.py  the capture script's declaration and its hook, offline
+docs/
+  adr/0001-scope-sets-consent-decoded-view-and-loopback.md  the two scope sets, the consent,
+                   the decoded view and both servers on loopback
+```
+
+`tests/test_tasks.py`, the family's, holds beside the replays `classify` on the recorded and the
+documented error answers and the value sets written by hand, held against
+`docs/upstream/discovery.json`.
