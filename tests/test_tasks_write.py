@@ -1,15 +1,16 @@
 """The write tasks: previews send nothing, confirmed writes replay, the write server serves them.
 
 The fixtures are recorded through the tasks with ``scripts/record_fixture.py`` under
-demo's write grant (``gmail.modify``), in this order, so that everything written was
-cleaned up again: ``create_draft/ok`` (a draft to demo itself, Subject ``xippios-live
-draft``), ``delete_draft/ok`` (that draft), ``send_message/ok`` (a message to demo itself,
-Subject ``xippios-live send``), ``create_draft/reply`` (a reply's preview, which reads
-that message's metadata), ``trash_message/ok`` (that message) and ``modify_message/ok``
-(``STARRED`` added and ``UNREAD`` removed in one call, on that message). Each replays
+demo's write grant (``gmail.modify``), so that everything written was cleaned up again. Four
+are of 2026-12-02, in this order: ``create_draft/ok`` (a draft to demo itself, Subject
+``xippios-live draft``), ``delete_draft/ok`` (that draft), ``send_message/ok`` (a message to
+demo itself, Subject ``xippios-live send``) and ``trash_message/ok`` (that message). Two are
+of 2026-10-29 and still name the message sent and trashed that day, which no other fixture
+holds: ``create_draft/reply`` (a reply's preview, which reads its metadata) and
+``modify_message/ok`` (``STARRED`` added and ``UNREAD`` removed in one call). Each replays
 after ``oauth2_token/write``, the refresh under the write grant. A recorded request holds
-no ``raw`` (the recorder drops it), so what a confirmed call sent is read from the route
-and decoded, and compared with what the task was given.
+``REDACTED`` in the place of its ``raw``, so what a confirmed call sent is read from the
+route and decoded, and compared with what the task was given.
 
 The composer's, the previews' and the refusals' tests need no fixture: a preview sends
 nothing, which ``respx`` shows by answering nothing; a message built in memory tests the
