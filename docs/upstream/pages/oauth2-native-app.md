@@ -2,55 +2,48 @@ Converted by `scripts/refresh_upstream.py` from https://developers.google.com/id
 
 # OAuth 2.0 for Desktop Apps
 
-> **Note:** If you are new to OAuth 2.0, we
-> recommend that you read the
-> [OAuth 2.0 overview](https://developers.google.com/identity/protocols/oauth2) before
-> getting started. The overview summarizes OAuth 2.0 flows that Google
-> supports, which can help you to ensure that you've selected the right flow
-> for your application.
+> **Note:** If you are new to OAuth 2.0, we recommend that
+> you read the [OAuth 2.0 overview](https://developers.google.com/identity/protocols/oauth2)
+> before getting started. The overview summarizes OAuth 2.0 flows that Google
+> supports, which can help you to ensure that you've selected the right flow for
+> your application.
 
-This document explains how desktop applications (such as applications
-running on Windows, macOS, or Linux, or command-line interface (CLI)
-tools) use Google's OAuth 2.0 endpoints to authorize access to
-Google APIs.
+This document explains how desktop applications (such as applications running on
+Windows, macOS, or Linux, or command-line interface (CLI) tools) use Google's
+OAuth 2.0 endpoints to authorize access to Google APIs.
 
-OAuth 2.0 allows users to share specific data with an application while
-keeping their usernames, passwords, and other information
-private.
-For example, an application can use OAuth 2.0 to obtain permission from
-users to store files in their Google Drives.
+OAuth 2.0 allows users to share specific data with an application while keeping
+their usernames, passwords, and other information private. For example, an
+application can use OAuth 2.0 to obtain permission from users to store files in
+their Google Drives.
 
 Desktop applications are installed locally on a user's machine (such as
-standalone desktop software, developer CLI tools, background sync
-utilities, or scripts). Because these apps are distributed to individual
-devices, it is assumed that these apps cannot keep secrets (they are
-public clients). They can access Google APIs while the user is actively
-interacting with the app or when the app is running in the background.
+standalone desktop software, developer CLI tools, background sync utilities, or
+scripts). Because these apps are distributed to individual devices, it is
+assumed that these apps cannot keep secrets (they are public clients). They can
+access Google APIs while the user is actively interacting with the app or when
+the app is running in the background.
 
 This authorization flow is similar to the one used for
-[web server applications](https://developers.google.com/identity/protocols/oauth2/web-server). The
-main difference is that desktop apps must open the system browser and
-supply a local redirect URI (such as a loopback IP address) to handle
-responses from Google's authorization server.
+[web server applications](https://developers.google.com/identity/protocols/oauth2/web-server). The main difference is that desktop
+apps must open the system browser and supply a local redirect URI (such as a
+loopback IP address) to handle responses from Google's authorization server.
 
 ## Libraries and samples
 
-We recommend using the Google API Client Libraries for your programming
-language (e.g., Python, Java, Node.js, Go, .NET) when implementing
-OAuth 2.0 for desktop applications. The client libraries handle user
-authorization and token management, making implementation simpler and less
-error-prone than using the lower-level HTTP/REST endpoints directly.
+We recommend using the Google API Client Libraries for your programming language
+(e.g., Python, Java, Node.js, Go, .NET) when implementing OAuth 2.0 for desktop
+applications. The client libraries handle user authorization and token
+management, making implementation simpler and less error-prone than using the
+lower-level HTTP/REST endpoints directly.
 
-For mobile apps, see the
-[Android](https://developer.android.com/identity/authorization) and
-[iOS](https://developers.google.com/identity/sign-in/ios/api-access) authorization
-guides.
+For mobile apps, see the [Android](https://developer.android.com/identity/authorization) and [iOS](https://developers.google.com/identity/sign-in/ios/api-access)
+authorization guides.
 
-For apps running on devices that don't support a system browser or that
-have limited input capabilities, such as TVs, game consoles, cameras,
-or printers, see
-[OAuth 2.0 for TVs & Devices](https://developers.google.com/identity/protocols/oauth2/limited-input-device)
-or [Sign-In on TVs and Limited Input Devices](https://developers.google.com/identity/gsi/web/guides/devices).
+For apps running on devices that don't support a system browser or that have
+limited input capabilities, such as TVs, game consoles, cameras, or printers,
+see [OAuth 2.0 for TVs & Devices](https://developers.google.com/identity/protocols/oauth2/limited-input-device) or
+[Sign-In on TVs and Limited Input Devices](https://developers.google.com/identity/gsi/web/guides/devices).
 
 ## Prerequisites
 
@@ -150,7 +143,8 @@ Two methods of creating the code challenge are supported.
 ### Step 2: Send a request to Google's OAuth 2.0 server
 
 To obtain user authorization, send a request to Google's authorization server at
-`https://accounts.google.com/o/oauth2/v2/auth`. This endpoint handles active session lookup,
+`https://accounts.google.com/o/oauth2/v2/auth`. This endpoint
+handles active session lookup,
 authenticates the user, and obtains user consent. The endpoint is only accessible over SSL, and it
 refuses HTTP (non-SSL) connections.
 
@@ -218,33 +212,42 @@ the following step.
 
 #### Errors
 
-Requests to Google's OAuth 2.0 authorization endpoint may display user-facing error messages
-instead of the expected authentication and authorization flows. Common error codes and suggested
-resolutions are:
+Requests to Google's OAuth 2.0 authorization endpoint may display user-facing
+error messages instead of the expected authentication and authorization flows.
+Common error codes and suggested resolutions are:
 
 ##### `admin_policy_enforced`
 
-The Google Account is unable to authorize one or more scopes requested due to the policies of
-their Google Workspace administrator. See the Google Workspace Admin help article
-[Control which third-party & internal apps access Google Workspace data](https://support.google.com/a/answer/7281227)
-for more information about how an administrator may restrict access to all scopes or sensitive and
-restricted scopes until access is explicitly granted to your OAuth client ID.
+The Google Account is unable to authorize one or more scopes requested due to
+the policies of their Google Workspace administrator. See the Google Workspace
+Admin help article
+[Control which third-party & internal apps access Google Workspace
+data](https://support.google.com/a/answer/7281227)
+for more information about how an administrator may restrict access to all
+scopes or sensitive and restricted scopes until access is explicitly granted
+to your OAuth client ID.
 
 ##### `disallowed_useragent`
 
-The authorization endpoint is displayed inside an embedded user-agent disallowed by Google's
-[OAuth 2.0 Policies](https://developers.google.com/identity/protocols/oauth2/policies#browsers).
+The authorization endpoint is displayed inside an embedded user-agent
+disallowed by Google's
+[OAuth 2.0
+Policies](https://developers.google.com/identity/protocols/oauth2/policies#browsers).
 
-iOS and macOS developers may encounter this error when opening authorization requests in
+iOS and macOS developers may encounter this error when opening authorization
+requests in
 [`WKWebView`](https://developer.apple.com/documentation/webkit/wkwebview).
 Developers should instead use iOS libraries such as
-[Google Sign-In for iOS](https://developers.google.com/identity/sign-in/ios) or OpenID Foundation's
-[AppAuth for iOS](https://openid.github.io/AppAuth-iOS/).
+[Google Sign-In for iOS](https://developers.google.com/identity/sign-in/ios) or OpenID
+Foundation's
+[AppAuth for
+iOS](https://openid.github.io/AppAuth-iOS/).
 
-Web developers may encounter this error when an iOS or macOS app opens a general web link in
-an embedded user-agent and a user navigates to Google's OAuth 2.0 authorization endpoint from
-your site. Developers should allow general links to open in the default link handler of the
-operating system, which includes both
+Web developers may encounter this error when an iOS or macOS app opens a
+general web link in an embedded user-agent and a user navigates to Google's
+OAuth 2.0 authorization endpoint from your site. Developers should allow
+general links to open in the default link handler of the operating system,
+which includes both
 [Universal Links](https://developer.apple.com/ios/universal-links/)
 handlers or the default browser app. The
 [`SFSafariViewController`](https://developer.apple.com/documentation/safariservices/sfsafariviewcontroller)
@@ -252,8 +255,8 @@ library is also a supported option.
 
 ##### `org_internal`
 
-The OAuth client ID in the request is part of a project limiting access to Google Accounts in a
-specific
+The OAuth client ID in the request is part of a project limiting access to
+Google Accounts in a specific
 [Google Cloud Organization](https://cloud.google.com/resource-manager/docs/cloud-platform-resource-hierarchy#organizations).
 For more information about this configuration option see the
 [User type](https://support.google.com/cloud/answer/10311615#user-type)
@@ -261,61 +264,68 @@ section in the Setting up your OAuth consent screen help article.
 
 ##### `deleted_client`
 
-The OAuth client being used to make the request has been deleted. Deletion can happen manually
-or automatically in the case of
-[unused clients](https://support.google.com/cloud/answer/15549257#unused-client-deletion). Deleted clients can be restored within 30 days of the deletion.
+The OAuth client being used to make the request has been deleted. Deletion
+can happen manually or automatically in the case of
+[unused clients](https://support.google.com/cloud/answer/15549257#unused-client-deletion). Deleted clients can be restored
+within 30 days of the deletion.
 [Learn more](https://support.google.com/cloud/answer/15549257#delete-oauth-clients).
 
 ##### `invalid_grant`
 
 If you are using a
-[code verifier and
-challenge](https://developers.google.com/identity/protocols/oauth2/native-app#step1-code-verifier), the `code_callenge` parameter is invalid or missing. Ensure that the
-`code_challenge` parameter is set correctly.
+[code
+verifier and challenge](https://developers.google.com/identity/protocols/oauth2/native-app#step1-code-verifier), the `code_challenge` parameter is
+invalid or missing. Ensure that the `code_challenge` parameter is
+set correctly.
 
-[When refreshing an access token](https://developers.google.com/identity/protocols/oauth2/native-app#offline), the token may have expired or has
-been invalidated.
-Authenticate the user again and ask for user consent to obtain new tokens. If you are continuing
-to see this error, ensure that your application has been configured correctly and that you are
-using the correct tokens and parameters in your request. Otherwise, the user account may have
-been deleted or disabled.
+[When refreshing an access token](https://developers.google.com/identity/protocols/oauth2/native-app#offline), the token may have
+expired or has been invalidated.
+Authenticate the user again and ask for user consent to obtain new tokens.
+If you are continuing to see this error, ensure that your application has
+been configured correctly and that you are using the correct tokens and
+parameters in your request. Otherwise, the user account may have been
+deleted or disabled.
 
 ##### `redirect_uri_mismatch`
 
-The `redirect_uri` passed in the authorization request does not match an authorized
-redirect URI for the OAuth client ID. Review authorized redirect URIs in the
-Google Cloud Console
+The `redirect_uri` passed in the authorization request does not
+match an authorized redirect URI for the OAuth client ID. Review authorized
+redirect URIs in the Google Cloud Console
 [Clients page](https://console.developers.google.com/auth/clients).
 
 The passed `redirect_uri` may be invalid for the client type.
 
-The `redirect_uri` parameter may refer to the OAuth out-of-band (OOB) flow that has
-been deprecated and is no longer supported. Refer to the
-[migration guide](https://developers.google.com/identity/protocols/oauth2/resources/oob-migration) to update your
-integration.
+The `redirect_uri` parameter may refer to the OAuth out-of-band
+(OOB) flow that has been deprecated and is no longer supported. Refer to the
+[migration
+guide](https://developers.google.com/identity/protocols/oauth2/resources/oob-migration) to update your integration.
 
 ##### `invalid_request`
 
-There was something wrong with the request you made. This could be due to a number of reasons:
+There was something wrong with the request you made. This could be due to
+a number of reasons:
 
 - The request was not properly formatted
 - The request was missing required parameters
-- The request uses an authorization method that Google doesn't support. Verify your OAuth
-  integration uses a recommended integration method
-- An unsupported custom scheme was used for the redirect uri. If you see the error message **Custom URI scheme is not supported on Android or Chrome apps**,
-  [learn more](https://developers.google.com/identity/protocols/oauth2/native-app#redirect-uri_custom-scheme) about custom URI scheme
-  alternatives.
+- The request uses an authorization method that Google doesn't support.
+  Verify your OAuth integration uses a recommended integration method
+- An unsupported custom scheme was used for the redirect uri. If you see
+  the error message **Custom URI scheme is not supported on Android or
+  Chrome apps**,
+  [learn more](https://developers.google.com/identity/protocols/oauth2/native-app#redirect-uri_custom-scheme) about custom URI
+  scheme alternatives.
 
 ### Step 4: Handle the OAuth 2.0 server response
 
-The manner in which your application receives the authorization response depends on the
-[redirect URI scheme](https://developers.google.com/identity/protocols/oauth2/native-app#creatingcred) that it uses. Regardless of the scheme, the
-response will either contain an authorization code (`code`) or an error
-(`error`). For example, `error=access_denied` indicates that the user
+The manner in which your application receives the authorization response depends
+on the [redirect URI scheme](https://developers.google.com/identity/protocols/oauth2/native-app#creatingcred) that it uses. Regardless of the
+scheme, the response will either contain an authorization code (`code`) or an
+error (`error`). For example, `error=access_denied` indicates that the user
 declined the request.
 
-If the user grants access to your application, you can exchange the authorization code for an
-access token and a refresh token as described in the next step.
+If the user grants access to your application, you can exchange the
+authorization code for an access token and a refresh token as described in the
+next step.
 
 ### Step 5: Exchange authorization code for refresh and access tokens
 
@@ -349,13 +359,7 @@ The following snippet shows a sample request:
 POST /token HTTP/1.1
 Host: oauth2.googleapis.com
 Content-Type: application/x-www-form-urlencoded
-DPoP: eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6Ik\
- VDIiwieCI6Imw4dEZyaHgtMzR0VjNoUklDUkRZOXpDa0RscEJoRjQyVVFVZldWQVdCR\
- nMiLCJ5IjoiOVZFNGpmX09rX282NHpiVFRsY3VOSmFqSG10NnY5VERWclUwQ2R2R1JE\
- QSIsImNydiI6IlAtMjU2In19.eyJqdGkiOiItQndDM0VTYzZhY2MybFRjIiwiaHRtIj\
- oiUE9TVCIsImh0dSI6Imh0dHBzOi8vc2VydmVyLmV4YW1wbGUuY29tL3Rva2VuIiwia\
- WF0IjoxNTYyMjYyNjE2fQ.2-GxA6T8lP4vfrg8v-FdWP0A0zdrj8igiMLvqRMUvwnQg\
- 4PtFLbdLXiOSsX0x7NVY-FNyJK70nfbV37xRZT3Lg
+DPoP: eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoiVkM5MXk5WllkZlNXYUR2OEphSTZneDVpZk93MnJuM1lkcWtBQjUxVXU2RSIsInkiOiJpa1BqT3RlYTRrN2ZXUFZyUll3YUE0V3c2aVZZM3BPT0lDb3RId3dHVjNvIn19.eyJqdGkiOiJvMjlDTjhMSVkwbF9OOGl5NS1pbG9uMWd1YWQ5TkZRSEZPZFhUenJCTmNrIiwiaHRtIjoiUE9TVCIsImh0dSI6Imh0dHBzOi8vb2F1dGgyLmdvb2dsZWFwaXMuY29tL3Rva2VuIiwiaWF0IjoxNzg0ODIyMDI1fQ.OSdQCmqTng_uZmGK5UXf8hcEMtoOu7ucmYtl5mx4901RXnj6fJRJQmIeTqfhprRBTG_RSJv2fPcWDqvQbDW7YA
 
 code=4/P7q7W91a-oMsCeLvIaQm6bTrgtp7&
 client_id=your_client_id&
@@ -447,11 +451,11 @@ missing when expected, invalid, or if the proof uses a different key than the
 one bound to the token. In these cases, the server returns a
 `400 Bad Request` error.
 If the DPoP proof has mismatching `htm` or `htu` claims, an expired
-`iat`, a re-used `jti`, or an invalid signature, Google returns an
+`iat`, an invalid `jti`, or an invalid signature, Google returns an
 `invalid_dpop_proof` error code.
 If a DPoP nonce is required, such as during a refresh token exchange, and the DPoP proof is
-missing a `nonce` claim, or the nonce value is unacceptable to the server (e.g., it
-is expired, has already been used, or is incorrect), Google returns a `use_dpop_nonce`
+missing a `nonce` claim, or the nonce value is unacceptable to the server (for
+example, if it is expired or invalid), Google returns a `use_dpop_nonce`
 error code along with a `DPoP-Nonce` HTTP header containing a new nonce that you can
 use in a subsequent request.
 Other failures might return `invalid_grant`.
@@ -505,18 +509,16 @@ DPoP-Nonce: AN3XwJjZsjnb0ZuWkRlek8QU7wY-Zhf-5IP6tO0tORz0KgtDT1Bo8FX-w4nz3r5lnepI
 
 ### Step 6: Check which scopes users granted
 
-When requesting **multiple** permissions (scopes), users may not grant your app access to
-all of them. Your app must verify which scopes were actually granted and gracefully handle
-situations where some permissions are denied, typically by disabling the features that rely
-on those denied scopes.
+When requesting **multiple** permissions (scopes), users may not grant your app
+access to all of them. Your app must verify which scopes were actually granted
+and gracefully handle situations where some permissions are denied, typically by
+disabling the features that rely on those denied scopes.
 
 However, there are exceptions. Google Workspace Enterprise apps with
-[domain-wide delegation of authority](https://support.google.com/a/answer/162106),
-or apps marked as
-[Trusted](https://support.google.com/a/answer/7281227#zippy=%2Cchange-access-from-the-app-list),
-bypass the granular permissions consent screen. For these apps, users won't see the
-granular permission consent screen. Instead, your app will either receive all requested
-scopes or none.
+[domain-wide delegation of authority](https://support.google.com/a/answer/162106), or apps marked as
+[Trusted](https://support.google.com/a/answer/7281227#zippy=%2Cchange-access-from-the-app-list), bypass the granular permissions consent screen.
+For these apps, users won't see the granular permission consent screen. Instead,
+your app will either receive all requested scopes or none.
 
 For more detailed information, see
 [How to handle granular permissions](https://developers.google.com/identity/protocols/oauth2/resources/granular-permissions).
@@ -676,7 +678,8 @@ part of the removal process can include an API request to ensure the permissions
 granted to the application are removed.
 
 To programmatically revoke a token, your application makes a request to
-`https://oauth2.googleapis.com/revoke` and includes the token as a parameter:
+`https://oauth2.googleapis.com/revoke` and includes the token as a
+parameter:
 
 ```
 curl -d -X -POST --header "Content-type:application/x-www-form-urlencoded" \
@@ -800,8 +803,8 @@ exchange](https://developers.google.com/identity/protocols/oauth2/web-server#htt
 
 ## Further Reading
 
-The IETF Best Current Practice [OAuth 2.0 for
-Native Apps](https://tools.ietf.org/html/rfc8252) establishes many of the best practices documented here.
+The IETF Best Current Practice [OAuth 2.0 for Native Apps](https://tools.ietf.org/html/rfc8252) establishes
+many of the best practices documented here.
 
 ## Implement Cross-Account Protection
 
@@ -823,4 +826,4 @@ for more information on how to implement Cross Account Protection and for the fu
 
 Except as otherwise noted, the content of this page is licensed under the [Creative Commons Attribution 4.0 License](https://creativecommons.org/licenses/by/4.0/), and code samples are licensed under the [Apache 2.0 License](https://www.apache.org/licenses/LICENSE-2.0). For details, see the [Google Developers Site Policies](https://developers.google.com/site-policies). Java is a registered trademark of Oracle and/or its affiliates.
 
-Last updated 2026-10-16 UTC.
+Last updated 2026-11-19 UTC.

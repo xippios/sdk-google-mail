@@ -94,8 +94,9 @@ If you're using a client library, it automatically handles token refresh. If
 this fails, direct the user through the OAuth flow, as described in [Learn about
 authentication and authorization](https://developers.google.com/workspace/guides/auth-overview).
 
-For additional information on Gmail limits, see [Usage
-limits](https://developers.google.com/workspace/gmail/api/reference/quota).
+For additional information on Gmail limits, see
+[Gmail API and MCP server
+quotas](https://developers.google.com/workspace/gmail/api/guides/quotas).
 
 ## 403 errors
 
@@ -108,7 +109,8 @@ returned JSON. This error occurs in the following situations:
 - The user exceeded the rate limit.
 - The project exceeded the rate limit.
 
-For more information, see [Usage limits](https://developers.google.com/workspace/gmail/api/reference/quota).
+For more information, see [Gmail API and MCP server
+quotas](https://developers.google.com/workspace/gmail/api/guides/quotas).
 
 ### `dailyLimitExceeded`
 
@@ -225,7 +227,8 @@ resolved either by [retrying failed requests](https://developers.google.com/work
 splitting processing across multiple Gmail accounts.
 
 You can't increase per-user limits. For more information about limits, see
-[Usage limits](https://developers.google.com/workspace/gmail/api/reference/quota).
+[Gmail API and MCP server
+quotas](https://developers.google.com/workspace/gmail/api/guides/quotas).
 
 ### Mail sending limits
 
@@ -351,4 +354,4 @@ to batch requests, refer to
 
 Except as otherwise noted, the content of this page is licensed under the [Creative Commons Attribution 4.0 License](https://creativecommons.org/licenses/by/4.0/), and code samples are licensed under the [Apache 2.0 License](https://www.apache.org/licenses/LICENSE-2.0). For details, see the [Google Developers Site Policies](https://developers.google.com/site-policies). Java is a registered trademark of Oracle and/or its affiliates.
 
-Last updated 2026-09-15 UTC.
+Last updated 2026-11-27 UTC.
