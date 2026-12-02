@@ -12,6 +12,7 @@ which no answer of Gmail's carries.
 """
 
 import importlib.util
+import inspect
 import json
 from pathlib import Path
 from typing import Any
@@ -89,6 +90,40 @@ def test_the_read_server_is_held_to_loopback_bound_or_not() -> None:
     assert is_loopback_only(mcp.server)
     assert is_loopback_only(build_server(mcp.build(TenantLock(TENANTS, DEMO))))
     assert is_loopback_only(mcp_write.server), "a write server, by core's rule"
+
+
+POSITIONAL: dict[str, list[str]] = {
+    "list_accounts": [],
+    "get_profile": ["account"],
+    "list_labels": ["account"],
+    "list_messages": ["account"],
+    "search_messages": ["account", "q"],
+    "get_message": ["account", "id"],
+    "get_thread": ["account", "id"],
+    "create_draft": ["account"],
+    "delete_draft": ["account", "id"],
+    "send_message": ["account"],
+    "modify_message": ["account", "id"],
+    "trash_message": ["account", "id"],
+}
+
+
+def test_only_the_account_and_what_names_the_record_are_positional() -> None:
+    """``account``, then upstream's ``id`` of the record or the query of a search; every
+    other argument is taken by name alone, a message's ``to``, ``subject`` and ``body``
+    among them (sdk-core ADR-0061, decision 5;
+    https://github.com/xippios/sdk-usda-esr/issues/60, part 1)."""
+    functions = {name: getattr(tasks, name) for name in tasks.__all__}
+    functions |= {name: getattr(tasks_write, name) for name in tasks_write.__all__}
+    positional = {
+        name: [
+            parameter.name
+            for parameter in inspect.signature(function).parameters.values()
+            if parameter.kind is not inspect.Parameter.KEYWORD_ONLY
+        ]
+        for name, function in functions.items()
+    }
+    assert positional == POSITIONAL
 
 
 # What a caller sees of core 0.4.0 -----------------------------------------------------

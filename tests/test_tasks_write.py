@@ -324,8 +324,16 @@ def test_a_non_ascii_display_name_with_an_ascii_domain_is_accepted() -> None:
 # Previews: nothing sent --------------------------------------------------------------
 
 PREVIEWS: dict[str, tuple[Callable[..., Any], tuple[Any, ...], dict[str, Any]]] = {
-    "create_draft": (tasks_write.create_draft, (DEMO, [OWN], f"{MARK} draft", BODY), {}),
-    "send_message": (tasks_write.send_message, (DEMO, [OWN], f"{MARK} send", BODY), {}),
+    "create_draft": (
+        tasks_write.create_draft,
+        (DEMO,),
+        {"to": [OWN], "subject": f"{MARK} draft", "body": BODY},
+    ),
+    "send_message": (
+        tasks_write.send_message,
+        (DEMO,),
+        {"to": [OWN], "subject": f"{MARK} send", "body": BODY},
+    ),
     "delete_draft": (tasks_write.delete_draft, (DEMO, "r-1234567890123456789"), {}),
     "modify_message": (
         tasks_write.modify_message,
@@ -365,9 +373,9 @@ def test_a_message_s_preview_shows_its_headers_and_first_lines(
     body = "\n".join(f"line {n}" for n in range(1, 13))
     result = tasks_write.send_message(
         DEMO,
-        ["Jürgen <juergen@example.com>"],
-        f"Grüße {MARK}",
-        body,
+        to=["Jürgen <juergen@example.com>"],
+        subject=f"Grüße {MARK}",
+        body=body,
         cc=["carol@example.com"],
         bcc=["dave@example.com"],
     )
@@ -472,17 +480,27 @@ W: Any = tasks_write
 @pytest.mark.parametrize(
     ("call", "message"),
     [
-        (lambda: W.send_message("work", [OWN], "s", "b"), r"^unknown tenant 'work'"),
-        (lambda: W.delete_draft("work", "r-1"), r"^unknown tenant 'work'"),
-        (lambda: W.send_message(DEMO, OWN, "s", "b"), r"^to takes a list"),
-        (lambda: W.create_draft(DEMO, [OWN], "a\nBcc: x", "b"), r"^subject holds no"),
-        (lambda: W.create_draft(DEMO, [OWN], "s", 3), r"^body is the message's"),
         (
-            lambda: W.send_message(DEMO, [OWN], "s", "b", cc=["a@example.com, b@x.org"]),
+            lambda: W.send_message("work", to=[OWN], subject="s", body="b"),
+            r"^unknown tenant 'work'",
+        ),
+        (lambda: W.delete_draft("work", "r-1"), r"^unknown tenant 'work'"),
+        (lambda: W.send_message(DEMO, to=OWN, subject="s", body="b"), r"^to takes a list"),
+        (
+            lambda: W.create_draft(DEMO, to=[OWN], subject="a\nBcc: x", body="b"),
+            r"^subject holds no",
+        ),
+        (lambda: W.create_draft(DEMO, to=[OWN], subject="s", body=3), r"^body is the message's"),
+        (
+            lambda: W.send_message(
+                DEMO, to=[OWN], subject="s", body="b", cc=["a@example.com, b@x.org"]
+            ),
             r"^cc: each item is one address",
         ),
         (
-            lambda: W.send_message(DEMO, [OWN], "s", "b", in_reply_to_message_id=""),
+            lambda: W.send_message(
+                DEMO, to=[OWN], subject="s", body="b", in_reply_to_message_id=""
+            ),
             r"^in_reply_to_message_id is a message's id, e\.g\. ",
         ),
         (lambda: W.modify_message(DEMO, "m1"), r"both empty; name one label"),
@@ -514,7 +532,7 @@ def test_create_draft_stores_the_message_as_a_draft(replay_fixture: ReplayFixtur
     route = replay_fixture("create_draft", "ok")
     expected = answer("create_draft", "ok")
     subject = f"{MARK} draft"
-    result = tasks_write.create_draft(DEMO, [OWN], subject, BODY, confirm=True)
+    result = tasks_write.create_draft(DEMO, to=[OWN], subject=subject, body=BODY, confirm=True)
     draft = result.data
     assert isinstance(draft, Draft)
     assert draft.id == expected["id"]
@@ -576,7 +594,7 @@ def test_send_message_sends_it(replay_fixture: ReplayFixture) -> None:
     route = replay_fixture("send_message", "ok")
     expected = answer("send_message", "ok")
     subject = f"{MARK} send"
-    result = tasks_write.send_message(DEMO, [OWN], subject, BODY, confirm=True)
+    result = tasks_write.send_message(DEMO, to=[OWN], subject=subject, body=BODY, confirm=True)
     sent_message = result.data
     assert isinstance(sent_message, Message)
     assert (sent_message.id, sent_message.thread_id) == (expected["id"], expected["threadId"])
@@ -713,7 +731,9 @@ def test_a_reply_s_preview_reads_the_original_once(replay_fixture: ReplayFixture
     route = replay_fixture("create_draft", "reply")
     original = answer("create_draft", "reply")
     headers = original_headers()
-    result = tasks_write.create_draft(DEMO, [OWN], "", BODY, in_reply_to_message_id=original["id"])
+    result = tasks_write.create_draft(
+        DEMO, to=[OWN], subject="", body=BODY, in_reply_to_message_id=original["id"]
+    )
     preview = result.data
     assert isinstance(preview, ComposePreview)
     assert preview.thread_id == original["threadId"]
@@ -750,7 +770,12 @@ def test_a_confirmed_reply_joins_the_thread(replay_fixture: ReplayFixture) -> No
     original = answer("create_draft", "reply")
     headers = original_headers()
     tasks_write.create_draft(
-        DEMO, [OWN], "", BODY, in_reply_to_message_id=original["id"], confirm=True
+        DEMO,
+        to=[OWN],
+        subject="",
+        body=BODY,
+        in_reply_to_message_id=original["id"],
+        confirm=True,
     )
     sent = sent_bodies(created)[-1]
     assert sent["message"]["threadId"] == original["threadId"]

@@ -243,10 +243,12 @@ def test_a_draft_to_demo_itself_is_created_read_back_and_deleted(
     sweep(demo_account)
     to, subject = [own_address], f"{MARK} draft"
     self_addressed(own_address, to=to, subject=subject)
-    preview = tasks_write.create_draft(demo_account, to, subject, BODY).data
+    preview = tasks_write.create_draft(demo_account, to=to, subject=subject, body=BODY).data
     as_kind(preview, ComposePreview, "the answer without confirm")
     self_addressed(own_address, to=to, subject=subject)
-    created = tasks_write.create_draft(demo_account, to, subject, BODY, confirm=True).data
+    created = tasks_write.create_draft(
+        demo_account, to=to, subject=subject, body=BODY, confirm=True
+    ).data
     draft = as_kind(created, Draft, "the confirmed answer")
     deleted = False
     try:
@@ -277,7 +279,9 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
     sweep(demo_account)
     to, subject = [own_address], f"{MARK} send"
     self_addressed(own_address, to=to, subject=subject)
-    answer = tasks_write.send_message(demo_account, to, subject, BODY, confirm=True).data
+    answer = tasks_write.send_message(
+        demo_account, to=to, subject=subject, body=BODY, confirm=True
+    ).data
     sent = as_kind(answer, Message, "the confirmed answer")
     trashed = False
     try:
@@ -292,7 +296,7 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
         assert {"from", "date", "message-id"} <= names, "Gmail sets From, Date and Message-ID"
         reply = as_kind(
             tasks_write.create_draft(
-                demo_account, to, "", BODY, in_reply_to_message_id=sent.id
+                demo_account, to=to, subject="", body=BODY, in_reply_to_message_id=sent.id
             ).data,
             ComposePreview,
             "the reply's preview",
