@@ -10,7 +10,9 @@ the model and the decoder that the recorded mailbox does not show, are inputs of
 """
 
 import base64
+import inspect
 import json
+import re
 import typing
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
@@ -61,7 +63,8 @@ from xippios.google.mail.models import (
     Thread,
 )
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures"
 BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 GET, THREAD = "gmail.users.messages.get", "gmail.users.threads.get"
 KEPT = {name.lower() for name in HEADERS}
@@ -319,6 +322,31 @@ def test_search_messages_shows_each_match_s_headers(replay_fixture: ReplayFixtur
         assert sent_urls(route) == [recorded(case=case, endpoint="search_messages").request.url]
 
 
+def test_a_search_says_when_gmail_names_a_next_page(replay_fixture: ReplayFixture) -> None:
+    """The recorded list names one, so the answer says in one sentence that it is a part."""
+    mount_search(replay_fixture)
+    assert answer("search_messages", "ok")["nextPageToken"]
+    result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
+    assert result.meta.notes == [
+        "more messages match than the 2 read here; list_messages (over MCP, the tool "
+        "google_mail_list_messages) pages through the ids of every match"
+    ]
+
+
+def test_a_search_of_every_match_carries_no_note(replay_fixture: ReplayFixture) -> None:
+    """NOT RECORDED as such: the recorded list of the search with its ``nextPageToken`` removed
+    in memory, a last page of two matches, which upstream was not seen to send (conventions
+    §10, kind 4)."""
+    listed, _ = mount_search(replay_fixture)
+    page = answer("search_messages", "ok")
+    del page["nextPageToken"]
+    listed.respond(json=page)
+    result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
+    assert [row.id for row in result.data] == [message["id"] for message in page["messages"]]
+    assert result.meta.notes == []
+    assert "notes" not in result.model_dump()["meta"], "an answer without a note dumps as before"
+
+
 @pytest.mark.parametrize("max_results", [0, 24, 500])
 def test_search_messages_shows_at_most_23_messages(
     respx_mock: respx.MockRouter, max_results: int
@@ -339,6 +367,19 @@ def test_search_messages_takes_23_messages(replay_fixture: ReplayFixture) -> Non
     assert [route.call_count for route in gets] == [1, 1], "one request for each message found"
 
 
+def page_sizes() -> tuple[int, int]:
+    """The default and the most of ``maxResults`` of ``users.messages.list``, as the discovery
+    document states them."""
+    document = json.loads((ROOT / "docs/upstream/discovery.json").read_text(encoding="utf-8"))
+    methods = document["resources"]["users"]["resources"]["messages"]["methods"]
+    parameter = methods["list"]["parameters"]["maxResults"]
+    most = re.search(
+        r"The maximum allowed value for this field is (\d+)\.", parameter["description"]
+    )
+    assert most is not None, parameter["description"]
+    return int(parameter["default"]), int(most.group(1))
+
+
 def test_search_messages_states_the_most_one_call_sends() -> None:
     """The list and one request a message, each at the client's attempts (conventions §8),
     and the quota units of ``docs/upstream/pages/quota.md``: 5 for the list, 20 a message."""
@@ -348,6 +389,21 @@ def test_search_messages_states_the_most_one_call_sends() -> None:
     description = " ".join((tasks.search_messages.__doc__ or "").split("Args:")[0].split())
     assert f"at most {requests} requests in {attempts} attempts, retries counted" in description
     assert f"{5 + 20 * tasks.SEARCH_MAX_RESULTS} of the 6,000 units" in description
+
+
+def test_the_default_page_names_upstream_s_own_and_why_it_is_smaller() -> None:
+    """Upstream's default is the discovery document's, and the package's is smaller where a
+    task sends one more request for each row, which its docstring says (the maintainer's
+    decision of 2026-12-02, https://github.com/xippios/sdk-core/issues/648). ``list_messages``
+    sends no size unless the caller names one, so upstream's default holds."""
+    default, most = page_sizes()
+    text = " ".join((tasks.search_messages.__doc__ or "").split())
+    shown = inspect.signature(tasks.search_messages).parameters["max_results"].default
+    assert (shown, shown < default) == (20, True)
+    assert f"default {shown}, smaller than upstream's default of {default}, since each" in text
+    assert inspect.signature(tasks.list_messages).parameters["max_results"].default is None
+    listed = " ".join((tasks.list_messages.__doc__ or "").split())
+    assert f"upstream's default {default}, at most {most}" in listed
 
 
 @pytest.mark.anyio
@@ -362,6 +418,8 @@ async def test_search_messages_over_mcp(replay_fixture: ReplayFixture) -> None:
         {"id", "thread_id", "from_", "subject", "date", "snippet"}
     ] * 2
     assert payload["data"][0]["from_"] == "Google <user@example.com>"
+    [note] = payload["meta"]["notes"]
+    assert note.startswith("more messages match than the 2 read here")
 
 
 @pytest.mark.anyio

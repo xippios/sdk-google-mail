@@ -17,7 +17,8 @@ body. ``meta.retrieved_at`` is when the answer arrived; ``search_messages``, whi
 message it shows, states the oldest of its answers. Gmail publishes no release time or
 identifier for a mailbox, so ``published_at`` and ``vintage`` stay empty, and it reports no
 count of what a query matches, only ``resultSizeEstimate``, an estimate, so ``meta.total``
-stays ``None`` (sdk-core ADR-0034).
+stays ``None`` (sdk-core ADR-0034). ``meta.notes`` is empty but for a ``search_messages`` whose
+list named a next page, which says that more messages match than it read (conventions §4).
 
 The message tasks return projections (conventions §3): ``get_message`` and
 ``get_thread`` the decoded view of sdk-core ADR-0025 (``_decode.decode_message``), whose faithful
@@ -113,7 +114,12 @@ SEARCH_HEADERS = ["From", "Subject", "Date"]
 
 
 def _meta(
-    account: str, endpoint: str, params: Mapping[str, Any], *, retrieved_at: datetime | None
+    account: str,
+    endpoint: str,
+    params: Mapping[str, Any],
+    *,
+    retrieved_at: datetime | None,
+    notes: list[str] | None = None,
 ) -> ResultMeta:
     """``meta`` of a task's result: ``account`` as the tenant and first in ``request``.
 
@@ -128,8 +134,27 @@ def _meta(
         endpoint=endpoint,
         request={"account": account, **params},
         tenant=account,
+        notes=notes or [],
         **when,
     )
+
+
+MESSAGE_ID = "a message's id, e.g. '19a0b0c0d0e0f001'"
+THREAD_ID = "a thread's id, e.g. '19a0b0c0d0e0f001'"
+"""What a refusal says of an ``id`` that names no message, and no thread (``_check_id``)."""
+
+
+def _check_id(name: str, value: object, what: str) -> str:
+    """``value`` when it can name a record; the refusal says that ``name`` is ``what``.
+
+    An id is a segment of the request's path. An empty one leaves the path of the list, and
+    ``.`` and ``..`` are dropped from a URL's path, so the request would reach another
+    operation than the one asked for. Every task that takes an id checks it here, the write
+    tasks too, before the account's client is asked for.
+    """
+    if not isinstance(value, str) or value.strip() in ("", ".", ".."):
+        raise refused(f"{name} is {what}, not {value!r}")
+    return value
 
 
 LIST_ACCOUNTS_DOC = """List the Gmail accounts this server can reach, by name.
@@ -253,8 +278,9 @@ async def search_messages_async(
     In the order upstream lists them, at most ``max_results`` messages, 23 at most: a
     search sends one list request, 5 quota units, and one request per message found, 20
     units each, so at most 24 requests in 96 attempts, retries counted, and 465 of the
-    6,000 units an account may spend in a minute. ``google_mail_get_message`` reads a
-    message found, by ``id``; ``google_mail_list_messages`` pages through the ids alone.
+    6,000 units an account may spend in a minute. ``meta.notes`` says when more messages
+    match than were read. ``google_mail_get_message`` reads a message found, by ``id``;
+    ``google_mail_list_messages`` pages through the ids alone.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -264,7 +290,9 @@ async def search_messages_async(
             ``"is:unread label:work"``.
         label_ids: Label ids every message must carry, e.g. ``["INBOX"]``;
             ``google_mail_list_labels`` lists them.
-        max_results: How many messages to show, from 1 to 23, e.g. ``10``; default 20.
+        max_results: How many messages to show, from 1 to 23, e.g. ``10``; default 20,
+            smaller than upstream's default of 100, since each message shown takes one more
+            request.
 
     Raises:
         InvalidRequestError: ``max_results`` is below 1 or above 23, before any request.
@@ -301,7 +329,14 @@ async def search_messages_async(
         "format": "metadata",
         "metadataHeaders": SEARCH_HEADERS,
     }
-    return Result(data=rows, meta=_meta(account, MESSAGES_LIST, sent, retrieved_at=oldest))
+    notes = []
+    if found.payload.next_page_token is not None:
+        notes.append(
+            f"more messages match than the {len(rows)} read here; list_messages (over MCP, the "
+            "tool google_mail_list_messages) pages through the ids of every match"
+        )
+    meta = _meta(account, MESSAGES_LIST, sent, retrieved_at=oldest, notes=notes)
+    return Result(data=rows, meta=meta)
 
 
 search_messages = sync(search_messages_async)
@@ -325,7 +360,11 @@ async def get_message_async(
             ``google_mail_list_messages`` or ``google_mail_search_messages``.
         include_html: ``True`` returns the HTML version in ``html`` as well, for a
             message whose plain text is missing or poor; it makes the answer longer.
+
+    Raises:
+        InvalidRequestError: ``id`` is empty, ``.`` or ``..``, before any request.
     """
+    _check_id("id", id, MESSAGE_ID)
     answer = await api.messages_get(client_for(account), id, format="full")
     sent = {"id": id, "format": "full", "include_html": include_html}
     return Result(
@@ -358,9 +397,10 @@ async def get_thread_async(
             message from ``start`` on.
 
     Raises:
-        InvalidRequestError: ``start`` is below 0 or ``limit`` below 1, before any
-            request.
+        InvalidRequestError: ``id`` is empty, ``.`` or ``..``, ``start`` is below 0 or
+            ``limit`` below 1, before any request.
     """
+    _check_id("id", id, THREAD_ID)
     if start < 0:
         raise refused(f"start is {start}; it counts messages from 0")
     if limit is not None and limit < 1:

@@ -112,7 +112,8 @@ QUOTA_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 """The reasons of upstream's HTTP 403 to a spent per-minute limit (``handle-errors.md``)."""
 RATE_LIMIT_WAIT = 60.0
 """Seconds a 403 ``rateLimitExceeded`` or ``userRateLimitExceeded`` waits: the quota's
-window is a minute, and upstream sends no ``Retry-After`` or quota header (F8, F19)."""
+window is a minute, and upstream documents no ``Retry-After`` and no quota header, which no
+recorded answer carries either (``docs/upstream/OBSERVED.md``)."""
 DAILY_LIMIT_WAIT = 3600.0
 """Seconds a 403 ``dailyLimitExceeded`` waits, a project's limit the owner raises."""
 QUOTA_WINDOW = 60.0
@@ -193,7 +194,10 @@ def _reason(response: httpx.Response) -> str | None:
 
 
 def _accepted_scopes(response: httpx.Response) -> list[str]:
-    """The scopes a refused method accepts, from its ``WWW-Authenticate`` challenge (F19)."""
+    """The scopes a refused method accepts, from its ``WWW-Authenticate`` challenge.
+
+    ``docs/upstream/OBSERVED.md`` holds the header, which no page documents.
+    """
     match = _SCOPE_PARAM.search(response.headers.get("www-authenticate", ""))
     return match.group(1).split() if match is not None else []
 
@@ -202,8 +206,8 @@ def quota_spent(response: httpx.Response) -> float | None:
     """The quota policy's ``spent``: ``RATE_LIMIT_WAIT`` for a 403 on ``QUOTA_REASONS``.
 
     Upstream answers a spent per-minute limit with HTTP 403 and the reason
-    ``rateLimitExceeded`` or ``userRateLimitExceeded``, no quota header and no
-    ``Retry-After`` (``handle-errors.md``; F8), so the policy reads that answer (sdk-core ADR-0037);
+    ``rateLimitExceeded`` or ``userRateLimitExceeded`` and documents no quota header and no
+    ``Retry-After`` (``handle-errors.md``), so the policy reads that body (sdk-core ADR-0037);
     ``None`` for every other response.
     """
     if response.status_code == 403 and _reason(response) in QUOTA_REASONS:
@@ -273,9 +277,9 @@ def classify(
       ``AuthError`` naming the scopes the account was granted and the scope set to
       re-consent with, ``...: account <name> was granted gmail.readonly; this tool needs
       gmail.modify; re-run xippios-google-mail-auth --account <name> --scopes write``
-      (sdk-core ADR-0025, D-c). The shape is the one recorded on 2026-10-29 (F19,
-      ``tests/fixtures/messages_modify/insufficient_permissions.json``), not the 401
-      ``authError`` the error page folds it into: ``status`` ``PERMISSION_DENIED`` and a
+      (sdk-core ADR-0025, D-c). The shape is the recorded one
+      (``docs/upstream/OBSERVED.md``), not the 401 ``authError`` the error page folds it
+      into: ``status`` ``PERMISSION_DENIED`` and a
       ``WWW-Authenticate: Bearer error="insufficient_scope", scope="..."`` header listing
       the scopes the method accepts; the set to re-run with is the narrowest of
       ``SCOPE_SETS`` among them (``gmail.modify``, ``write``, for a write).
@@ -379,7 +383,7 @@ def account_config(auth: RefreshTokenAuth) -> ClientConfig:
 
     ``classify`` is bound to ``auth``, so the scope refusal names that account's granted
     scopes. A ``QuotaPolicy`` of its own is installed (sdk-core ADR-0033, decisions 1 and 4;
-    sdk-core ADR-0037): no quota header is read (upstream sends none, F8), ``spent`` reads the 403
+    sdk-core ADR-0037): no quota header is read (upstream documents none), ``spent`` reads the 403
     of a spent per-minute quota (``quota_spent``) and ``window`` is ``QUOTA_WINDOW``, so
     an account request in that minute waits out what is left of it when that is 30 s or
     less, core's bound, and is otherwise refused with ``RateLimitError`` without sending.

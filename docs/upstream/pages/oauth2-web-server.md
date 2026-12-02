@@ -2,28 +2,30 @@ Converted by `scripts/refresh_upstream.py` from https://developers.google.com/id
 
 # Using OAuth 2.0 for Web Server Applications
 
-This document explains how web server applications use Google API Client Libraries or Google
-OAuth 2.0 endpoints to implement OAuth 2.0 authorization to access
-Google APIs.
+This document explains how web server applications use Google API Client
+Libraries or Google OAuth 2.0 endpoints to implement OAuth 2.0 authorization to
+access Google APIs.
 
-OAuth 2.0 allows users to share specific data with an application while keeping their
-usernames, passwords, and other information private.
-For example, an application can use OAuth 2.0 to obtain permission from
-users to store files in their Google Drives.
+OAuth 2.0 allows users to share specific data with an application while keeping
+their usernames, passwords, and other information private. For example, an
+application can use OAuth 2.0 to obtain permission from users to store files in
+their Google Drives.
 
-This OAuth 2.0 flow is specifically for user authorization. It is designed for applications
-that can store confidential information and maintain state. A properly authorized web server
-application can access an API while the user interacts with the application or after the user
-has left the application.
+This OAuth 2.0 flow is specifically for user authorization. It is designed for
+applications that can store confidential information and maintain state. A
+properly authorized web server application can access an API while the user
+interacts with the application or after the user has left the application.
 
-Web server applications frequently also use [service accounts](https://developers.google.com/identity/protocols/oauth2/service-account) to authorize API requests, particularly when calling Cloud APIs to access
-project-based data rather than user-specific data. Web server applications can use service
-accounts in conjunction with user authorization.
+Web server applications frequently also use [service accounts](https://developers.google.com/identity/protocols/oauth2/service-account)
+to authorize API requests, particularly when calling Cloud APIs to access
+project-based data rather than user-specific data. Web server applications can
+use service accounts in conjunction with user authorization.
 
-> **Note:** Given the security implications of getting the implementation
-> correct, we strongly encourage you to use OAuth 2.0 libraries when interacting with Google's
-> OAuth 2.0 endpoints. It is a best practice to use well-debugged code provided by others, and
-> it will help you protect yourself and your users. For more information, see
+> **Note:** Given the security implications of getting the
+> implementation correct, we strongly encourage you to use OAuth 2.0 libraries
+> when interacting with Google's OAuth 2.0 endpoints. It is a best practice to
+> use well-debugged code provided by others, and it will help you protect
+> yourself and your users. For more information, see
 > [Client libraries](https://developers.google.com/identity/protocols/oauth2/web-server#libraries).
 
 ## Client libraries
@@ -85,31 +87,34 @@ you have enabled for that project.
 1. Go to the [Clients page](https://console.developers.google.com/auth/clients).
 2. Click **Create Client**.
 3. Select the **Web application** application type.
-4. Fill in the form and click **Create**. Applications that use languages and frameworks
-   like PHP, Java, Python, Ruby, and .NET must specify authorized **redirect URIs**. The
-   redirect URIs are the endpoints to which the OAuth 2.0 server can send responses. These
-   endpoints must adhere to [Google's validation rules](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation).
+4. Fill in the form and click **Create**. Applications that use languages and
+   frameworks like PHP, Java, Python, Ruby, and .NET must specify authorized
+   **redirect URIs**. The redirect URIs are the endpoints to which the
+   OAuth 2.0 server can send responses. These endpoints must adhere to
+   [Google's validation rules](https://developers.google.com/identity/protocols/oauth2/web-server#uri-validation).
 
    For testing, you can specify URIs that refer to the local machine, such as
-   `http://localhost:8080`. All of the
-   examples in this document use `http://localhost:8080` as the redirect URI.
+   `http://localhost:8080`. All of the examples in this document use
+   `http://localhost:8080` as the redirect URI.
 
-   We recommend that you [design your app's auth endpoints](https://developers.google.com/identity/protocols/oauth2/web-server#protectauthcode) so
-   that your application does not expose authorization codes to other resources on the
-   page.
+   We recommend that you [design your app's auth endpoints](https://developers.google.com/identity/protocols/oauth2/web-server#protectauthcode)
+   so that your application does not expose authorization codes to other
+   resources on the page.
 
-After creating your credentials, download the **client_secret.json** file from the
-API Console. Securely store the file in a location that only
+After creating your credentials, download the **client_secret.json** file from
+the API Console. Securely store the file in a location that only
 your application can access.
 
-> **Important:** Don't store the **client_secret.json** file in a
-> publicly-accessible location. In addition, if you share the source code to your
-> application — for example, on GitHub — store the **client_secret.json** file
-> outside of your source tree to avoid inadvertently sharing your client credentials.
+> **Important:** Don't store the **client_secret.json**
+> file in a publicly-accessible location. In addition, if you share the source
+> code to your application — for example, on GitHub — store the
+> **client_secret.json** file outside of your source tree to avoid
+> inadvertently sharing your client credentials.
 >
-> Your application's client secret will only be shown after you create the client.
-> You won't be able to view or download the client secret again.
-> [Learn more](https://support.google.com/cloud/answer/15549257#client-secret-hashing).
+> Your application's client secret will only be shown after you create the
+> client. You won't be able to view or download the client secret again.
+> [Learn
+> more](https://support.google.com/cloud/answer/15549257#client-secret-hashing).
 
 ### Identify access scopes
 
@@ -138,9 +143,10 @@ list of scopes that you might use to access Google APIs.
 
 ### Language-specific requirements
 
-To run any of the code samples in this document, you'll need a Google Account, access to the
-Internet, and a web browser. If you are using one of the API client libraries, also see the
-language-specific requirements in the following sections.
+To run any of the code samples in this document, you'll need a Google Account,
+access to the Internet, and a web browser. If you are using one of the API
+client libraries, also see the language-specific requirements in the following
+sections.
 
 ### PHP
 
@@ -223,8 +229,8 @@ To run the Node.js code samples in this document, you'll need:
 
 ### HTTP/REST
 
-You don't need to install any libraries to be able to directly call the OAuth 2.0
-endpoints.
+You don't need to install any libraries to be able to directly call the
+OAuth 2.0 endpoints.
 
 ## Obtaining OAuth 2.0 access tokens
 
@@ -235,27 +241,29 @@ consent before it can execute a Google API request that requires user authorizat
 The following list quickly summarizes these steps:
 
 1. Your application identifies the permissions it needs.
-2. Your application redirects the user to Google along with the list of requested
-   permissions.
+2. Your application redirects the user to Google along with the list of
+   requested permissions.
 3. The user decides whether to grant the permissions to your application.
 4. Your application finds out what the user decided.
-5. If the user granted the requested permissions, your application retrieves tokens needed to
-   make API requests on the user's behalf.
+5. If the user granted the requested permissions, your application retrieves
+   tokens needed to make API requests on the user's behalf.
 
 ### Step 1: Set authorization parameters
 
-Your first step is to create the authorization request. That request sets parameters that
-identify your application and define the permissions that the user will be asked to grant to
-your application.
+Your first step is to create the authorization request. That request sets
+parameters that identify your application and define the permissions that the
+user will be asked to grant to your application.
 
-- If you use a Google client library for OAuth 2.0 authentication and authorization, you
-  create and configure an object that defines these parameters.
-- If you call the Google OAuth 2.0 endpoint directly, you'll generate a URL and set the
-  parameters on that URL.
+- If you use a Google client library for OAuth 2.0 authentication and
+  authorization, you create and configure an object that defines these
+  parameters.
+- If you call the Google OAuth 2.0 endpoint directly, you'll generate a URL
+  and set the parameters on that URL.
 
-The following tabs define the supported authorization parameters for web server applications. The
-language-specific examples also show how to use a client library or authorization library to
-configure an object that sets those parameters:
+The following tabs define the supported authorization parameters for web server
+applications. The language-specific examples also show how to use a client
+library or authorization library to configure an object that sets those
+parameters:
 
 ### PHP
 
@@ -463,11 +471,12 @@ authorization. More details
 
 ### HTTP/REST
 
-Google's OAuth 2.0 endpoint is at `https://accounts.google.com/o/oauth2/v2/auth`. This
-endpoint is accessible only over HTTPS. Plain HTTP connections are refused.
+Google's OAuth 2.0 endpoint is at
+`https://accounts.google.com/o/oauth2/v2/auth`. This endpoint
+is accessible only over HTTPS. Plain HTTP connections are refused.
 
-The Google authorization server supports the following query string parameters for web
-server applications:
+The Google authorization server supports the following query string parameters
+for web server applications:
 
 <table>
 <tr><th colspan="2">Parameters</th></tr>
@@ -485,11 +494,12 @@ server applications:
 
 ### Step 2: Redirect to Google's OAuth 2.0 server
 
-Redirect the user to Google's OAuth 2.0 server to initiate the authentication and
-authorization process. Typically, this occurs when your application first needs to access the
-user's data. In the case of [incremental authorization](https://developers.google.com/identity/protocols/oauth2/web-server#incrementalAuth), this
-step also occurs when your application first needs to access additional resources that it does
-not have permission to access.
+Redirect the user to Google's OAuth 2.0 server to initiate the authentication
+and authorization process. Typically, this occurs when your application first
+needs to access the user's data. In the case of
+[incremental authorization](https://developers.google.com/identity/protocols/oauth2/web-server#incrementalAuth), this step also occurs when your
+application first needs to access additional resources that it does not have
+permission to access.
 
 ### PHP
 
@@ -551,9 +561,9 @@ https://accounts.google.com/o/oauth2/v2/auth?
 
 After you create the request URL, redirect the user to it.
 
-Google's OAuth 2.0 server authenticates the user and obtains consent from the user for your
-application to access the requested scopes. The response is sent back to your application
-using the redirect URL you specified.
+Google's OAuth 2.0 server authenticates the user and obtains consent from the
+user for your application to access the requested scopes. The response is sent
+back to your application using the redirect URL you specified.
 
 ### Step 3: Google prompts user for consent
 
@@ -570,33 +580,42 @@ the following step.
 
 #### Errors
 
-Requests to Google's OAuth 2.0 authorization endpoint may display user-facing error messages
-instead of the expected authentication and authorization flows. Common error codes and suggested
-resolutions are:
+Requests to Google's OAuth 2.0 authorization endpoint may display user-facing
+error messages instead of the expected authentication and authorization flows.
+Common error codes and suggested resolutions are:
 
 ##### `admin_policy_enforced`
 
-The Google Account is unable to authorize one or more scopes requested due to the policies of
-their Google Workspace administrator. See the Google Workspace Admin help article
-[Control which third-party & internal apps access Google Workspace data](https://support.google.com/a/answer/7281227)
-for more information about how an administrator may restrict access to all scopes or sensitive and
-restricted scopes until access is explicitly granted to your OAuth client ID.
+The Google Account is unable to authorize one or more scopes requested due to
+the policies of their Google Workspace administrator. See the Google Workspace
+Admin help article
+[Control which third-party & internal apps access Google Workspace
+data](https://support.google.com/a/answer/7281227)
+for more information about how an administrator may restrict access to all
+scopes or sensitive and restricted scopes until access is explicitly granted
+to your OAuth client ID.
 
 ##### `disallowed_useragent`
 
-The authorization endpoint is displayed inside an embedded user-agent disallowed by Google's
-[OAuth 2.0 Policies](https://developers.google.com/identity/protocols/oauth2/policies#browsers).
+The authorization endpoint is displayed inside an embedded user-agent
+disallowed by Google's
+[OAuth 2.0
+Policies](https://developers.google.com/identity/protocols/oauth2/policies#browsers).
 
-iOS and macOS developers may encounter this error when opening authorization requests in
+iOS and macOS developers may encounter this error when opening authorization
+requests in
 [`WKWebView`](https://developer.apple.com/documentation/webkit/wkwebview).
 Developers should instead use iOS libraries such as
-[Google Sign-In for iOS](https://developers.google.com/identity/sign-in/ios) or OpenID Foundation's
-[AppAuth for iOS](https://openid.github.io/AppAuth-iOS/).
+[Google Sign-In for iOS](https://developers.google.com/identity/sign-in/ios) or OpenID
+Foundation's
+[AppAuth for
+iOS](https://openid.github.io/AppAuth-iOS/).
 
-Web developers may encounter this error when an iOS or macOS app opens a general web link in
-an embedded user-agent and a user navigates to Google's OAuth 2.0 authorization endpoint from
-your site. Developers should allow general links to open in the default link handler of the
-operating system, which includes both
+Web developers may encounter this error when an iOS or macOS app opens a
+general web link in an embedded user-agent and a user navigates to Google's
+OAuth 2.0 authorization endpoint from your site. Developers should allow
+general links to open in the default link handler of the operating system,
+which includes both
 [Universal Links](https://developer.apple.com/ios/universal-links/)
 handlers or the default browser app. The
 [`SFSafariViewController`](https://developer.apple.com/documentation/safariservices/sfsafariviewcontroller)
@@ -604,8 +623,8 @@ library is also a supported option.
 
 ##### `org_internal`
 
-The OAuth client ID in the request is part of a project limiting access to Google Accounts in a
-specific
+The OAuth client ID in the request is part of a project limiting access to
+Google Accounts in a specific
 [Google Cloud Organization](https://cloud.google.com/resource-manager/docs/cloud-platform-resource-hierarchy#organizations).
 For more information about this configuration option see the
 [User type](https://support.google.com/cloud/answer/10311615#user-type)
@@ -614,63 +633,68 @@ section in the Setting up your OAuth consent screen help article.
 ##### `invalid_client`
 
 The OAuth client secret is incorrect. Review the
-[OAuth client
-configuration](https://developers.google.com/identity/protocols/oauth2/javascript-implicit-flow#creatingcred), including the client ID and secret used for this request.
+[OAuth client configuration](https://developers.google.com/identity/protocols/oauth2/javascript-implicit-flow#creatingcred), including the client ID and secret used
+for this request.
 
 ##### `deleted_client`
 
-The OAuth client being used to make the request has been deleted. Deletion can happen manually
-or automatically in the case of
-[unused clients](https://support.google.com/cloud/answer/15549257#unused-client-deletion). Deleted clients can be restored within 30 days of the deletion.
+The OAuth client being used to make the request has been deleted. Deletion
+can happen manually or automatically in the case of
+[unused clients](https://support.google.com/cloud/answer/15549257#unused-client-deletion). Deleted clients can be restored
+within 30 days of the deletion.
 [Learn more](https://support.google.com/cloud/answer/15549257#delete-oauth-clients).
 
 ##### `invalid_grant`
 
 [When refreshing an access token](https://developers.google.com/identity/protocols/oauth2/web-server#offline) or using
-[incremental authorization](https://developers.google.com/identity/protocols/oauth2/web-server#incrementalAuth), the token may have expired or has
-been invalidated.
-Authenticate the user again and ask for user consent to obtain new tokens. If you are continuing
-to see this error, ensure that your application has been configured correctly and that you are
-using the correct tokens and parameters in your request. Otherwise, the user account may have
-been deleted or disabled.
+[incremental authorization](https://developers.google.com/identity/protocols/oauth2/web-server#incrementalAuth), the token may
+have expired or has been invalidated.
+Authenticate the user again and ask for user consent to obtain new tokens.
+If you are continuing to see this error, ensure that your application has
+been configured correctly and that you are using the correct tokens and
+parameters in your request. Otherwise, the user account may have been
+deleted or disabled.
 
 ##### `redirect_uri_mismatch`
 
-The `redirect_uri` passed in the authorization request does not match an authorized
-redirect URI for the OAuth client ID. Review authorized redirect URIs in the
-Google Cloud Console
+The `redirect_uri` passed in the authorization request does not
+match an authorized redirect URI for the OAuth client ID. Review authorized
+redirect URIs in the Google Cloud Console
 [Clients page](https://console.developers.google.com/auth/clients).
 
-The `redirect_uri` parameter may refer to the OAuth out-of-band (OOB) flow that has
-been deprecated and is no longer supported. Refer to the
-[migration guide](https://developers.google.com/identity/protocols/oauth2/resources/oob-migration) to update your
-integration.
+The `redirect_uri` parameter may refer to the OAuth out-of-band
+(OOB) flow that has been deprecated and is no longer supported. Refer to the
+[migration
+guide](https://developers.google.com/identity/protocols/oauth2/resources/oob-migration) to update your integration.
 
 ##### `invalid_request`
 
-There was something wrong with the request you made. This could be due to a number of reasons:
+There was something wrong with the request you made. This could be due to
+a number of reasons:
 
 - The request was not properly formatted
 - The request was missing required parameters
-- The request uses an authorization method that Google doesn't support. Verify your OAuth
-  integration uses a recommended integration method
+- The request uses an authorization method that Google doesn't support.
+  Verify your OAuth integration uses a recommended integration method
 
 ### Step 4: Handle the OAuth 2.0 server response
 
-> **Important:**
-> Before handling the OAuth 2.0 response on the server, you should confirm that the
-> `state` received from Google matches the `state` sent in the
-> authorization request. This verification helps to ensure that the user, not a malicious
-> script, is making the request and reduces the risk of
-> [CSRF attacks](https://datatracker.ietf.org/doc/html/rfc6749#section-10.12).
+> **Important:** Before handling the
+> OAuth 2.0 response on the server, you should confirm that the
+> `state` received from Google matches the `state` sent in
+> the authorization request. This verification helps to ensure that the user,
+> not a malicious script, is making the request and reduces the risk of
+> [CSRF
+> attacks](https://datatracker.ietf.org/doc/html/rfc6749#section-10.12).
 
-The OAuth 2.0 server responds to your application's access request by using the URL specified
-in the request.
+The OAuth 2.0 server responds to your application's access request by using the
+URL specified in the request.
 
-If the user approves the access request, then the response contains an authorization code. If
-the user does not approve the request, the response contains an error message. The
-authorization code or error message that is returned to the web server appears on the query
-string, as shown in the following examples:
+If the user approves the access request, then the response contains an
+authorization code. If the user does not approve the request, the response
+contains an error message. The authorization code or error message that is
+returned to the web server appears on the query string, as shown in the
+following examples:
 
 An error response:
 
@@ -684,15 +708,17 @@ An authorization code response:
 https://oauth2.example.com/auth?code=4/P7q7W91a-oMsCeLvIaQm6bTrgtp7
 ```
 
-> **Important:** If your response endpoint renders an
-> HTML page, any resources on that page will be able to see the authorization code in the URL.
-> Scripts can read the URL directly, and the URL in the `Referer` HTTP header may be
-> sent to any or all resources on the page.
+> **Important:** If your response
+> endpoint renders an HTML page, any resources on that page will be able to see
+> the authorization code in the URL. Scripts can read the URL directly, and the
+> URL in the `Referer` HTTP header may be sent to any or all
+> resources on the page.
 >
-> Carefully consider whether you want to send authorization credentials to all resources on
-> that page (especially third-party scripts such as social plugins and analytics). To avoid
-> this issue, we recommend that the server first handle the request, then redirect to another
-> URL that doesn't include the response parameters.
+> Carefully consider whether you want to send authorization credentials to
+> all resources on that page (especially third-party scripts such as social
+> plugins and analytics). To avoid this issue, we recommend that the server
+> first handle the request, then redirect to another URL that doesn't include
+> the response parameters.
 
 #### Sample OAuth 2.0 server response
 
@@ -711,15 +737,15 @@ https://accounts.google.com/o/oauth2/v2/auth?
  client_id=client_id
 ```
 
-After completing the OAuth 2.0 flow, your browser redirects you to
-the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground/), a
-tool for testing OAuth flows. You will see that the OAuth 2.0 Playground has automatically
-captured the authorization code.
+After completing the OAuth 2.0 flow, your browser redirects you to the
+[OAuth 2.0 Playground](https://developers.google.com/oauthplayground/), a tool for testing OAuth flows. You
+will see that the OAuth 2.0 Playground has automatically captured the
+authorization code.
 
 ### Step 5: Exchange authorization code for refresh and access tokens
 
-After the web server receives the authorization code, it can exchange the authorization code
-for an access token.
+After the web server receives the authorization code, it can exchange the
+authorization code for an access token.
 
 ### PHP
 
@@ -823,13 +849,7 @@ The following snippet shows a sample request:
 POST /token HTTP/1.1
 Host: oauth2.googleapis.com
 Content-Type: application/x-www-form-urlencoded
-DPoP: eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6Ik\
- VDIiwieCI6Imw4dEZyaHgtMzR0VjNoUklDUkRZOXpDa0RscEJoRjQyVVFVZldWQVdCR\
- nMiLCJ5IjoiOVZFNGpmX09rX282NHpiVFRsY3VOSmFqSG10NnY5VERWclUwQ2R2R1JE\
- QSIsImNydiI6IlAtMjU2In19.eyJqdGkiOiItQndDM0VTYzZhY2MybFRjIiwiaHRtIj\
- oiUE9TVCIsImh0dSI6Imh0dHBzOi8vc2VydmVyLmV4YW1wbGUuY29tL3Rva2VuIiwia\
- WF0IjoxNTYyMjYyNjE2fQ.2-GxA6T8lP4vfrg8v-FdWP0A0zdrj8igiMLvqRMUvwnQg\
- 4PtFLbdLXiOSsX0x7NVY-FNyJK70nfbV37xRZT3Lg
+DPoP: eyJ0eXAiOiJkcG9wK2p3dCIsImFsZyI6IkVTMjU2IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2IjoiUC0yNTYiLCJ4IjoiVkM5MXk5WllkZlNXYUR2OEphSTZneDVpZk93MnJuM1lkcWtBQjUxVXU2RSIsInkiOiJpa1BqT3RlYTRrN2ZXUFZyUll3YUE0V3c2aVZZM3BPT0lDb3RId3dHVjNvIn19.eyJqdGkiOiJvMjlDTjhMSVkwbF9OOGl5NS1pbG9uMWd1YWQ5TkZRSEZPZFhUenJCTmNrIiwiaHRtIjoiUE9TVCIsImh0dSI6Imh0dHBzOi8vb2F1dGgyLmdvb2dsZWFwaXMuY29tL3Rva2VuIiwiaWF0IjoxNzg0ODIyMDI1fQ.OSdQCmqTng_uZmGK5UXf8hcEMtoOu7ucmYtl5mx4901RXnj6fJRJQmIeTqfhprRBTG_RSJv2fPcWDqvQbDW7YA
 
 code=4/P7q7W91a-oMsCeLvIaQm6bTrgtp7&
 client_id=your_client_id&
@@ -921,11 +941,11 @@ missing when expected, invalid, or if the proof uses a different key than the
 one bound to the token. In these cases, the server returns a
 `400 Bad Request` error.
 If the DPoP proof has mismatching `htm` or `htu` claims, an expired
-`iat`, a re-used `jti`, or an invalid signature, Google returns an
+`iat`, an invalid `jti`, or an invalid signature, Google returns an
 `invalid_dpop_proof` error code.
 If a DPoP nonce is required, such as during a refresh token exchange, and the DPoP proof is
-missing a `nonce` claim, or the nonce value is unacceptable to the server (e.g., it
-is expired, has already been used, or is incorrect), Google returns a `use_dpop_nonce`
+missing a `nonce` claim, or the nonce value is unacceptable to the server (for
+example, if it is expired or invalid), Google returns a `use_dpop_nonce`
 error code along with a `DPoP-Nonce` HTTP header containing a new nonce that you can
 use in a subsequent request.
 Other failures might return `invalid_grant`.
@@ -981,30 +1001,28 @@ DPoP-Nonce: AN3XwJjZsjnb0ZuWkRlek8QU7wY-Zhf-5IP6tO0tORz0KgtDT1Bo8FX-w4nz3r5lnepI
 
 #### Errors
 
-When exchanging the authorization code for an access token you may encounter the following
-error instead of the expected response. Common error codes and suggested resolutions are
-listed in this section.
+When exchanging the authorization code for an access token you may encounter the
+following error instead of the expected response. Common error codes and
+suggested resolutions are listed in this section.
 
 ##### `invalid_grant`
 
-The supplied authorization code is invalid or in the wrong format. Request a new code by
-[restarting the OAuth process](https://developers.google.com/identity/protocols/oauth2/web-server#creatingclient) to prompt the user for consent
-again.
+The supplied authorization code is invalid or in the wrong format. Request a new
+code by [restarting the OAuth process](https://developers.google.com/identity/protocols/oauth2/web-server#creatingclient) to prompt the user for
+consent again.
 
 ### Step 6: Check which scopes users granted
 
-When requesting **multiple** permissions (scopes), users may not grant your app access to
-all of them. Your app must verify which scopes were actually granted and gracefully handle
-situations where some permissions are denied, typically by disabling the features that rely
-on those denied scopes.
+When requesting **multiple** permissions (scopes), users may not grant your app
+access to all of them. Your app must verify which scopes were actually granted
+and gracefully handle situations where some permissions are denied, typically by
+disabling the features that rely on those denied scopes.
 
 However, there are exceptions. Google Workspace Enterprise apps with
-[domain-wide delegation of authority](https://support.google.com/a/answer/162106),
-or apps marked as
-[Trusted](https://support.google.com/a/answer/7281227#zippy=%2Cchange-access-from-the-app-list),
-bypass the granular permissions consent screen. For these apps, users won't see the
-granular permission consent screen. Instead, your app will either receive all requested
-scopes or none.
+[domain-wide delegation of authority](https://support.google.com/a/answer/162106), or apps marked as
+[Trusted](https://support.google.com/a/answer/7281227#zippy=%2Cchange-access-from-the-app-list), bypass the granular permissions consent screen.
+For these apps, users won't see the granular permission consent screen. Instead,
+your app will either receive all requested scopes or none.
 
 For more detailed information, see
 [How to handle granular permissions](https://developers.google.com/identity/protocols/oauth2/resources/granular-permissions).
@@ -2111,10 +2129,10 @@ if __name__ == '__main__':
 
 ## Redirect URI validation rules
 
-Google applies the following validation rules to redirect URIs in order to help developers
-keep their applications secure. Your redirect URIs must adhere to these rules. See
-[RFC 3986 section 3](https://tools.ietf.org/html/rfc3986#section-3) for the
-definition of domain, host, path, query, scheme and userinfo, used in these rules.
+Google applies the following validation rules to redirect URIs in order to help
+developers keep their applications secure. Your redirect URIs must adhere to
+these rules. See [RFC 3986 section 3](https://tools.ietf.org/html/rfc3986#section-3) for the definition of
+domain, host, path, query, scheme and userinfo, used in these rules.
 
 <table>
 <tr><th colspan="2">Validation rules</th></tr>
@@ -2173,9 +2191,10 @@ The following rules apply to an access token obtained from an incremental author
 > [Unverified apps](https://support.google.com/cloud/answer/7454865) for
 > more information.
 
-The language-specific code samples in [Step 1: Set authorization
-Redirect to Google's OAuth 2.0 server](https://developers.google.com/identity/protocols/oauth2/web-server#creatingclient) all use incremental authorization. The following code
-samples also show the code that you need to add to use incremental authorization.
+The language-specific code samples in
+[Step 1: Set authorization Redirect to Google's OAuth 2.0 server](https://developers.google.com/identity/protocols/oauth2/web-server#creatingclient)
+all use incremental authorization. The following code samples also show the code
+that you need to add to use incremental authorization.
 
 ### PHP
 
@@ -2242,21 +2261,23 @@ not present) if you requested offline access to the scopes associated with the t
 
 - If you use a Google API Client Library, the [client object](https://developers.google.com/identity/protocols/oauth2/web-server#creatingclient) refreshes
   the access token as needed as long as you configure that object for offline access.
-- If you are not using a client library, you need to set the `access_type` HTTP
-  query parameter to `offline` when [redirecting the user to
-  Google's OAuth 2.0 server](https://developers.google.com/identity/protocols/oauth2/web-server#redirecting). In that case, Google's authorization server returns a
-  refresh token when you [exchange an authorization
-  code](https://developers.google.com/identity/protocols/oauth2/web-server#exchange-authorization-code) for an access token. Then, if the access token expires (or at any other time), you
-  can use a refresh token to obtain a new access token.
+- If you are not using a client library, you need to set the `access_type`
+  HTTP query parameter to `offline` when
+  [redirecting the user to Google's OAuth 2.0 server](https://developers.google.com/identity/protocols/oauth2/web-server#redirecting). In that
+  case, Google's authorization server returns a refresh token when you
+  [exchange an authorization code](https://developers.google.com/identity/protocols/oauth2/web-server#exchange-authorization-code) for an access
+  token. Then, if the access token expires (or at any other time), you can use
+  a refresh token to obtain a new access token.
 
-Requesting offline access is a requirement for any application that needs to access a Google
-API when the user is not present. For example, an app that performs backup services or
-executes actions at predetermined times needs to be able to refresh its access token when the
-user is not present. The default style of access is called `online`.
+Requesting offline access is a requirement for any application that needs to
+access a Google API when the user is not present. For example, an app that
+performs backup services or executes actions at predetermined times needs to be
+able to refresh its access token when the user is not present. The default style
+of access is called `online`.
 
-Server-side web applications, installed applications, and devices all obtain refresh tokens
-during the authorization process. Refresh tokens are not typically used in client-side
-(JavaScript) web applications.
+Server-side web applications, installed applications, and devices all obtain
+refresh tokens during the authorization process. Refresh tokens are not
+typically used in client-side (JavaScript) web applications.
 
 ### PHP
 
@@ -2455,8 +2476,8 @@ $client->revokeToken();
 ### Python
 
 To programmatically revoke a token, make a request to
-`https://oauth2.googleapis.com/revoke` that includes the token as a parameter and sets the
-`Content-Type` header:
+`https://oauth2.googleapis.com/revoke` that includes the token as a
+parameter and sets the `Content-Type` header:
 
 ```
 requests.post('https://oauth2.googleapis.com/revoke',
@@ -2537,7 +2558,8 @@ error code.
 ### HTTP/REST
 
 To programmatically revoke a token, your application makes a request to
-`https://oauth2.googleapis.com/revoke` and includes the token as a parameter:
+`https://oauth2.googleapis.com/revoke` and includes the token as a
+parameter:
 
 ```
 curl -d -X -POST --header "Content-type:application/x-www-form-urlencoded" \
@@ -2591,4 +2613,4 @@ for more information on how to implement Cross Account Protection and for the fu
 
 Except as otherwise noted, the content of this page is licensed under the [Creative Commons Attribution 4.0 License](https://creativecommons.org/licenses/by/4.0/), and code samples are licensed under the [Apache 2.0 License](https://www.apache.org/licenses/LICENSE-2.0). For details, see the [Google Developers Site Policies](https://developers.google.com/site-policies). Java is a registered trademark of Oracle and/or its affiliates.
 
-Last updated 2026-10-16 UTC.
+Last updated 2026-11-19 UTC.

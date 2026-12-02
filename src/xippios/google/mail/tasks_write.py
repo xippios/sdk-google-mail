@@ -79,7 +79,7 @@ from xippios.google.mail.models import (
     DraftDeleted,
     Message,
 )
-from xippios.google.mail.tasks import _meta
+from xippios.google.mail.tasks import MESSAGE_ID, _check_id, _meta
 
 __all__ = [
     "create_draft",
@@ -116,15 +116,8 @@ ChangeOutcome = ActionPreview | Message
 """``modify_message``'s and ``trash_message``'s data: the preview or the message changed."""
 
 
-MESSAGE_ID = "a message's id, e.g. '19a0b0c0d0e0f001'"
 DRAFT_ID = "a draft's id, e.g. 'r-1234567890123456789'"
-
-
-def _check_id(name: str, value: object, what: str) -> str:
-    """``value`` when it is a non-empty id; the refusal says that ``name`` is ``what``."""
-    if not isinstance(value, str) or not value.strip():
-        raise refused(f"{name} is {what}, not {value!r}")
-    return value
+"""What a refusal says of an ``id`` that names no draft (``tasks._check_id``)."""
 
 
 def _labels(name: str, values: object) -> list[str]:

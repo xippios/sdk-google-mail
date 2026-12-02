@@ -7,17 +7,16 @@ of the account's client, a subclass of core's ``RenewingBearerAuth``: its creden
 (``RenewingBearerAuth.credential``) is the refresh token, and core's flow exchanges it at
 Google's token endpoint for a short-lived access token, which it sends as
 ``Authorization: Bearer``. The exchange is the refresh request of
-``docs/upstream/pages/oauth2-web-server.md`` ("Refreshing an access token", HTTP/REST):
-``POST https://oauth2.googleapis.com/token`` with the form fields ``client_id``,
-``client_secret``, ``grant_type=refresh_token`` and ``refresh_token``; the secret is sent,
-since Google's pages disagree on whether a Desktop client needs it (the investigation's
-C2). The answer carries ``access_token``, ``expires_in``, ``scope`` and ``token_type``, no
-new refresh token, and may carry ``refresh_token_expires_in``, "The remaining lifetime of
-the refresh token in seconds", which the guide says is "only set when the user grants
-time-based access" (``docs/upstream/pages/oauth2-web-server.md``, its table of the token
-answer, about line 946). ``docs/upstream/pages/oauth2.md`` (about line 311) gives a
-consent screen in Testing status refresh tokens "expiring in 7 days"; that such a grant's
-answer carries the field is F19's observation, the probe of 2026-10-29 under demo's grant.
+``docs/upstream/pages/oauth2-web-server.md`` ("Refresh an access token (offline access)",
+HTTP/REST): ``POST https://oauth2.googleapis.com/token`` with the form fields ``client_id``,
+``client_secret``, ``grant_type=refresh_token`` and ``refresh_token``. The secret is sent:
+the guide for desktop apps (``docs/upstream/pages/oauth2-native-app.md``, "Refresh an access
+token") marks it "Optional" and calls it "not applicable" to Android, iOS and Chrome clients
+alone, and the overview (``docs/upstream/pages/oauth2.md``, "Installed applications") gives a
+client one "in some cases". The answer carries ``access_token``, ``expires_in``, ``scope`` and
+``token_type``, no new refresh token, and may carry ``refresh_token_expires_in``, "The
+remaining lifetime of the refresh token in seconds", which the guide names for another
+exchange and another grant; ``docs/upstream/OBSERVED.md`` holds what a refresh answered.
 
 Nothing is written to disk: the access token, when it lapses and the granted scopes live
 in the auth object's memory, one per account client (``_client.client_for``), and go with
@@ -67,7 +66,7 @@ CLIENT_ID_ENV = "GOOGLE_CLIENT_ID"
 """The variable holding the operator's Desktop-app OAuth client id, shared by every account."""
 # The variable's name, not a value: detect-secrets reads the assignment as one.
 CLIENT_SECRET_ENV = "GOOGLE_CLIENT_SECRET"  # pragma: allowlist secret
-"""The variable holding that client's secret, sent with every token request (C2)."""
+"""The variable holding that client's secret, sent with every token request (module doc)."""
 CONSENT_COMMAND = "xippios-google-mail-auth"
 """The consent tool that issues a refresh token (``_consent``), named in the messages."""
 SCOPE_PREFIX = "https://www.googleapis.com/auth/"
@@ -105,11 +104,11 @@ def scope_set_for(accepted: Iterable[str]) -> str | None:
 
 
 class _TokenAnswer(BaseModel):
-    """The token endpoint's HTTP 200, the fields kept (``oauth2-web-server.md``; F19).
+    """The token endpoint's HTTP 200, the fields kept (``oauth2-web-server.md``).
 
-    ``id_token`` and ``refresh_token``, which a refresh does not return (F19), are
-    ignored if they ever come; the access token is a ``SecretStr``, whose ``repr`` is
-    masked.
+    ``id_token`` and ``refresh_token``, which no recorded refresh returned
+    (``docs/upstream/OBSERVED.md``), are ignored if they ever come; the access token is a
+    ``SecretStr``, whose ``repr`` is masked.
     """
 
     model_config = ConfigDict(frozen=True, extra="ignore")
@@ -208,10 +207,11 @@ class RefreshTokenAuth(RenewingBearerAuth):
     def refresh_token_expires_in(self) -> int | None:
         """The last answer's ``refresh_token_expires_in`` in seconds, if it carried one.
 
-        The guide documents it for time-based access (``oauth2-web-server.md``); F19 saw
-        it on demo's grant, whose consent screen is in Testing status, where refresh
-        tokens expire in seven days (``oauth2.md``). Once it has run out the next refresh
-        answers ``invalid_grant``, whose message says what to re-run.
+        The guide documents it for time-based access (``oauth2-web-server.md``), and a grant
+        under a consent screen in Testing status, whose refresh tokens expire in seven days
+        (``oauth2.md``), was answered with it too (``docs/upstream/OBSERVED.md``). Once it
+        has run out the next refresh answers ``invalid_grant``, whose message says what to
+        re-run.
         """
         with self._state:
             return self._refresh_token_expires_in

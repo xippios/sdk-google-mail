@@ -1,0 +1,85 @@
+# What the Gmail API does but never documents
+
+Notes, written by hand, on what Gmail and Google's token endpoint do that no file of this
+snapshot states (sdk-core's conventions §3, sdk-core ADR-0028). `discovery.json` is the
+reference for names and parameters, and the files under `pages/` for the limits, the errors
+and the exchange of tokens. `_auth.py`, `_client.py` and `_compose.py` follow the notes below
+where those files are silent or say something else. `scripts/refresh_upstream.py` neither
+writes nor checks this file, and the `FETCHED.md` that it writes lists the file in a row of its
+own.
+
+Each note ends with its probe: the date, the operation, by its id in `discovery.json` or, at
+the token endpoint, by its method and address, and the sample, a recording under
+`tests/fixtures/` whose `recorded_at` gives the time of the request. What was seen and kept in
+no answer is said in words. The notes were written on 2026-12-02 from the recordings that the
+repository holds (https://github.com/xippios/sdk-google-mail/issues/35), and no request was
+sent to write them.
+
+## Refusals
+
+### A call that the grant does not cover: HTTP 403 `insufficientPermissions`
+
+The error page counts it under HTTP 401 `authError`: "Missing authorization for the requested
+scopes can also cause this error" (`docs/upstream/pages/handle-errors.md`). Gmail answered it
+with HTTP 403. In the body, `error.status` is `PERMISSION_DENIED`, `error.errors[0].reason` is
+`insufficientPermissions`, `error.message` is "Request had insufficient authentication scopes."
+and one of `error.details` has the `reason` `ACCESS_TOKEN_SCOPE_INSUFFICIENT`. The answer has
+the header `WWW-Authenticate: Bearer realm="https://accounts.google.com/",
+error="insufficient_scope", scope="..."`, whose `scope` lists the scopes that the method takes:
+each one that `discovery.json` names for it, `gmail.modify` among them, and others that it does
+not name, such as `gmail.modify.restricted`.
+
+The package reads both: the `reason` tells the refusal, and the narrowest of its scope sets
+that the header lists is the one that the message says to consent to.
+
+Probe: 2026-10-29, `gmail.users.messages.modify` with the empty body `{}` under a grant of
+`gmail.readonly` alone; sample `tests/fixtures/messages_modify/insufficient_permissions.json`.
+
+### No recorded answer carries a quota header or a `Retry-After`
+
+The quota page (`docs/upstream/pages/quota.md`) gives Gmail's limits in units a minute, and the
+error page (`docs/upstream/pages/handle-errors.md`) the body of the HTTP 403 that a spent one
+answers and an HTTP 429 "with a retry time". Neither names a header that states a limit, what
+is left of it or when to try again. No recording has one, of Gmail's answers or of the token
+endpoint's, the refusals HTTP 400, 401 and 403 among them.
+
+No refusal of a spent quota was ever recorded, so whether such an answer has a header is not
+known. The package reads its body as the error page prints it and takes the wait from the
+quota's own window, a minute.
+
+Probe: 2026-10-29 and 2026-12-02, every recording under `tests/fixtures/`, among them
+`gmail.users.messages.list` in `tests/fixtures/list_messages/ok.json` and
+`gmail.users.messages.send` in `tests/fixtures/send_message/ok.json`.
+
+## The token endpoint
+
+### A refresh's answer says when the refresh token runs out
+
+The guides name `refresh_token_expires_in` in the answer to the exchange of an authorization
+code and say that it "is only set when the user grants time-based access"
+(`docs/upstream/pages/oauth2-web-server.md`, "Step 5: Exchange authorization code for refresh
+and access tokens"). Their sections on the refresh name no such field. Both recorded answers to
+a refresh carry it, with 600661 and 604649 seconds, each a little less than the 7 days after
+which a refresh token runs out that was issued while the consent screen's publishing status is
+"Testing" (`docs/upstream/pages/oauth2.md`, "Refresh token expiration"), as the test account's
+is (https://github.com/xippios/sdk-google-mail/issues/28). Neither answer holds a
+`refresh_token` or an `id_token`.
+
+Probe: 2026-10-29, `POST https://oauth2.googleapis.com/token` with the `grant_type`
+`refresh_token`; samples `tests/fixtures/oauth2_token/ok.json` under a grant of
+`gmail.readonly`, and `tests/fixtures/oauth2_token/write.json` under one of `gmail.modify`.
+
+## A composed message
+
+### Gmail sets the From, Date and Message-ID that a sent message leaves out
+
+`discovery.json` asks for a message as RFC 2822 text in `raw` and says of no header that Gmail
+adds it. The package writes none of the three, and a message that it sent has them. The
+recording shows the Message-ID, which Gmail names `Message-Id`. From and Date are seen when the
+live suite sends a message and reads it back, which it asserts in each run
+(`tests/test_live.py`); no answer of it was kept.
+
+Probe: 2026-10-29, `gmail.users.messages.get` with `format=metadata` on a message that the
+recorder had sent through `send_message` just before, the exchange that
+https://github.com/xippios/sdk-google-mail/blob/v0.2.0/tests/fixtures/send_message/ok.json
+holds; sample `tests/fixtures/create_draft/reply.json`.

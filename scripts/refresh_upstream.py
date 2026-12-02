@@ -10,7 +10,10 @@ script declares its ``Snapshot`` and runs it on core's frame, ``xippios.core.ref
   discovery service serves the members of every object in a new order on each request, so
   the file is the document as fetched, written again in one order;
 - ``pages/quota.md``, ``pages/handle-errors.md`` and ``pages/auth-scopes.md``: the Gmail
-  API's usage limits, its errors and its scopes, from developers.google.com;
+  API's quotas, its errors and its scopes, from developers.google.com. The quota page holds
+  the quota units a minute, each method's units and billing tier bucket, the sending limits,
+  the usage tiers with their daily allowances, and the quotas of Google's own Gmail MCP
+  server;
 - ``pages/search-operators.md``: the Gmail Help article on the search operators that
   ``messages.list``'s ``q`` takes;
 - ``pages/oauth2.md``, ``pages/oauth2-native-app.md`` and ``pages/oauth2-web-server.md``:
@@ -18,8 +21,9 @@ script declares its ``Snapshot`` and runs it on core's frame, ``xippios.core.ref
   desktop apps (the loopback flow with PKCE) and web server applications (the refresh of
   an access token);
 - ``FETCHED.md``: written whole in the frame's one form, with a row of ``OBSERVED.md``, the
-  notes on what Gmail does but never documents, where that file exists; the run never
-  writes that one.
+  notes on what Gmail does but never documents, where that file exists, which the run never
+  writes, and with the pages that it never requests, the REST reference and the terms among
+  them, each with its reason (``NOT_FETCHED``).
 
 What is the script's own is the declaration and its one hook, ``reduce``, which makes each
 file's content. An HTML page becomes Markdown with ``markdownify`` (``_Markdown``): a line
@@ -62,6 +66,7 @@ from urllib.parse import urljoin, urlsplit
 
 from markdownify import ATX, BACKSLASH, MarkdownConverter
 from xippios.core.refresh import (
+    NotFetched,
     Page,
     Response,
     Snapshot,
@@ -81,8 +86,12 @@ GMAIL_DOCS = "https://developers.google.com/workspace/gmail/api"
 IDENTITY_DOCS = "https://developers.google.com/identity/protocols/oauth2"
 DEVSITE = "developers.google.com"
 HELP_CENTER = "support.google.com"
-QUOTA_URL = f"{GMAIL_DOCS}/reference/quota"
+QUOTA_URL = f"{GMAIL_DOCS}/guides/quotas"
 HELP_URL = f"https://{HELP_CENTER}/mail/answer/7190"
+SITE_POLICIES_URL = f"https://{DEVSITE}/site-policies"
+WORKSPACE_TERMS_URL = f"https://{DEVSITE}/workspace/terms"
+APIS_TERMS_URL = f"https://{DEVSITE}/terms"
+GOOGLE_TERMS_URL = "https://www.google.com/intl/en/policies/terms/"
 
 HTML_TABLES = {
     "pages/quota.md": 1,
@@ -110,7 +119,7 @@ def _converted(file: str) -> str:
 
 
 CONVERTED: tuple[tuple[str, str, str], ...] = (
-    (QUOTA_URL, "pages/quota.md", "Usage limits"),
+    (QUOTA_URL, "pages/quota.md", "Gmail API and MCP server quotas"),
     (f"{GMAIL_DOCS}/guides/handle-errors", "pages/handle-errors.md", "Resolve errors"),
     (f"{GMAIL_DOCS}/auth/scopes", "pages/auth-scopes.md", "Choose Gmail API scopes"),
     (HELP_URL, "pages/search-operators.md", "Refine searches in Gmail"),
@@ -164,21 +173,21 @@ ATTRIBUTION: tuple[Statement, ...] = (
         QUOTA_URL,
         "the content footer of every developers.google.com page here, its links to "
         "https://creativecommons.org/licenses/by/4.0/, "
-        "https://www.apache.org/licenses/LICENSE-2.0 and "
-        "https://developers.google.com/site-policies; each Markdown file made from one keeps "
-        "the footer and the page's Last updated date, and the run stops on a page without it",
+        f"https://www.apache.org/licenses/LICENSE-2.0 and {SITE_POLICIES_URL}; each Markdown "
+        "file made from one keeps the footer and the page's Last updated date, and the run "
+        "stops on a page without it",
     ),
     Statement(
         "Terms of Service",
         QUOTA_URL,
         "a link in the site footer of the Gmail API pages",
-        "https://developers.google.com/workspace/terms",
+        WORKSPACE_TERMS_URL,
     ),
     Statement(
         "Terms of Service",
         IDENTITY_DOCS,
         "a link in the site footer of the Google Identity pages",
-        "https://developers.google.com/terms",
+        APIS_TERMS_URL,
     ),
     Statement(
         "If prompted, read and accept the API's Terms of Service.",
@@ -191,7 +200,7 @@ ATTRIBUTION: tuple[Statement, ...] = (
         "Terms of Service",
         HELP_URL,
         "a link in the footer and in the navigation drawer of the Gmail Help article",
-        "https://www.google.com/intl/en/policies/terms/",
+        GOOGLE_TERMS_URL,
     ),
 )
 """Every copyright line, licence or terms of use the documentation states, as printed.
@@ -200,6 +209,39 @@ ATTRIBUTION: tuple[Statement, ...] = (
 checks each on the page it names, which must print it and link it where it is a link, and
 stops when any page states one that is not here.
 """
+
+NOT_FETCHED: tuple[NotFetched, ...] = (
+    NotFetched(
+        DOCS_URL,
+        "the REST reference, which the navigation of the Gmail API pages links: it names the "
+        f"discovery document, and the snapshot keeps that document, `{SPEC_FILE}`, in place of "
+        "the reference's pages",
+    ),
+    NotFetched(
+        SITE_POLICIES_URL,
+        "the Google Developers Site Policies, which the content footer of every "
+        "developers.google.com page links for the details of its licences: no API "
+        "documentation; cited under Attribution",
+    ),
+    NotFetched(
+        WORKSPACE_TERMS_URL,
+        "the Terms of Service that the site footer of the Gmail API pages links: terms, no API "
+        "documentation; cited under Attribution",
+    ),
+    NotFetched(
+        APIS_TERMS_URL,
+        "the Terms of Service that the site footer of the Google Identity pages links: terms, "
+        "no API documentation; cited under Attribution",
+    ),
+    NotFetched(
+        GOOGLE_TERMS_URL,
+        "the Terms of Service that the Gmail Help article's footer links: terms, no API "
+        "documentation; cited under Attribution",
+    ),
+)
+"""The pages that the documentation links and the package cites, and that no capture requests:
+``FETCHED.md`` lists each under ``Not fetched`` with its reason (conventions §3). How far the
+other links of a kept page take a row is open (https://github.com/xippios/sdk-core/issues/638)."""
 
 CAPTURE = (
     "The discovery document is kept with its keys sorted: the discovery service serves the "
@@ -415,6 +457,9 @@ class _Markdown(MarkdownConverter):
                 name.startswith(_ICONS) for name in _classes(element)
             ):
                 element.decompose()
+        root.smooth()  # else the line breaks around a dropped icon make a blank line
+        for step in root.find_all("span", attrs={"aria-label": "and then"}):
+            step.string = r"\>"  # a path through the console; a bare > at a line's start quotes
         for element in root.find_all(True):
             if element.name in _UNWRAPPED:
                 element.unwrap()
@@ -485,11 +530,12 @@ SNAPSHOT = Snapshot(
     slug="google-mail",
     pages=PAGES,
     attribution=ATTRIBUTION,
+    not_fetched=NOT_FETCHED,
     capture=CAPTURE,
     out=ROOT / "docs" / "upstream",
     reduce=reduce,
 )
-"""What core's frame runs: the pages, the attribution, the capture and the one hook."""
+"""What core's frame runs: the pages, those left out, the attribution and the one hook."""
 
 
 if __name__ == "__main__":
