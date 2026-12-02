@@ -573,6 +573,51 @@ def test_a_bad_argument_is_refused_before_any_request(
     assert not respx_mock.calls
 
 
+RECORD_IDS = [
+    (name, parameter)
+    for module in (tasks, tasks_write)
+    for name in module.__all__
+    for parameter in inspect.signature(getattr(module, name)).parameters
+    if parameter == "id" or parameter.endswith("_message_id")
+]
+"""Each task that takes a record's id, a read or a write, with the parameter that takes it."""
+COMPOSED = {"to": [OWN], "subject": "s", "body": "b"}
+"""What a composing task takes beside the id of the message that it answers."""
+
+
+def test_every_task_that_takes_a_record_s_id_is_held() -> None:
+    assert sorted(RECORD_IDS) == [
+        ("create_draft", "in_reply_to_message_id"),
+        ("delete_draft", "id"),
+        ("get_message", "id"),
+        ("get_thread", "id"),
+        ("modify_message", "id"),
+        ("send_message", "in_reply_to_message_id"),
+        ("trash_message", "id"),
+    ]
+
+
+@pytest.mark.parametrize("value", ["", " ", ".", ".."], ids=["empty", "blank", "dot", "dots"])
+@pytest.mark.parametrize(("name", "parameter"), RECORD_IDS)
+def test_an_id_that_names_no_record_is_refused_before_any_request(
+    respx_mock: respx.MockRouter, name: str, parameter: str, value: str
+) -> None:
+    """With an empty id the path is the list's, and ``.`` and ``..`` are dropped from a URL's
+    path, so the request would reach another operation than the one asked for
+    (https://github.com/xippios/sdk-google-mail/issues/83)."""
+    task: Any = getattr(tasks, name, None) or getattr(tasks_write, name)
+    arguments = {parameter: value, **(COMPOSED if parameter != "id" else {})}
+    writes = "confirm" in inspect.signature(task).parameters
+    for confirm in ({"confirm": False}, {"confirm": True}) if writes else ({},):
+        with pytest.raises(InvalidRequestError) as info:
+            task(DEMO, **arguments, **confirm)
+        message = info.value.message
+        assert message.startswith(f"{parameter} is a "), message
+        assert message.endswith(f", not {value!r}. Nothing was sent."), message
+        assert info.value.source == SOURCE
+    assert not respx_mock.calls
+
+
 @pytest.mark.parametrize(
     "call",
     [
