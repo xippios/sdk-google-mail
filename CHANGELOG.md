@@ -4,6 +4,121 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: breaking changes bump the minor).
 
+## [0.3.0] - 2026-12-02
+
+### Added
+
+- What Gmail and Google's token endpoint do that no page of their documentation states stands
+  in `docs/upstream/OBSERVED.md`, each note with its operation, its date and its recording: the
+  HTTP 403 of a call that the grant does not cover, the answers without a quota header, the
+  lifetime of the refresh token in a refresh's answer, and the headers that Gmail adds to a sent
+  message. The code's comments cited a document outside the repository for them.
+  (https://github.com/xippios/sdk-google-mail/issues/35)
+- The README's `## Scope` says what of Gmail the package wraps, 11 of the 79 methods of its
+  discovery document, and names each method that it leaves out and each documented choice that
+  a caller cannot make, with its issue.
+  (https://github.com/xippios/sdk-google-mail/issues/77)
+- `search_messages` says in `meta.notes` when Gmail named a next page: more messages match than
+  were read, and `list_messages` (over MCP, `google_mail_list_messages`) pages through the ids of
+  every match. A search that read every match carries no note. The text of `max_results` names
+  Gmail's default, 100, and why the package's stays 20, one more request for each message shown.
+  (https://github.com/xippios/sdk-google-mail/issues/77,
+  https://github.com/xippios/sdk-core/issues/648)
+- Each write tool's preview carries `reads`, the operations that it read:
+  `["gmail.users.messages.get"]` for a reply's preview, which reads the original's headers, and
+  `[]` for every other, which sends nothing. (sdk-core ADR-0050,
+  https://github.com/xippios/sdk-google-mail/issues/74)
+- The package keeps its first decision record, ADR-0001: the two scope sets `read` and
+  `write`, one consent per account, the decoded view of a message and both servers on
+  loopback, decisions that stood in sdk-core's ADR-0025 alone. A caller sees no change.
+  (ADR-0001, https://github.com/xippios/sdk-google-mail/issues/73)
+
+### Changed
+
+- The documentation snapshot under `docs/upstream/` is of 2026-12-02, with the quota page at its
+  new address, `guides/quotas`, and the limits that the package follows unchanged. The discovery
+  document adds 12 narrower scopes, of which the package asks for none yet, and changes no method
+  and no parameter. `FETCHED.md` lists the five pages that the script cites and never requests.
+  (https://github.com/xippios/sdk-google-mail/issues/77,
+  https://github.com/xippios/sdk-google-mail/issues/86)
+- The refusal of an argument that a tool's schema refuses ends with "Nothing was sent.", as the
+  package's own refusals do. (https://github.com/xippios/sdk-core/issues/481)
+- An account keeps one client until `TENANTS.reset()`, so a refresh token from a renewed consent
+  reaches a running server at its next start, where a changed variable built a new client.
+  (https://github.com/xippios/sdk-core/issues/475)
+- `meta.retrieved_at` is the time the client read Gmail's answer, where it was the time the
+  result was built. `search_messages` states that of the oldest of its answers, and a reply, its
+  preview and the confirmed call alike, that of the original's headers. Every other write keeps
+  the time of the result. (https://github.com/xippios/sdk-core/issues/479)
+- A tool's description ends before the text of its arguments, which stands in the tool's input
+  schema, one description an argument, where the description held them all.
+  (https://github.com/xippios/sdk-core/issues/485)
+- A confirmed write is sent once, after an HTTP 429 and a 401 too, where the client repeated
+  both, and a read is repeated as before. A write's error after a 5xx or a failure in transit
+  now ends with "The request was sent once and its outcome is unknown.", and, where the
+  connection failed, with "Nothing was sent." The `AuthError` of a write's 401 says that Gmail
+  did nothing, so the call can be sent again, and that the next one refreshes the token first.
+  (sdk-core ADR-0011, https://github.com/xippios/sdk-core/issues/480)
+- The fixture recorder writes `REDACTED` in the place of the `raw` that a recorded write
+  sent, where it dropped the key, so that a replay is compared with its recording key by key.
+  An answer's `raw` is still never kept, and a caller of the package sees no change.
+  (https://github.com/xippios/sdk-core/issues/439,
+  https://github.com/xippios/sdk-google-mail/issues/77)
+- Every refusal that the package makes before a request ends with "Nothing was sent.": the
+  bound of `search_messages`, the slice of `get_thread`, and an address, a subject, a body, an
+  id or a label that a write cannot send. The refusal of a domain outside ASCII says that the
+  package applies no IDNA encoding, where it named version 0.1.0. The class is unchanged,
+  `InvalidRequestError`. (https://github.com/xippios/sdk-core/issues/481)
+- Each write tool's description names the read that shows whether a failed write was
+  applied: `google_mail_list_messages` with the label `DRAFT` for a draft stored or deleted,
+  `google_mail_search_messages` with `in:sent` for a message sent, and
+  `google_mail_get_message` for labels changed and a message trashed. Those of `create_draft`
+  and `send_message` state what a reply sends at most, its preview 1 request in 4 attempts
+  and the confirmed call 2 in 5. (https://github.com/xippios/sdk-core/issues/480)
+
+### Fixed
+
+- `get_message` and `get_thread` refuse an empty or blank `id`, and every task that takes an
+  `id` or `in_reply_to_message_id` refuses `.` and `..`, with `InvalidRequestError` and before
+  any request: `id is a message's id, e.g. '19a0b0c0d0e0f001', not '.'. Nothing was sent.` Such
+  an id was sent, and the request went to another path, so a confirmed `delete_draft` of `.`
+  could answer that a draft was deleted. (https://github.com/xippios/sdk-google-mail/issues/83)
+
+### Breaking
+
+- `xippios.google.mail.errors` leaves: the module held no class, and every error that a task
+  raises is core's. Import the classes from `xippios.core`.
+  (https://github.com/xippios/sdk-google-mail/issues/77)
+- The six read wrappers under `api/`, `get_profile`, `labels_list`, `messages_list`,
+  `messages_get`, `threads_get` and `messages_attachments_get`, return core's `Answer`, the
+  model in `payload` beside `retrieved_at`, the time the client read it, where they returned
+  the model: `(await api.get_profile(client)).payload.email_address`. The write wrappers return
+  what they returned. (https://github.com/xippios/sdk-core/issues/479)
+- The package depends on `xippios-core~=0.5.0`, its extras `mcp`, `http` and `testing`
+  likewise, is updated to sdk-template v0.5.0 and applies conventions 1.31. The release brings
+  this adoption together with the package's own changes, each in an entry of its own.
+  (https://github.com/xippios/sdk-google-mail/issues/74,
+  https://github.com/xippios/sdk-google-mail/issues/77)
+- An HTTP 400 in Gmail's documented error shape is an `InvalidRequestError` with Gmail's own
+  message, `GET /gmail/v1/users/me/messages answered HTTP 400 badRequest: <message>`, and a
+  route answers it with 422, where it was an `UpstreamError` and a 502. A 400 in another
+  shape and the token endpoint's refusals are unchanged.
+  (https://github.com/xippios/sdk-google-mail/issues/77)
+- `create_draft` and `send_message` take `to`, `subject` and `body` by name alone, after the
+  account: `send_message("work", to=["alice@example.com"], subject="Lunch on Friday",
+  body="See you!")`, where a call could give the three by position. The tools' arguments are
+  unchanged. (sdk-core ADR-0061, https://github.com/xippios/sdk-usda-esr/issues/60)
+- `search_messages` shows at most 23 messages a call, where it took a `max_results` of up to
+  50: a call sends at most 24 requests, in 96 attempts with the client's retries, and spends
+  at most 465 quota units, and its description says so. The default stays 20, and
+  `list_messages` still pages through the ids of every match. (sdk-core ADR-0061,
+  https://github.com/xippios/sdk-google-mail/issues/77)
+- `get_message`, `get_thread`, `delete_draft`, `modify_message` and `trash_message` take the
+  record they act on as `id`, upstream's own name, where they took `message_id`, `thread_id`
+  and `draft_id`, in Python, over MCP and over HTTP, and no alias keeps the old names. A
+  write's refusal of an id says which record's it is, `id is a draft's id, e.g.
+  'r-1234567890123456789', not ''`. (sdk-core ADR-0061, https://github.com/xippios/sdk-core/issues/474)
+
 ## [0.2.0] - 2026-11-21
 
 ### Changed
