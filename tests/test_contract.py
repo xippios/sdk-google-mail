@@ -1,16 +1,20 @@
 """The package contract: what the package ships, declares for its servers and refuses.
 
-Offline, in process: the package's modules, the tool sets of both servers, one refusal
-through an in-process client and the token endpoint's refusals through ``respx``.
+Offline, in process: the package's modules, the README's ``## Scope``, the tool sets of both
+servers, one refusal through an in-process client and the token endpoint's refusals through
+``respx``.
 ``mcp.build()`` and ``mcp_write.build()`` are the tool sets a host serves (conventions §8;
 sdk-core ADR-0063, decisions 7 and 8), and ``_client.ENV_VARS`` the variables the package
 reads, for that host. Core's family check holds the part that every source shares; what
 stays here is the package's own.
 """
 
+import importlib
 import importlib.util
 import inspect
 import json
+import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +26,13 @@ from xippios.core.mcp import build_server, cap_result
 from xippios.core.testing import fixture_path, load_fixture, mcp_call_text
 
 import xippios.google.mail
-from xippios.google.mail import mcp, mcp_write, tasks, tasks_write
+from xippios.google.mail import api, mcp, mcp_write, tasks, tasks_write
 from xippios.google.mail._auth import TOKEN_URL
 from xippios.google.mail._client import DEMO, ENV_VARS, SOURCE, TENANTS
 from xippios.google.mail.models import DecodedMessage
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures"
 
 
 def test_the_package_ships_no_reference_scaffold() -> None:
@@ -37,6 +42,44 @@ def test_the_package_ships_no_reference_scaffold() -> None:
         assert importlib.util.find_spec(f"xippios.google.mail.{module}") is None, module
     (package,) = xippios.google.mail.__path__
     assert not (Path(package) / "reference").exists()
+
+
+def method_names(resource: dict[str, Any]) -> Iterator[str]:
+    """The id of every method of the discovery document under ``resource``, without the
+    ``gmail.users.`` that each starts with."""
+    for method in resource.get("methods", {}).values():
+        yield method["id"].removeprefix("gmail.users.")
+    for inner in resource.get("resources", {}).values():
+        yield from method_names(inner)
+
+
+def test_the_readme_s_scope_names_every_method_of_the_discovery_document() -> None:
+    """The first paragraph names the methods that the package wraps, and what follows those that
+    it leaves out, each item beside an issue of this repository; the settings, which the package
+    leaves out whole, stand there by their count. A capture that brings a method, or a wrapper
+    that takes one, changes the section."""
+    document = json.loads((ROOT / "docs/upstream/discovery.json").read_text(encoding="utf-8"))
+    methods = set(method_names(document))
+    wrapped = {
+        importlib.import_module(f"xippios.google.mail.api.{name}").ENDPOINT.removeprefix(
+            "gmail.users."
+        )
+        for name in api.__all__
+    }
+    settings = {name for name in methods if name.startswith("settings.")}
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "\n## Scope\n" in readme
+    scope = readme.split("\n## Scope\n", 1)[1].split("\n## ", 1)[0]
+    wraps, rest = scope.strip().split("\n\n", 1)
+    span = re.compile(r"`([^`\s]+)`")
+    assert f"{len(wrapped)} of the {len(methods)} methods" in " ".join(wraps.split())
+    assert methods & set(span.findall(wraps)) == wrapped
+    assert methods & set(span.findall(rest)) == methods - wrapped - settings
+    assert f"the {len(settings)} methods under `settings`" in " ".join(rest.split())
+    items = [item for block in rest.split("\n\n") for item in re.split(r"(?m)^- ", block)[1:]]
+    assert items
+    for item in items:
+        assert "https://github.com/xippios/sdk-google-mail/issues/" in item, item
 
 
 # The package contract ----------------------------------------------------------------
