@@ -48,10 +48,10 @@ from collections.abc import Sequence
 from email.message import EmailMessage
 from typing import Any
 
-from xippios.core import InvalidRequestError, Result, sync
+from xippios.core import Result, sync
 
 from xippios.google.mail import api
-from xippios.google.mail._client import SOURCE, client_for
+from xippios.google.mail._client import client_for, refused
 from xippios.google.mail._compose import (
     PREVIEW_LINES,
     REPLY_HEADERS,
@@ -97,10 +97,6 @@ ChangeOutcome = ActionPreview | Message
 """``modify_message``'s and ``trash_message``'s data: the preview or the message changed."""
 
 
-def _refuse(message: str) -> InvalidRequestError:
-    return InvalidRequestError(message, source=SOURCE)
-
-
 MESSAGE_ID = "a message's id, e.g. '19a0b0c0d0e0f001'"
 DRAFT_ID = "a draft's id, e.g. 'r-1234567890123456789'"
 
@@ -108,7 +104,7 @@ DRAFT_ID = "a draft's id, e.g. 'r-1234567890123456789'"
 def _check_id(name: str, value: object, what: str) -> str:
     """``value`` when it is a non-empty id; the refusal says that ``name`` is ``what``."""
     if not isinstance(value, str) or not value.strip():
-        raise _refuse(f"{name} is {what}, not {value!r}")
+        raise refused(f"{name} is {what}, not {value!r}")
     return value
 
 
@@ -117,17 +113,17 @@ def _labels(name: str, values: object) -> list[str]:
     if values is None:
         return []
     if isinstance(values, str | bytes) or not isinstance(values, Sequence):
-        raise _refuse(f"{name} takes a list of label ids, e.g. ['STARRED'], not a single value")
+        raise refused(f"{name} takes a list of label ids, e.g. ['STARRED'], not a single value")
     if any(not isinstance(value, str) or not value.strip() for value in values):
-        raise _refuse(f"{name}: each item is a label id, e.g. 'STARRED' or 'Label_1'")
+        raise refused(f"{name}: each item is a label id, e.g. 'STARRED' or 'Label_1'")
     if len(values) > MAX_LABELS:
-        raise _refuse(f"{name} holds {len(values)} labels; upstream takes {MAX_LABELS} at most")
+        raise refused(f"{name} holds {len(values)} labels; upstream takes {MAX_LABELS} at most")
     return list(values)
 
 
 def _body(body: object) -> str:
     if not isinstance(body, str):
-        raise _refuse(f"body is the message's plain text, not {type(body).__name__}")
+        raise refused(f"body is the message's plain text, not {type(body).__name__}")
     return body
 
 
@@ -390,7 +386,7 @@ async def modify_message_async(
     add = _labels("add_label_ids", add_label_ids)
     remove = _labels("remove_label_ids", remove_label_ids)
     if not add and not remove:
-        raise _refuse(
+        raise refused(
             "add_label_ids and remove_label_ids are both empty; name one label at least, "
             "e.g. add_label_ids=['STARRED']"
         )

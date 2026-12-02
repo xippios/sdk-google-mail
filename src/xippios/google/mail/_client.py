@@ -44,6 +44,7 @@ from xippios.core import (
     ClientConfig,
     ConfigError,
     EnvVar,
+    InvalidRequestError,
     QuotaPolicy,
     RateLimit,
     RateLimitError,
@@ -80,6 +81,7 @@ __all__ = [
     "config",
     "quota_spent",
     "refresh_auth",
+    "refused",
 ]
 
 SOURCE = "google-mail"
@@ -165,6 +167,20 @@ def _error(response: httpx.Response) -> dict[str, Any] | None:
         return None
     error = payload.get("error") if isinstance(payload, dict) else None
     return error if isinstance(error, dict) else None
+
+
+def refused(problem: str) -> InvalidRequestError:
+    """The package's refusal of a call before any request, which says that nothing was sent.
+
+    Every refusal that the package makes itself is worded here (conventions §5). It stands
+    before the first request, the original's read of a reply and the token's renewal
+    included.
+
+    Args:
+        problem: The first problem found, naming the argument and how to mend it, without a
+            final stop, e.g. ``"limit is 0; show at least 1 message, or omit it"``.
+    """
+    return InvalidRequestError(f"{problem}. Nothing was sent.", source=SOURCE)
 
 
 def _reason(response: httpx.Response) -> str | None:

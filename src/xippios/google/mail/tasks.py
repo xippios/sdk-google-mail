@@ -26,10 +26,10 @@ message.
 from collections.abc import Mapping
 from typing import Any
 
-from xippios.core import InvalidRequestError, Result, ResultCap, ResultMeta, list_task, sync
+from xippios.core import Result, ResultCap, ResultMeta, list_task, sync
 
 from xippios.google.mail import api
-from xippios.google.mail._client import SOURCE, TENANTS, client_for
+from xippios.google.mail._client import SOURCE, TENANTS, client_for, refused
 from xippios.google.mail._decode import decode_message, header_value
 from xippios.google.mail.api.get_profile import ENDPOINT as GET_PROFILE
 from xippios.google.mail.api.labels_list import ENDPOINT as LABELS_LIST
@@ -231,11 +231,10 @@ async def search_messages_async(
         InvalidRequestError: ``max_results`` is below 1 or above 23, before any request.
     """
     if not 1 <= max_results <= SEARCH_MAX_RESULTS:
-        raise InvalidRequestError(
+        raise refused(
             f"max_results is {max_results}; search_messages shows 1 to {SEARCH_MAX_RESULTS} "
             "messages, each read by a request of its own, so narrow q or page through the "
-            "ids with list_messages (over MCP, the tool google_mail_list_messages)",
-            source=SOURCE,
+            "ids with list_messages (over MCP, the tool google_mail_list_messages)"
         )
     client = client_for(account)
     found = await api.messages_list(client, q=q, label_ids=label_ids, max_results=max_results)
@@ -321,11 +320,9 @@ async def get_thread_async(
             request.
     """
     if start < 0:
-        raise InvalidRequestError(f"start is {start}; it counts messages from 0", source=SOURCE)
+        raise refused(f"start is {start}; it counts messages from 0")
     if limit is not None and limit < 1:
-        raise InvalidRequestError(
-            f"limit is {limit}; show at least 1 message, or omit it", source=SOURCE
-        )
+        raise refused(f"limit is {limit}; show at least 1 message, or omit it")
     thread = await api.threads_get(client_for(account), id, format="full")
     end = None if limit is None else start + limit
     views = [

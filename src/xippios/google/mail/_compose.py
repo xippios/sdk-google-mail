@@ -39,9 +39,7 @@ from dataclasses import dataclass
 from email.headerregistry import Address, HeaderRegistry
 from email.message import EmailMessage
 
-from xippios.core import InvalidRequestError
-
-from xippios.google.mail._client import SOURCE
+from xippios.google.mail._client import refused
 from xippios.google.mail._decode import header_value
 from xippios.google.mail.models import Message, MessagePartHeader
 
@@ -69,24 +67,20 @@ REPLY_HEADERS = ["Message-ID", "References", "Subject"]
 _REGISTRY = HeaderRegistry()
 
 
-def _refuse(message: str) -> InvalidRequestError:
-    return InvalidRequestError(message, source=SOURCE)
-
-
 def _one_address(name: str, value: object) -> Address:
     """``value`` as one address, or the refusal naming ``name``; never the value itself."""
     if not isinstance(value, str) or not value.strip():
-        raise _refuse(f"{name}: each item is an address, e.g. 'alice@example.com'")
+        raise refused(f"{name}: each item is an address, e.g. 'alice@example.com'")
     if "\r" in value or "\n" in value:
-        raise _refuse(f"{name}: an address holds no line break")
+        raise refused(f"{name}: an address holds no line break")
     header = _REGISTRY("To", value)
     # An AddressHeader, which typeshed cannot type as the registry's dynamic class.
     found: tuple[Address, ...] = getattr(header, "addresses", ())
     if len(found) == 1 and not found[0].domain.isascii():
         # RFC 2047 forbids an encoded word inside an addr-spec, where the library puts one.
-        raise _refuse(f"{name}: the domain must be ASCII; IDNA encoding is not applied in 0.1.0")
+        raise refused(f"{name}: the domain must be ASCII; the package applies no IDNA encoding")
     if header.defects or len(found) != 1 or not found[0].username or not found[0].domain:
-        raise _refuse(
+        raise refused(
             f"{name}: each item is one address with a domain, e.g. 'alice@example.com' or "
             "'Alice <alice@example.com>'; several addresses are several items"
         )
@@ -110,12 +104,12 @@ def addresses(name: str, values: object, *, required: bool) -> list[Address]:
     if values is None:
         values = []
     if isinstance(values, str | bytes) or not isinstance(values, Sequence):
-        raise _refuse(
+        raise refused(
             f"{name} takes a list of addresses, e.g. ['alice@example.com'], "
             f"not {type(values).__name__}"
         )
     if required and not values:
-        raise _refuse(f"{name} takes one address at least, e.g. ['alice@example.com']")
+        raise refused(f"{name} takes one address at least, e.g. ['alice@example.com']")
     return [_one_address(name, value) for value in values]
 
 
@@ -126,9 +120,9 @@ def check_subject(subject: object) -> str:
         InvalidRequestError: ``subject`` is not text or holds a line break.
     """
     if not isinstance(subject, str):
-        raise _refuse(f"subject is text, e.g. 'Lunch on Friday', not {type(subject).__name__}")
+        raise refused(f"subject is text, e.g. 'Lunch on Friday', not {type(subject).__name__}")
     if "\r" in subject or "\n" in subject:
-        raise _refuse("subject holds no line break")
+        raise refused("subject holds no line break")
     return subject
 
 
