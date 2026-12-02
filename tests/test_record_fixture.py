@@ -569,7 +569,7 @@ def test_a_task_that_fails_writes_nothing(
     tmp_path: Path,
 ) -> None:
     monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
-    assert recorder.main(["search_messages", "ok", "q=x", "max_results=51"]) == 1
+    assert recorder.main(["search_messages", "ok", "q=x", "max_results=24"]) == 1
     assert not respx_mock.calls
     assert not (tmp_path / "fixtures").exists()
 

@@ -209,7 +209,7 @@ async def test_an_error_answer_is_flagged(
 async def test_the_search_bound_names_the_tool_of_list_messages() -> None:
     """An error that names another task names that task's MCP tool too (conventions §8)."""
     _, text = await call(
-        mcp.server, "google_mail_search_messages", {"account": DEMO, "q": "x", "max_results": 51}
+        mcp.server, "google_mail_search_messages", {"account": DEMO, "q": "x", "max_results": 24}
     )
     assert text.endswith(
         "page through the ids with list_messages (over MCP, the tool google_mail_list_messages)"

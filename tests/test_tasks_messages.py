@@ -235,13 +235,34 @@ def test_search_messages_shows_each_match_s_headers(replay_fixture: ReplayFixtur
         assert sent_urls(route) == [recorded(case=case, endpoint="search_messages").request.url]
 
 
-@pytest.mark.parametrize("max_results", [0, 51, 500])
-def test_search_messages_reads_at_most_50_messages(
+@pytest.mark.parametrize("max_results", [0, 24, 500])
+def test_search_messages_shows_at_most_23_messages(
     respx_mock: respx.MockRouter, max_results: int
 ) -> None:
     with pytest.raises(InvalidRequestError, match=rf"^max_results is {max_results}; search_"):
         tasks.search_messages(DEMO, "newer_than:1y", max_results=max_results)
     assert not respx_mock.calls, "refused before any request, the token's included"
+
+
+def test_search_messages_takes_23_messages(replay_fixture: ReplayFixture) -> None:
+    """NOT RECORDED: the recorded list of ``maxResults=2`` answers ``maxResults=23``
+    (conventions §10, kind 3), since only what was sent is asserted."""
+    listed, gets = mount_search(replay_fixture)
+    result = tasks.search_messages(DEMO, "newer_than:1y", max_results=23)
+    assert sent_query(listed) == {"q": "newer_than:1y", "maxResults": "23"}
+    assert (result.meta.request or {})["maxResults"] == 23
+    assert [route.call_count for route in gets] == [1, 1], "one request for each message found"
+
+
+def test_search_messages_states_the_most_one_call_sends() -> None:
+    """The list and one request a message, each at the client's attempts (conventions §8),
+    and the quota units of ``docs/upstream/pages/quota.md``: 5 for the list, 20 a message."""
+    requests = tasks.SEARCH_MAX_RESULTS + 1
+    attempts = requests * client_for(DEMO).config.retry.max_attempts
+    assert (requests, attempts) == (24, 96)
+    description = " ".join((tasks.search_messages.__doc__ or "").split("Args:")[0].split())
+    assert f"at most {requests} requests in {attempts} attempts, retries counted" in description
+    assert f"{5 + 20 * tasks.SEARCH_MAX_RESULTS} of the 6,000 units" in description
 
 
 @pytest.mark.anyio
@@ -261,9 +282,9 @@ async def test_search_messages_over_mcp(replay_fixture: ReplayFixture) -> None:
 @pytest.mark.anyio
 async def test_the_bound_holds_over_mcp(respx_mock: respx.MockRouter) -> None:
     text = await mcp_call_text(
-        server, "google_mail_search_messages", {"account": DEMO, "q": "x", "max_results": 51}
+        server, "google_mail_search_messages", {"account": DEMO, "q": "x", "max_results": 24}
     )
-    assert text.startswith("error: InvalidRequestError: max_results is 51; search_messages")
+    assert text.startswith("error: InvalidRequestError: max_results is 24; search_messages")
     assert not respx_mock.calls
 
 
