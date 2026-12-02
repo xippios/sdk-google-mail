@@ -39,6 +39,7 @@ import respx
 from xippios.core import InvalidRequestError, Result
 from xippios.core.mcp import is_write_server, tool_name
 from xippios.core.testing import (
+    REDACTED,
     Fixture,
     ReplayFixture,
     assert_write_tools,
@@ -608,7 +609,8 @@ def test_create_draft_stores_the_message_as_a_draft(replay_fixture: ReplayFixtur
     message = decoded(sent["message"]["raw"])
     assert (message["To"], message["Subject"], message["From"]) == (OWN, subject, None)
     assert text_of(message) == BODY + "\n"
-    assert json.loads(recorded("create_draft", "ok").request.body or "") == {"message": {}}
+    kept = json.loads(recorded("create_draft", "ok").request.body or "")
+    assert kept == {"message": {"raw": REDACTED}}, "the message itself is not kept"
     assert_meta(result, "gmail.users.drafts.create", {"to": [OWN], "subject": subject})
     assert route.call_count == 1
 
@@ -667,7 +669,8 @@ def test_send_message_sends_it(replay_fixture: ReplayFixture) -> None:
     assert set(sent) == {"raw"}
     message = decoded(sent["raw"])
     assert (message["To"], message["Subject"]) == (OWN, subject)
-    assert json.loads(recorded("send_message", "ok").request.body or "") == {}, "no raw kept"
+    kept = json.loads(recorded("send_message", "ok").request.body or "")
+    assert kept == {"raw": REDACTED}, "the message itself is not kept"
     assert_meta(result, "gmail.users.messages.send", {"to": [OWN], "subject": subject})
 
 
