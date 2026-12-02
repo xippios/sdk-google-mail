@@ -201,10 +201,10 @@ def _compose_preview(
 
 async def create_draft_async(
     account: str,
+    *,
     to: list[str],
     subject: str,
     body: str,
-    *,
     cc: list[str] | None = None,
     bcc: list[str] | None = None,
     in_reply_to_message_id: str | None = None,
@@ -294,10 +294,10 @@ delete_draft = sync(delete_draft_async)
 
 async def send_message_async(
     account: str,
+    *,
     to: list[str],
     subject: str,
     body: str,
-    *,
     cc: list[str] | None = None,
     bcc: list[str] | None = None,
     in_reply_to_message_id: str | None = None,
