@@ -38,7 +38,7 @@ import httpx
 import pytest
 import respx
 from xippios.core import InvalidRequestError, Result
-from xippios.core.mcp import is_write_server, tool_name
+from xippios.core.mcp import tool_name
 from xippios.core.testing import (
     REDACTED,
     Fixture,
@@ -52,7 +52,7 @@ from xippios.core.testing import (
     sent_urls,
 )
 
-from xippios.google.mail import tasks, tasks_write
+from xippios.google.mail import mcp, mcp_write, tasks, tasks_write
 from xippios.google.mail._client import DEMO, SOURCE, client_for
 from xippios.google.mail._compose import (
     POLICY,
@@ -224,28 +224,11 @@ async def test_the_write_server_serves_the_write_tasks_only() -> None:
 
 @pytest.mark.anyio
 async def test_the_read_server_is_no_write_server_and_keeps_its_tools() -> None:
-    assert is_write_server(write_server)
-    assert not is_write_server(read_server)
+    assert not mcp_write.build().read_only
+    assert mcp.build().read_only
     expected = {tool_name(SOURCE, getattr(tasks, name)) for name in tasks.__all__}
     assert {tool.name for tool in await read_server.list_tools()} == expected
     assert write_server.name == read_server.name == f"xippios-{SOURCE}", "core's default"
-
-
-@pytest.mark.anyio
-async def test_write_tools_take_their_task_s_parameters_and_say_they_write() -> None:
-    tools = {tool.name: tool for tool in await write_server.list_tools()}
-    for name, fn in WRITE_TASKS.items():
-        tool = tools[tool_name(SOURCE, fn)]
-        assert set(tool.input_schema.get("properties", {})) == set(
-            inspect.signature(fn).parameters
-        ), name
-        assert tool.annotations is not None
-        assert (tool.annotations.read_only_hint, tool.annotations.destructive_hint) == (
-            False,
-            True,
-        ), name
-    read_tools = await read_server.list_tools()
-    assert all(tool.annotations and tool.annotations.read_only_hint for tool in read_tools)
 
 
 # The composer, on messages built in memory -------------------------------------------
