@@ -35,6 +35,7 @@ from xippios.core.testing import fixture_path, load_fixture, sent_bodies
 
 from xippios.google.mail import _consent
 from xippios.google.mail._auth import CLIENT_ID_ENV, CLIENT_SECRET_ENV, SCOPE_SETS, TOKEN_URL
+from xippios.google.mail._client import config
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 STATE = "fixed-state-for-the-test"
@@ -170,6 +171,10 @@ def test_one_consent_prints_the_refresh_token_once_and_stores_nothing(
     assert REFRESH not in err
     assert "set GOOGLE_WORK_REFRESH_TOKEN to it, and list work in GOOGLE_ACCOUNTS" in err
     assert "expires in 604799 s (7.0 days)" in err
+    waits = token.calls.last.request.extensions["timeout"]
+    assert waits == {"connect": 10.0, "read": config.read_timeout, "write": 10.0, "pool": 10.0}, (
+        "the bounds of the package's clients, the read's from their configuration"
+    )
     sent = sent_bodies(token)[-1]
     assert sent["grant_type"] == "authorization_code"
     assert sent["code"] == "the-code"
