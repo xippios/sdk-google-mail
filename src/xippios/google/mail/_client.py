@@ -159,16 +159,6 @@ _SCOPE_PARAM = re.compile(r'(?:^|[\s,])scope="([^"]*)"')
 """The ``scope`` parameter of a ``WWW-Authenticate: Bearer`` challenge, space-separated."""
 
 
-def _error(response: httpx.Response) -> dict[str, Any] | None:
-    """The ``error`` object of a Google JSON error body, else ``None``."""
-    try:
-        payload = response.json()
-    except (ValueError, httpx.ResponseNotRead):
-        return None
-    error = payload.get("error") if isinstance(payload, dict) else None
-    return error if isinstance(error, dict) else None
-
-
 def refused(problem: str) -> InvalidRequestError:
     """The package's refusal of a call before any request, which says that nothing was sent.
 
@@ -181,6 +171,16 @@ def refused(problem: str) -> InvalidRequestError:
             final stop, e.g. ``"limit is 0; show at least 1 message, or omit it"``.
     """
     return InvalidRequestError(f"{problem}. Nothing was sent.", source=SOURCE)
+
+
+def _error(response: httpx.Response) -> dict[str, Any] | None:
+    """The ``error`` object of a Google JSON error body, else ``None``."""
+    try:
+        payload = response.json()
+    except (ValueError, httpx.ResponseNotRead):
+        return None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    return error if isinstance(error, dict) else None
 
 
 def _reason(response: httpx.Response) -> str | None:
@@ -256,9 +256,12 @@ def classify(
     """Gmail's documented error answers as taxonomy errors, else ``None`` (conventions §6).
 
     The ``ClientConfig.classify`` hook: it sees every response before core's status
-    mapping. Upstream's JSON error body names a ``reason`` in ``error.errors[0]``
-    (``docs/upstream/pages/handle-errors.md``):
+    mapping. Upstream's JSON error body names a ``reason`` in ``error.errors[0]`` and says
+    in ``error.message`` what is wrong (``docs/upstream/pages/handle-errors.md``):
 
+    - HTTP 400 with both, ``badRequest`` or another reason, since the page's list "isn't
+      exhaustive": ``InvalidRequestError`` with upstream's own message, which the page says
+      to adjust the call by.
     - HTTP 403 ``rateLimitExceeded`` or ``userRateLimitExceeded``: ``RateLimitError``
       with ``retry_after`` ``RATE_LIMIT_WAIT`` (60 s), the per-minute quota's window;
       the quota policy marks the account's quota spent for as long (``quota_spent``).
@@ -284,10 +287,10 @@ def classify(
 
     A 429 keeps core's mapping, ``RateLimitError`` with upstream's ``Retry-After`` when
     it sends one; without one the quota policy holds the account's requests back for its
-    ``QUOTA_WINDOW`` (60 s), the fallback. Everything else falls through (``None``): a 401
-    or 403 of another reason is core's ``AuthError``, a 404 its ``NotFoundError``. Messages
-    name the method and the path, never the host or the query (conventions §5), and the
-    account by name, never a token.
+    ``QUOTA_WINDOW`` (60 s), the fallback. Everything else falls through (``None``): a 400
+    in another shape is core's ``UpstreamError``, a 401 or 403 of another reason its
+    ``AuthError``, a 404 its ``NotFoundError``. Messages name the method and the path,
+    never the host or the query (conventions §5), and the account by name, never a token.
 
     The granted scopes come from the account's auth: each account's client is built on
     ``account_config(auth)``, whose ``classify`` is this function bound to that client's
@@ -301,10 +304,15 @@ def classify(
         auth: The account's auth, bound by ``account_config``.
     """
     status = response.status_code
-    if status not in (401, 403):
+    if status not in (400, 401, 403):
         return None
     reason = _reason(response)
     where = request_description(response)
+    if status == 400:
+        message = (_error(response) or {}).get("message")
+        if reason is None or not isinstance(message, str) or not message.strip():
+            return None
+        return InvalidRequestError(f"{where} answered HTTP 400 {reason}: {message}", source=SOURCE)
     named = f"account {auth.account}" if auth is not None else "the account"
     if status == 403 and reason in QUOTA_REASONS:
         return RateLimitError(
