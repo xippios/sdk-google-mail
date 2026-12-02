@@ -82,6 +82,23 @@ MCP_CAPS: Mapping[str, ResultCap] = {
 }
 """Per-tool result caps, keyed by the task function's name (conventions §8, sdk-core ADR-0038)."""
 
+MCP_INSTRUCTIONS = (
+    "Gmail via xippios. Tools are read-only. google_mail_list_accounts lists the configured "
+    "accounts; every other tool takes account, the name of one of them, and an unknown name "
+    "is answered with the declared ones. Call the list tools (google_mail_list_*) first to "
+    "find valid values, then query."
+)
+"""The read server's instructions, which core's ``ToolSet.from_tasks`` reads (sdk-core
+ADR-0063, decision 7)."""
+MCP_BOUND_INSTRUCTIONS = (
+    "Gmail via xippios. Tools are read-only. Call the list tools (google_mail_list_*) first to "
+    "find valid values, then query."
+)
+"""Those of a server bound to one account, which core ends with the account's sentence."""
+MCP_LOOPBACK_ONLY = True
+"""The read server reaches every declared mailbox and carries no authentication, so core
+holds it to loopback as it holds a write server (sdk-core ADR-0025, D-a)."""
+
 SEARCH_MAX_RESULTS = 23
 """The most messages ``search_messages`` shows: one list and 23 reads, 24 requests and
 5 + 20 x 23 = 465 quota units, about two dozen requests a call (conventions §8; sdk-core

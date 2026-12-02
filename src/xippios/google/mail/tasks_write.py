@@ -84,6 +84,20 @@ __all__ = [
     "trash_message",
 ]
 
+MCP_INSTRUCTIONS = (
+    "Gmail write tools via xippios. Every tool takes account, the name of a configured "
+    "account, which the read server's google_mail_list_accounts lists. Every tool returns a "
+    "preview and changes nothing unless confirm=true is passed. Call it once without confirm, "
+    "show the preview, then confirm."
+)
+"""The write server's instructions, which core's ``ToolSet.from_tasks`` reads (sdk-core
+ADR-0063, decision 7)."""
+MCP_BOUND_INSTRUCTIONS = (
+    "Gmail write tools via xippios. Every tool returns a preview and changes nothing unless "
+    "confirm=true is passed. Call it once without confirm, show the preview, then confirm."
+)
+"""Those of a server bound to one account, which core ends with the account's sentence."""
+
 MAX_LABELS = 100
 """``ModifyMessageRequest``: "You can add up to 100 labels with each update", and remove."""
 
