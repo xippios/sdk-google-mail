@@ -101,10 +101,14 @@ def _refuse(message: str) -> InvalidRequestError:
     return InvalidRequestError(message, source=SOURCE)
 
 
-def _check_id(name: str, value: object) -> str:
-    """``value`` when it is a non-empty id; ``name`` names it in the refusal."""
+MESSAGE_ID = "a message's id, e.g. '19a0b0c0d0e0f001'"
+DRAFT_ID = "a draft's id, e.g. 'r-1234567890123456789'"
+
+
+def _check_id(name: str, value: object, what: str) -> str:
+    """``value`` when it is a non-empty id; the refusal says that ``name`` is ``what``."""
     if not isinstance(value, str) or not value.strip():
-        raise _refuse(f"{name} is an id, e.g. '19a0b0c0d0e0f001', not {value!r}")
+        raise _refuse(f"{name} is {what}, not {value!r}")
     return value
 
 
@@ -149,7 +153,7 @@ async def _compose(
     original_id = (
         None
         if in_reply_to_message_id is None
-        else _check_id("in_reply_to_message_id", in_reply_to_message_id)
+        else _check_id("in_reply_to_message_id", in_reply_to_message_id, MESSAGE_ID)
     )
     client = client_for(account)
     reply = None
@@ -253,7 +257,7 @@ create_draft = sync(create_draft_async)
 
 
 async def delete_draft_async(
-    account: str, draft_id: str, *, confirm: bool = False
+    account: str, id: str, *, confirm: bool = False
 ) -> Result[DeleteOutcome]:
     """Delete a draft of an account's mailbox immediately and permanently.
 
@@ -264,27 +268,25 @@ async def delete_draft_async(
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
             ``google_mail_list_accounts`` on the read server lists them.
-        draft_id: The draft's ``id``, e.g. ``"r-1234567890123456789"``, as
+        id: The draft's ``id``, e.g. ``"r-1234567890123456789"``, as
             ``google_mail_create_draft`` returned it; not the id of the draft's message.
         confirm: ``true`` deletes the draft; ``false`` (the default) only previews it.
     """
-    draft_id = _check_id("draft_id", draft_id)
+    _check_id("id", id, DRAFT_ID)
     client = client_for(account)
-    sent = {"id": draft_id}
+    sent = {"id": id}
     if confirm is not True:
         preview = ActionPreview(
             endpoint=DRAFTS_DELETE,
             action=(
-                f"delete the draft {draft_id} of account {account} immediately and "
+                f"delete the draft {id} of account {account} immediately and "
                 "permanently; it is not moved to the trash"
             ),
-            id=draft_id,
+            id=id,
         )
         return Result[DeleteOutcome](data=preview, meta=_meta(account, DRAFTS_DELETE, sent))
-    await api.drafts_delete(client, draft_id)
-    return Result[DeleteOutcome](
-        data=DraftDeleted(id=draft_id), meta=_meta(account, DRAFTS_DELETE, sent)
-    )
+    await api.drafts_delete(client, id)
+    return Result[DeleteOutcome](data=DraftDeleted(id=id), meta=_meta(account, DRAFTS_DELETE, sent))
 
 
 delete_draft = sync(delete_draft_async)
@@ -360,7 +362,7 @@ def _change(add: list[str], remove: list[str]) -> str:
 
 async def modify_message_async(
     account: str,
-    message_id: str,
+    id: str,
     *,
     add_label_ids: list[str] | None = None,
     remove_label_ids: list[str] | None = None,
@@ -378,13 +380,13 @@ async def modify_message_async(
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
             ``google_mail_list_accounts`` on the read server lists them.
-        message_id: The message's ``id``, e.g. ``"19a0b0c0d0e0f001"``, from
+        id: The message's ``id``, e.g. ``"19a0b0c0d0e0f001"``, from
             ``google_mail_search_messages`` or ``google_mail_list_messages``.
         add_label_ids: Label ids to add, e.g. ``["STARRED"]`` or ``["Label_1"]``.
         remove_label_ids: Label ids to remove, e.g. ``["UNREAD"]``.
         confirm: ``true`` changes the labels; ``false`` (the default) only previews it.
     """
-    message_id = _check_id("message_id", message_id)
+    _check_id("id", id, MESSAGE_ID)
     add = _labels("add_label_ids", add_label_ids)
     remove = _labels("remove_label_ids", remove_label_ids)
     if not add and not remove:
@@ -393,19 +395,17 @@ async def modify_message_async(
             "e.g. add_label_ids=['STARRED']"
         )
     client = client_for(account)
-    sent = {"id": message_id, "addLabelIds": add or None, "removeLabelIds": remove or None}
+    sent = {"id": id, "addLabelIds": add or None, "removeLabelIds": remove or None}
     if confirm is not True:
         preview = ActionPreview(
             endpoint=MESSAGES_MODIFY,
-            action=f"{_change(add, remove)} the message {message_id} of account {account}",
-            id=message_id,
+            action=f"{_change(add, remove)} the message {id} of account {account}",
+            id=id,
             add_label_ids=add,
             remove_label_ids=remove,
         )
         return Result[ChangeOutcome](data=preview, meta=_meta(account, MESSAGES_MODIFY, sent))
-    answer = await api.messages_modify(
-        client, message_id, add_label_ids=add, remove_label_ids=remove
-    )
+    answer = await api.messages_modify(client, id, add_label_ids=add, remove_label_ids=remove)
     return Result[ChangeOutcome](data=answer, meta=_meta(account, MESSAGES_MODIFY, sent))
 
 
@@ -413,7 +413,7 @@ modify_message = sync(modify_message_async)
 
 
 async def trash_message_async(
-    account: str, message_id: str, *, confirm: bool = False
+    account: str, id: str, *, confirm: bool = False
 ) -> Result[ChangeOutcome]:
     """Move one message of an account's mailbox to the trash.
 
@@ -425,21 +425,21 @@ async def trash_message_async(
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
             ``google_mail_list_accounts`` on the read server lists them.
-        message_id: The message's ``id``, e.g. ``"19a0b0c0d0e0f001"``, from
+        id: The message's ``id``, e.g. ``"19a0b0c0d0e0f001"``, from
             ``google_mail_search_messages`` or ``google_mail_list_messages``.
         confirm: ``true`` trashes the message; ``false`` (the default) only previews it.
     """
-    message_id = _check_id("message_id", message_id)
+    _check_id("id", id, MESSAGE_ID)
     client = client_for(account)
-    sent = {"id": message_id}
+    sent = {"id": id}
     if confirm is not True:
         preview = ActionPreview(
             endpoint=MESSAGES_TRASH,
-            action=f"move the message {message_id} of account {account} to the trash",
-            id=message_id,
+            action=f"move the message {id} of account {account} to the trash",
+            id=id,
         )
         return Result[ChangeOutcome](data=preview, meta=_meta(account, MESSAGES_TRASH, sent))
-    answer = await api.messages_trash(client, message_id)
+    answer = await api.messages_trash(client, id)
     return Result[ChangeOutcome](data=answer, meta=_meta(account, MESSAGES_TRASH, sent))
 
 

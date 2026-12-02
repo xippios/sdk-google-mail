@@ -265,7 +265,7 @@ search_messages = sync(search_messages_async)
 
 
 async def get_message_async(
-    account: str, message_id: str, *, include_html: bool = False
+    account: str, id: str, *, include_html: bool = False
 ) -> Result[DecodedMessage]:
     """Read one message of an account: its headers, its text and its attachments' names.
 
@@ -278,13 +278,13 @@ async def get_message_async(
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
             ``google_mail_list_accounts`` lists them.
-        message_id: The message's ``id``, e.g. ``"19a0b0c0d0e0f001"``, from
+        id: The message's ``id``, e.g. ``"19a0b0c0d0e0f001"``, from
             ``google_mail_list_messages`` or ``google_mail_search_messages``.
         include_html: ``True`` returns the HTML version in ``html`` as well, for a
             message whose plain text is missing or poor; it makes the answer longer.
     """
-    message = await api.messages_get(client_for(account), message_id, format="full")
-    sent = {"id": message_id, "format": "full", "include_html": include_html}
+    message = await api.messages_get(client_for(account), id, format="full")
+    sent = {"id": id, "format": "full", "include_html": include_html}
     return Result(
         data=decode_message(message, endpoint=MESSAGES_GET, include_html=include_html),
         meta=_meta(account, MESSAGES_GET, sent),
@@ -295,7 +295,7 @@ get_message = sync(get_message_async)
 
 
 async def get_thread_async(
-    account: str, thread_id: str, *, start: int = 0, limit: int | None = None
+    account: str, id: str, *, start: int = 0, limit: int | None = None
 ) -> Result[list[DecodedMessage]]:
     """Read a conversation of an account: its messages, in upstream's order, as text.
 
@@ -307,7 +307,7 @@ async def get_thread_async(
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
             ``google_mail_list_accounts`` lists them.
-        thread_id: The thread's id, a message's ``thread_id``, e.g.
+        id: The thread's ``id``, a message's ``thread_id``, e.g.
             ``"19a0b0c0d0e0f001"``.
         start: The first message to show, counted from 0 in the thread's order; e.g.
             ``0`` or ``5``.
@@ -324,12 +324,12 @@ async def get_thread_async(
         raise InvalidRequestError(
             f"limit is {limit}; show at least 1 message, or omit it", source=SOURCE
         )
-    thread = await api.threads_get(client_for(account), thread_id, format="full")
+    thread = await api.threads_get(client_for(account), id, format="full")
     end = None if limit is None else start + limit
     views = [
         decode_message(message, endpoint=THREADS_GET) for message in thread.messages[start:end]
     ]
-    sent = {"id": thread_id, "format": "full", "start": start, "limit": limit}
+    sent = {"id": id, "format": "full", "start": start, "limit": limit}
     return Result(data=views, meta=_meta(account, THREADS_GET, sent))
 
 
