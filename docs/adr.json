@@ -1,3 +1,18 @@
 {
-  "records": []
+  "records": [
+    {
+      "id": "ADR-0001",
+      "number": 1,
+      "title": "Two scope sets, one consent per account, the decoded view and servers on loopback",
+      "path": "docs/adr/0001-scope-sets-consent-decoded-view-and-loopback.md",
+      "status": "Accepted",
+      "date": "2026-12-02",
+      "decided_by": "https://github.com/xippios/sdk-core/issues/484",
+      "amended": [],
+      "amends": [],
+      "supersedes": [],
+      "other": [],
+      "superseded_by": null
+    }
+  ]
 }
