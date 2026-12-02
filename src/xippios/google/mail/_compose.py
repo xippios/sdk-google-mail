@@ -12,7 +12,7 @@ base64 otherwise, as the library chooses. ``encode_raw`` encodes the bytes base6
 
 The message carries To, Cc, Bcc, Subject and, for a reply, In-Reply-To and References;
 ``From`` is left out, and so are ``Date`` and ``Message-ID``: Gmail sets them for the
-account whose bearer sends (an assumption of 0.1.0, which the recorded read-back shows).
+account whose bearer sends, as the live suite asserts on the message that it reads back.
 ``Bcc`` stays in the text: ``messages.send`` "Sends the specified message to the
 recipients in the ``To``, ``Cc``, and ``Bcc`` headers".
 
@@ -20,8 +20,9 @@ Every value is checked before anything is sent (``addresses``, ``check_subject``
 address list is a list, each item one address with a domain, display name allowed
 (``Alice <alice@example.com>``), and no header value holds a line break, which would
 start a header of its own. A domain outside ASCII is refused too: the library would write
-it as an RFC 2047 encoded word inside the addr-spec, which RFC 2047 forbids, and 0.1.0
-applies no IDNA encoding. A display name may hold any character; it goes out encoded.
+it as an RFC 2047 encoded word inside the addr-spec, which RFC 2047 forbids, and the
+package applies no IDNA encoding (https://github.com/xippios/sdk-google-mail/issues/7). A
+display name may hold any character; it goes out encoded.
 
 A reply (``Reply``, from the original's ``format=metadata`` read) follows the discovery
 document's rule for adding a message or draft to a thread (``schemas.Message.threadId``):

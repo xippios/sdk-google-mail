@@ -17,12 +17,13 @@ never written down; ``self_addressed`` refuses, before any write, a To, Cc or Bc
 than that address or a Subject without ``MARK``, ``xippios-live``. Each sequence sweeps
 first: the marked messages an earlier run left outside the trash are trashed, drafts
 aside (``sweep``; a leftover draft is not reachable by its draft id without
-``drafts.list``, which 0.1.0 does not wrap). Then it
-creates, reads back with ``get_message`` and deletes the draft or trashes the message
-through the task, and in a ``finally`` through the wrapper should an assertion fail
-first. The draft sequence previews, creates, reads back and deletes one draft; the
-message sequence sends one message, reads it back, previews a reply to it (the
-original's metadata read), stars and unstars it with two modifies and trashes it.
+``drafts.list``, which the package does not wrap,
+https://github.com/xippios/sdk-google-mail/issues/7). Then it creates, reads back with
+``get_message`` and deletes the draft or trashes the message through the task, and in a
+``finally`` through the wrapper should an assertion fail first. The draft sequence
+previews, creates, reads back and deletes one draft; the message sequence sends one
+message, reads it back, previews a reply to it (the original's metadata read), stars and
+unstars it with two modifies and trashes it.
 
 The calls of one run, 544 quota units (``docs/upstream/pages/quota.md``) with nothing to
 sweep: one token request per test, which costs no quota; the reads, 242:

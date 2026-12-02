@@ -464,8 +464,8 @@ class Attachment(UpstreamModel):
     """An attachment of a ``DecodedMessage``, its metadata only and never its content.
 
     A part of the MIME tree that carries a ``filename`` or whose body is held as an
-    attachment (``body.attachmentId``); ``messages.attachments.get`` would fetch its
-    content, which 0.1.0 serves over no tool.
+    attachment (``body.attachmentId``). ``messages.attachments.get`` answers its content,
+    which no task returns (https://github.com/xippios/sdk-google-mail/issues/7).
 
     Attributes:
         part_id: The part's ``partId``.
