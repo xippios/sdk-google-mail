@@ -82,6 +82,18 @@ def test_every_statement_is_checked_on_a_page_the_script_reads(script: ModuleTyp
         assert statement.source in read, statement.text
 
 
+def test_each_page_cited_without_a_copy_has_its_reason(script: ModuleType) -> None:
+    """The REST reference and the terms that the attribution cites are pages the capture never
+    requests, so ``FETCHED.md`` lists each under ``Not fetched`` (conventions §3)."""
+    read = {page.url for page in script.SNAPSHOT.pages}
+    left_out = {entry.url: entry.reason for entry in script.SNAPSHOT.not_fetched}
+    linked = {entry.link for entry in script.SNAPSHOT.attribution if entry.link}
+    assert {script.DOCS_URL, script.SITE_POLICIES_URL, *linked} == left_out.keys()
+    assert not read & left_out.keys()
+    assert f"`{script.SPEC_FILE}`" in left_out[script.DOCS_URL], "what is kept in its place"
+    assert all("no API documentation" in left_out[url] for url in linked)
+
+
 # The hook: the discovery document --------------------------------------------------------
 
 
