@@ -25,10 +25,10 @@ sdk-core ADR-0025, amendment 2026-11-18, (b)); ``account`` is the task parameter
 account, declared once on the registry (``param``). ``TENANTS.names()`` lists the
 declared accounts, ``TENANTS.require(account)`` refuses an undeclared one with
 ``InvalidRequestError`` (the caller's mistake), and a malformed list
-is a ``ConfigError`` naming the variable, never a value (the operator's). The client is
-kept under a digest of the refresh token, the one long-lived credential, so a refresh,
-which changes only the access token in memory, rebuilds no client (sdk-core ADR-0025, D-b).
-Nothing here spans accounts: ``TENANTS.names()`` returns names only, never values.
+is a ``ConfigError`` naming the variable, never a value (the operator's). The registry
+keeps one client for each account until ``TENANTS.reset()``, so a renewed consent reaches a
+running server at its next start. Nothing here spans accounts: ``TENANTS.names()`` returns
+names only, never values.
 """
 
 import dataclasses
@@ -63,7 +63,6 @@ from xippios.google.mail._auth import (
 from xippios.google.mail._version import __version__
 
 __all__ = [
-    "API_KEY_ENV",
     "BASE_URL",
     "DAILY_LIMIT_WAIT",
     "DEMO",
@@ -87,9 +86,6 @@ __all__ = [
 SOURCE = "google-mail"
 BASE_URL = "https://gmail.googleapis.com/gmail/v1/users/me"
 """The authenticated user's resources: ``gmail/v1/users/{userId}`` with ``userId`` ``me``."""
-# No API key exists: an account's bearer is renewed from its refresh token
-# (RefreshTokenAuth), so the template's key variable stays None.
-API_KEY_ENV: str | None = None
 ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar("GOOGLE_ACCOUNTS", secret=False, required=False),
     EnvVar("GOOGLE_<NAME>_REFRESH_TOKEN", secret=True, required=True),
@@ -139,8 +135,8 @@ TENANTS = Tenants(
 def check_account(account: str) -> None:
     """Stop a server bound to ``account`` at startup when its refresh token is unset.
 
-    ``serve_tenants`` calls it after ``TENANTS.require``, so ``--account <name>`` fails
-    before anything is served; the token itself is read on the first request.
+    Core's ``main`` calls it after ``TENANTS.require``, so ``--account <name>`` fails before
+    anything is served; the token itself is read on the first request.
 
     Raises:
         ConfigError: ``GOOGLE_<NAME>_REFRESH_TOKEN`` is unset or blank; the message names
@@ -385,11 +381,10 @@ def account_config(auth: RefreshTokenAuth) -> ClientConfig:
     scopes. A ``QuotaPolicy`` of its own is installed (sdk-core ADR-0033, decisions 1 and 4;
     sdk-core ADR-0037): no quota header is read (upstream sends none, F8), ``spent`` reads the 403
     of a spent per-minute quota (``quota_spent``) and ``window`` is ``QUOTA_WINDOW``, so
-    an account request in that minute waits out what is left of it when that is within
-    the policy's ``pause_cap`` (30 s), and is otherwise refused with ``RateLimitError``
-    without sending. The policy sees the
-    responses of the account's Gmail requests; the token request runs inside the auth
-    flow and is neither held back nor observed (``RefreshTokenAuth``).
+    an account request in that minute waits out what is left of it when that is 30 s or
+    less, core's bound, and is otherwise refused with ``RateLimitError`` without sending.
+    The policy sees the responses of the account's Gmail requests; the token request runs
+    inside the auth flow and is neither held back nor observed (``RefreshTokenAuth``).
     """
     policy = QuotaPolicy(
         limit_header=None,
@@ -413,8 +408,8 @@ def refresh_auth(account: str, *, key: str | None = None) -> RefreshTokenAuth:
 def _build(account: str) -> AsyncClient:
     """A new client for ``account``: its auth, its classify, its quota policy, its bucket.
 
-    Called by ``TENANTS.client_for`` on first use and whenever the account's refresh
-    token changed; the refresh token is read on the first request.
+    Called by ``TENANTS.client_for`` on first use, and again only after ``TENANTS.reset()``;
+    the refresh token is read on the first request.
     """
     auth = refresh_auth(account)
     return AsyncClient(account_config(auth), auth=auth)
@@ -426,10 +421,11 @@ def client_for(account: str) -> AsyncClient:
     Each account has its own client: its renewing bearer, its token bucket
     (``RATE_LIMIT``), its quota policy and no response cache. The refresh token is read
     from ``GOOGLE_<NAME>_REFRESH_TOKEN`` on the first request, so a declared account whose
-    variable was emptied fails then, with ``ConfigError``. The registry keeps the client
-    under a digest of that variable: when the environment changes the refresh token, the
-    next call builds a new client and closes the one it replaces
-    (``Tenants.client_for``). ``TENANTS.reset()`` drops every cached client.
+    variable was emptied fails then, with ``ConfigError``. The registry keeps one client for
+    each account until ``TENANTS.reset()``, the one way to a new client
+    (``Tenants.client_for``): the access token held stays in use until it lapses or Gmail
+    refuses it, and the exchange after that reads the variable again. A running server reads
+    a renewed consent at its next start, since its environment is that of its start.
 
     Raises:
         InvalidRequestError: ``account`` is not declared.
