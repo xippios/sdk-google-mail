@@ -1,13 +1,13 @@
-"""The package's wiring of core's --account lock and loopback rule.
+"""The package's wiring of core's --account lock: its tasks bound, both entry points.
 
-Core's ``TenantLock``, ``bind_tasks`` and ``serve_tenants`` bind a server to one account,
-and core's ``tests/test_tenant_lock.py`` and ``tests/mcp/test_cli.py`` hold the tests of
-the lock and the command. What stays here is this package's own: its tasks bound, the
-account list on a bound server, ``--account`` with ``check_account`` on both entry
-points, their instructions, the read server held to loopback (``loopback_only``;
-sdk-core ADR-0025, D-a) and the write server held there by core's rule. Every tool call goes
-through ``xippios.core.testing.mcp_call_text``, an in-process ``mcp.Client``, so core's
-argument check runs as it does for a real client.
+Core's ``TenantLock``, ``bind_tasks`` and ``main`` bind a server to one account, and core's
+``tests/test_tenant_lock.py`` and ``tests/mcp/test_cli.py`` hold the tests of the lock, of
+the command and of the loopback rule. What stays here is this package's own: its tasks
+bound, the account list on a bound server, ``--account`` with ``check_account`` on both
+entry points and the instructions they end with; ``tests/test_contract.py`` holds what
+each tool set declares for the loopback rule. Every tool call goes through
+``xippios.core.testing.mcp_call_text``, an in-process ``mcp.Client``, so core's argument
+check runs as it does for a real client.
 """
 
 import inspect
@@ -23,7 +23,7 @@ from xippios.core.mcp import build_server
 from xippios.core.testing import ReplayFixture, mcp_call, mcp_call_text
 
 from xippios.google.mail import mcp, mcp_write, tasks, tasks_write
-from xippios.google.mail._client import DEMO, SOURCE, TENANTS
+from xippios.google.mail._client import DEMO, TENANTS
 
 pytestmark = pytest.mark.anyio
 
@@ -104,16 +104,16 @@ async def test_the_account_list_shows_the_bound_account_only(
 async def test_the_bound_read_server_answers_for_the_bound_account_only(
     monkeypatch: pytest.MonkeyPatch, replay_fixture: ReplayFixture
 ) -> None:
+    """A call without ``account`` reads the bound account, with another declared.
+
+    Core's argument check refuses ``account`` on a bound server, as its own tests hold for
+    every source.
+    """
     monkeypatch.setenv(TENANTS.list_var, "xa")
     monkeypatch.setenv(TENANTS.var("xa", "REFRESH_TOKEN"), "xa-token")
     replay_fixture("oauth2_token", "ok")
     route = replay_fixture("get_profile", "ok")
     server = build_server(mcp.build(LOCK))
-    refused = await mcp_call_text(server, "google_mail_get_profile", {"account": "xa"})
-    assert refused == (
-        "error: InvalidRequestError: account: Not an argument of this tool; it takes no arguments"
-    )
-    assert route.call_count == 0, "a refused call reaches no mailbox"
     payload = await mcp_call(server, "google_mail_get_profile", {})
     assert (payload["meta"]["tenant"], payload["meta"]["request"]) == (DEMO, {"account": DEMO})
     assert route.call_count == 1
@@ -155,9 +155,12 @@ def test_both_entry_points_fail_fast_on_an_undeclared_account(
     assert runs == []
 
 
-@pytest.mark.parametrize("module", [mcp, mcp_write], ids=["mcp", "mcp_write"])
+@pytest.mark.parametrize(
+    ("module", "declared"), [(mcp, tasks), (mcp_write, tasks_write)], ids=["mcp", "mcp_write"]
+)
 async def test_both_entry_points_bind_to_the_account(
     module: Any,
+    declared: Any,
     monkeypatch: pytest.MonkeyPatch,
     runs: list[tuple[MCPServer, str, dict[str, Any]]],
 ) -> None:
@@ -166,8 +169,8 @@ async def test_both_entry_points_bind_to_the_account(
     ((server, transport, _),) = runs
     assert transport == "stdio"
     assert server is not module.server
-    assert server.name == module.server.name == f"xippios-{SOURCE}", "core's default name"
-    assert server.instructions == f"{module.BOUND_INSTRUCTIONS} {SENTENCE}"
+    assert server.name == module.server.name
+    assert server.instructions == f"{declared.MCP_BOUND_INSTRUCTIONS} {SENTENCE}"
     assert "takes account" not in (server.instructions or ""), "no word of an account argument"
     assert "takes account" in (module.server.instructions or ""), "the unbound text keeps it"
     bound = {tool.name: tool for tool in await server.list_tools()}
@@ -176,104 +179,3 @@ async def test_both_entry_points_bind_to_the_account(
     for name, tool in bound.items():
         expected = set(unbound[name].input_schema.get("properties", {})) - {"account"}
         assert set(tool.input_schema.get("properties", {})) == expected, name
-
-
-# The loopback rule (sdk-core ADR-0025, D-a) ---------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [["--http", "--host", "0.0.0.0"], ["--account", DEMO, "--http", "--host", "192.0.2.1"]],
-    ids=["unlocked", "locked"],
-)
-def test_the_read_server_stays_on_loopback_over_http(
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    runs: list[tuple[MCPServer, str, dict[str, Any]]],
-    argv: list[str],
-) -> None:
-    """It reaches every declared mailbox and carries no authentication: exit 2, nothing served."""
-    run_as(monkeypatch, "xippios-google-mail-mcp-read", *argv)
-    with pytest.raises(SystemExit) as info:
-        mcp.run()
-    assert info.value.code == 2
-    assert (
-        "xippios-google-mail-mcp-read: error: xippios-google-mail is a read server held to "
-        "loopback and carries no authentication; serve it over --http on a loopback --host "
-        "(127.0.0.1, localhost, ::1), or pass --allow-remote"
-    ) in capsys.readouterr().err
-    assert runs == []
-
-
-def test_allow_remote_serves_it_beyond_loopback(
-    monkeypatch: pytest.MonkeyPatch, runs: list[tuple[MCPServer, str, dict[str, Any]]]
-) -> None:
-    monkeypatch.setattr(
-        "sys.argv",
-        ["xippios-google-mail-mcp-read", "--http", "--host", "0.0.0.0", "--allow-remote"],
-    )
-    mcp.run()
-    assert [(transport, options["host"]) for _, transport, options in runs] == [
-        ("streamable-http", "0.0.0.0")
-    ]
-
-
-@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1"])
-def test_every_loopback_host_is_served(
-    monkeypatch: pytest.MonkeyPatch, runs: list[tuple[MCPServer, str, dict[str, Any]]], host: str
-) -> None:
-    monkeypatch.setattr("sys.argv", ["xippios-google-mail-mcp-read", "--http", "--host", host])
-    mcp.run()
-    assert [(transport, options["host"]) for _, transport, options in runs] == [
-        ("streamable-http", host)
-    ]
-
-
-def test_stdio_is_never_refused(
-    monkeypatch: pytest.MonkeyPatch, runs: list[tuple[MCPServer, str, dict[str, Any]]]
-) -> None:
-    """``--host`` without ``--http`` binds nothing: the rule is about HTTP."""
-    monkeypatch.setattr("sys.argv", ["xippios-google-mail-mcp-read", "--host", "0.0.0.0"])
-    mcp.run()
-    assert [transport for _, transport, _ in runs] == ["stdio"]
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [["--http", "--host", "0.0.0.0"], ["--account", DEMO, "--http", "--host", "0.0.0.0"]],
-    ids=["unlocked", "locked"],
-)
-def test_the_write_server_stays_on_loopback_by_core_s_rule(
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    runs: list[tuple[MCPServer, str, dict[str, Any]]],
-    argv: list[str],
-) -> None:
-    """Core's ``main`` refuses it with its own message."""
-    monkeypatch.setattr("sys.argv", ["xippios-google-mail-mcp-write", *argv])
-    with pytest.raises(SystemExit) as info:
-        mcp_write.run()
-    assert info.value.code == 2
-    err = capsys.readouterr().err
-    assert "xippios-google-mail is a write server and carries no authentication" in err
-    assert runs == []
-    monkeypatch.setattr("sys.argv", ["xippios-google-mail-mcp-write", *argv, "--allow-remote"])
-    mcp_write.run()
-    monkeypatch.setattr("sys.argv", ["xippios-google-mail-mcp-write", "--http", "--host", "::1"])
-    mcp_write.run()
-    assert [(transport, options["host"]) for _, transport, options in runs] == [
-        ("streamable-http", "0.0.0.0"),
-        ("streamable-http", "::1"),
-    ]
-
-
-def test_the_write_server_s_help_lists_account_and_allow_remote(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr("sys.argv", ["xippios-google-mail-mcp-write", "--help"])
-    with pytest.raises(SystemExit) as info:
-        mcp_write.run()
-    assert info.value.code == 0
-    out = capsys.readouterr().out
-    assert "--account" in out
-    assert "--allow-remote" in out

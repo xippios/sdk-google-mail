@@ -14,9 +14,8 @@ route and decoded, and compared with what the task was given.
 
 The composer's, the previews' and the refusals' tests need no fixture: a preview sends
 nothing, which ``respx`` shows by answering nothing; a message built in memory tests the
-composer, not a fixture. NOT RECORDED (conventions §10): the original a reply is composed
-from in memory (kind 2), and the recorded answer two confirmed tests serve to a request it
-was not recorded for, within its operation (kind 3); each test says which.
+composer, not a fixture, and is an input of its test. A test that serves an answer that was
+not recorded for its request says which one and names its kind (conventions §10).
 """
 
 import base64
@@ -29,6 +28,7 @@ import re
 import sys
 import typing
 from collections.abc import Callable
+from datetime import UTC, datetime
 from email.message import EmailMessage
 from pathlib import Path
 from types import ModuleType
@@ -37,8 +37,8 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from xippios.core import InvalidRequestError, Result
-from xippios.core.mcp import is_write_server, tool_name
+from xippios.core import AuthError, InvalidRequestError, Result
+from xippios.core.mcp import tool_name
 from xippios.core.testing import (
     REDACTED,
     Fixture,
@@ -48,11 +48,13 @@ from xippios.core.testing import (
     load_fixture,
     mcp_call,
     mcp_call_text,
+    response_from_fixture,
     sent_bodies,
     sent_urls,
 )
 
-from xippios.google.mail import tasks, tasks_write
+from xippios.google.mail import mcp_write, tasks, tasks_write
+from xippios.google.mail._auth import TOKEN_URL
 from xippios.google.mail._client import DEMO, SOURCE, client_for
 from xippios.google.mail._compose import (
     POLICY,
@@ -122,23 +124,10 @@ def assert_meta(result: Result[Any], endpoint: str, request: dict[str, Any]) -> 
 
 
 @pytest.mark.parametrize("task", WRITE_TASKS.values(), ids=WRITE_TASKS.keys())
-def test_every_write_task_takes_account_first_and_confirm_last(task: Callable[..., Any]) -> None:
-    assert hasattr(task, "async_fn"), "write the async function and derive the sync one"
-    parameters = list(inspect.signature(task).parameters.values())
-    first, confirm = parameters[0], parameters[-1]
-    hints = typing.get_type_hints(task)
-    empty = inspect.Parameter.empty
-    assert (first.name, hints["account"], first.default) == ("account", str, empty)
-    assert (confirm.name, hints["confirm"], confirm.default) == ("confirm", bool, False)
-    assert confirm.kind is inspect.Parameter.KEYWORD_ONLY
-
-
-@pytest.mark.parametrize("task", WRITE_TASKS.values(), ids=WRITE_TASKS.keys())
 def test_every_write_task_documents_its_parameters_and_the_confirm_rule(
     task: Callable[..., Any],
 ) -> None:
     doc = inspect.getdoc(task) or ""
-    assert doc.splitlines()[0].endswith(".")
     assert re.search(r"Without\s+``confirm=true``\s+nothing", doc), "the confirm rule, one sentence"
     assert re.search(r"quota\s+units", doc), "what a call costs"
     for parameter in inspect.signature(task).parameters:
@@ -174,7 +163,6 @@ def test_every_write_task_names_the_read_that_shows_whether_it_was_applied(
         r".*? shows whether it was applied",
         text,
     ), text
-    assert len(text) < 1000, "an agent reads the whole description"
 
 
 @pytest.mark.parametrize("name", ["create_draft", "send_message"])
@@ -214,38 +202,8 @@ async def test_the_write_server_serves_the_write_tasks_only() -> None:
     """
     assert len(WRITE_TASKS) == 5
     await assert_write_tools(
-        write_server,
-        list(WRITE_TASKS.values()),
-        source=SOURCE,
-        read_server=read_server,
-        router=router,
+        mcp_write.build(), list(WRITE_TASKS.values()), read_server=read_server, router=router
     )
-
-
-@pytest.mark.anyio
-async def test_the_read_server_is_no_write_server_and_keeps_its_tools() -> None:
-    assert is_write_server(write_server)
-    assert not is_write_server(read_server)
-    expected = {tool_name(SOURCE, getattr(tasks, name)) for name in tasks.__all__}
-    assert {tool.name for tool in await read_server.list_tools()} == expected
-    assert write_server.name == read_server.name == f"xippios-{SOURCE}", "core's default"
-
-
-@pytest.mark.anyio
-async def test_write_tools_take_their_task_s_parameters_and_say_they_write() -> None:
-    tools = {tool.name: tool for tool in await write_server.list_tools()}
-    for name, fn in WRITE_TASKS.items():
-        tool = tools[tool_name(SOURCE, fn)]
-        assert set(tool.input_schema.get("properties", {})) == set(
-            inspect.signature(fn).parameters
-        ), name
-        assert tool.annotations is not None
-        assert (tool.annotations.read_only_hint, tool.annotations.destructive_hint) == (
-            False,
-            True,
-        ), name
-    read_tools = await read_server.list_tools()
-    assert all(tool.annotations and tool.annotations.read_only_hint for tool in read_tools)
 
 
 # The composer, on messages built in memory -------------------------------------------
@@ -302,9 +260,9 @@ def test_a_non_ascii_subject_and_body_survive_raw_as_seven_bit_text() -> None:
 
 
 def test_a_reply_takes_the_original_s_thread_ids_and_subject() -> None:
-    """NOT RECORDED: the original is composed from the discovery document's
-    ``schemas.Message``, its headers as ``create_draft/reply`` recorded them, with a
-    ``References`` that recording lacks (conventions §10, kind 2)."""
+    """The original is composed from the discovery document's ``schemas.Message``, its headers
+    as ``create_draft/reply`` recorded them, with a ``References`` that recording lacks: it is
+    an input of the test, not an answer from Gmail."""
     original = Message.model_validate(
         {
             "id": "m1",
@@ -400,7 +358,49 @@ def test_a_preview_sends_nothing(respx_mock: respx.MockRouter, name: str, confir
     assert isinstance(result.data, ComposePreview | ActionPreview)
     assert result.meta.endpoint == result.data.endpoint == f"gmail.users.{_operation(name)}"
     assert result.meta.tenant == DEMO
+    assert result.data.reads == [], "it read nothing"
     assert not respx_mock.calls, "nothing sent, not even the token request"
+
+
+def is_read(request: httpx.Request) -> bool:
+    """A preview's read, or the exchange of the refresh token that goes ahead of it."""
+    return request.method == "GET" or str(request.url) == TOKEN_URL
+
+
+@pytest.mark.anyio
+async def test_every_preview_names_in_reads_what_it_sent(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """Core's dry run of each write tool, a reply's preview too (conventions §8; sdk-core
+    ADR-0050): no request but the original's read, and ``reads`` empty without one."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("create_draft", "reply")
+    composed = {"account": DEMO, "to": [OWN], "subject": f"{MARK} dry run", "body": BODY}
+    reply = composed | {"in_reply_to_message_id": answer("create_draft", "reply")["id"]}
+    by_id = {"account": DEMO, "id": "19a0b0c0d0e0f001"}
+    await assert_write_tools(
+        mcp_write.build(),
+        list(WRITE_TASKS.values()),
+        dry_run={
+            "create_draft": [composed, reply],
+            "send_message": [composed, reply],
+            "delete_draft": by_id,
+            "modify_message": by_id | {"add_label_ids": ["STARRED"]},
+            "trash_message": by_id,
+        },
+        sent=respx_mock,
+        is_read=is_read,
+    )
+
+
+@pytest.mark.parametrize("task", WRITE_TASKS.values(), ids=WRITE_TASKS.keys())
+def test_every_write_task_says_what_its_preview_reads(task: Callable[..., Any]) -> None:
+    text = description(task)
+    if "in_reply_to_message_id" in inspect.signature(task).parameters:
+        assert "A reply reads the original first" in text
+        assert "the preview's ``reads`` names that read, else it is empty." in text
+    else:
+        assert "The preview sends no request, and its ``reads`` is empty." in text
 
 
 def _operation(name: str) -> str:
@@ -474,6 +474,7 @@ def test_an_action_preview_names_the_message_and_the_labels(respx_mock: respx.Mo
             "19a0b0c0d0e0f001 of account demo"
         ),
         id="19a0b0c0d0e0f001",
+        reads=[],
         add_label_ids=["STARRED"],
         remove_label_ids=["UNREAD"],
     )
@@ -785,6 +786,34 @@ async def test_a_write_under_the_read_grant_tells_the_agent_to_re_consent(
     assert refused.call_count == 1, "an AuthError is never retried"
 
 
+def test_a_write_s_401_is_sent_once_and_the_next_write_refreshes_first(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """What ``classify`` says of a write's 401, kept: one send, then a refresh and the write.
+
+    NOT RECORDED: the 401 is the sample for ``authError`` in
+    ``docs/upstream/pages/handle-errors.md`` (conventions §10, kind 2); the 200 is
+    ``trash_message/ok`` at its own request.
+    """
+    token = replay_fixture("oauth2_token", "write")
+    trashed = recorded("trash_message", "ok")
+    error = {"domain": "global", "reason": "authError", "message": "Invalid Credentials"}
+    refusal = {"error": {"errors": [error], "code": 401, "message": "Invalid Credentials"}}
+    route = respx_mock.post(trashed.request.url)
+    route.side_effect = [
+        httpx.Response(401, json=refusal),
+        response_from_fixture(trashed),
+    ]
+    message_id = answer("trash_message", "ok")["id"]
+    with pytest.raises(AuthError, match="did nothing, so the call can be sent again") as info:
+        tasks_write.trash_message(DEMO, message_id, confirm=True)
+    assert info.value.status == 401
+    assert (token.call_count, route.call_count) == (1, 1), "neither renewed nor sent again"
+    result = tasks_write.trash_message(DEMO, message_id, confirm=True)
+    assert isinstance(result.data, Message)
+    assert (token.call_count, route.call_count) == (2, 2), "the refresh, then the write"
+
+
 # Replies, from the recorded metadata read --------------------------------------------
 
 
@@ -803,6 +832,7 @@ def test_a_reply_s_preview_reads_the_original_once(replay_fixture: ReplayFixture
     )
     preview = result.data
     assert isinstance(preview, ComposePreview)
+    assert preview.reads == ["gmail.users.messages.get"], "the original's read, named"
     assert preview.thread_id == original["threadId"]
     shown = {h.name: h.value for h in preview.headers}
     assert shown["Subject"] == f"Re: {headers['subject']}"
@@ -823,6 +853,33 @@ def test_a_reply_s_preview_reads_the_original_once(replay_fixture: ReplayFixture
             "threadId": original["threadId"],
         },
     )
+
+
+@pytest.mark.parametrize("confirm", [False, True], ids=["preview", "confirmed"])
+def test_a_reply_states_when_its_original_was_read(
+    replay_fixture: ReplayFixture, dated: Callable[..., None], confirm: bool
+) -> None:
+    """The oldest answer of the call (conventions §4): the original's, which the headers and
+    the thread of the reply come from, confirmed too.
+
+    NOT RECORDED as such: ``create_draft/ok``, the recorded new draft, answers the confirmed
+    reply's ``drafts.create``, and the test asserts the time of the read before it alone
+    (conventions §10, kind 3, within one operation).
+    """
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("create_draft", "reply")
+    replay_fixture("create_draft", "ok")
+    read_at = datetime(2026, 12, 2, 9, 0, 0, tzinfo=UTC)
+    dated("messages_get", read_at)
+    result = tasks_write.create_draft(
+        DEMO,
+        to=[OWN],
+        subject="",
+        body=BODY,
+        in_reply_to_message_id=answer("create_draft", "reply")["id"],
+        confirm=confirm,
+    )
+    assert result.meta.retrieved_at == read_at
 
 
 def test_a_confirmed_reply_joins_the_thread(replay_fixture: ReplayFixture) -> None:

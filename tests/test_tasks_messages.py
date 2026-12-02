@@ -4,13 +4,15 @@ Every Gmail exchange replays the refresh first (``oauth2_token/ok``), then the t
 fixtures, recorded through the tasks under demo's readonly grant on 2026-10-29. Values are
 read from the fixtures, not pinned, so a re-recording breaks no assertion on content.
 What was sent is compared through ``sent_query`` and ``sent_urls``, never a request kept
-from ``route.calls``. NOT RECORDED (conventions §10): a recorded list answering another
-query in a test of what was sent (kind 3), and messages built in memory in the discovery
-document's shape for the decoder's rules the recorded mailbox does not show (kind 2).
+from ``route.calls``. A recorded list that answers another query, in a test of what was
+sent, names its kind there (conventions §10). The messages built in memory, for the rules of
+the model and the decoder that the recorded mailbox does not show, are inputs of their tests.
 """
 
 import base64
 import json
+import typing
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -19,7 +21,15 @@ import httpx
 import pydantic
 import pytest
 import respx
-from xippios.core import InvalidRequestError, ResultCap, ValidationError, parse, sync
+from xippios.core import (
+    Answer,
+    InvalidRequestError,
+    Result,
+    ResultCap,
+    ValidationError,
+    parse,
+    sync,
+)
 from xippios.core.mcp import cap_result
 from xippios.core.testing import (
     Fixture,
@@ -42,10 +52,13 @@ from xippios.google.mail.mcp import server
 from xippios.google.mail.models import (
     DecodedMessage,
     Label,
+    ListLabelsResponse,
     ListMessagesResponse,
     Message,
     MessagePartBody,
+    Profile,
     SearchRow,
+    Thread,
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -83,6 +96,73 @@ def assert_meta(result: Any, endpoint: str, request: dict[str, Any]) -> None:
     assert (meta.source, meta.endpoint, meta.tenant) == (SOURCE, endpoint, DEMO)
     assert meta.request == {"account": DEMO, **request}
     assert (meta.published_at, meta.vintage, meta.total) == (None, None, None)
+
+
+# The answers and their times -----------------------------------------------------------
+
+READ_WRAPPERS: dict[str, type[Any]] = {
+    "get_profile": Profile,
+    "labels_list": ListLabelsResponse,
+    "messages_attachments_get": MessagePartBody,
+    "messages_get": Message,
+    "messages_list": ListMessagesResponse,
+    "threads_get": Thread,
+}
+AT = datetime(2026, 12, 2, 9, 0, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(("name", "model"), READ_WRAPPERS.items(), ids=READ_WRAPPERS)
+def test_a_read_wrapper_returns_core_s_answer_of_its_model(name: str, model: type[Any]) -> None:
+    """The parsed answer with the time it was retrieved (conventions §4)."""
+    returned = typing.get_type_hints(getattr(api, name))["return"]
+    assert (typing.get_origin(returned), typing.get_args(returned)) == (Answer, (model,))
+
+
+ONE_ANSWER: dict[str, tuple[str, str, Callable[[], Result[Any]]]] = {
+    "get_profile": ("get_profile", "get_profile", lambda: tasks.get_profile(DEMO)),
+    "list_labels": ("labels_list", "list_labels", lambda: tasks.list_labels(DEMO)),
+    "list_messages": (
+        "messages_list",
+        "list_messages",
+        lambda: tasks.list_messages(DEMO, max_results=2),
+    ),
+    "get_message": (
+        "messages_get",
+        "get_message",
+        lambda: tasks.get_message(DEMO, answer("get_message", "ok")["id"]),
+    ),
+    "get_thread": (
+        "threads_get",
+        "get_thread",
+        lambda: tasks.get_thread(DEMO, answer("get_thread", "ok")["id"]),
+    ),
+}
+"""A task of one request: its wrapper, its fixtures' directory and the recorded call."""
+
+
+@pytest.mark.parametrize(("wrapper", "endpoint", "call"), ONE_ANSWER.values(), ids=ONE_ANSWER)
+def test_a_task_states_when_its_answer_was_retrieved(
+    replay_fixture: ReplayFixture,
+    dated: Callable[..., None],
+    wrapper: str,
+    endpoint: str,
+    call: Callable[[], Result[Any]],
+) -> None:
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture(endpoint, "ok")
+    dated(wrapper, AT)
+    assert call().meta.retrieved_at == AT
+
+
+def test_a_search_states_the_time_of_its_oldest_answer(
+    replay_fixture: ReplayFixture, dated: Callable[..., None]
+) -> None:
+    """The list and one read for each message: the oldest of the three (conventions §4)."""
+    mount_search(replay_fixture)
+    dated("messages_list", AT + timedelta(seconds=1))
+    dated("messages_get", AT, AT + timedelta(seconds=2))
+    result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
+    assert result.meta.retrieved_at == AT
 
 
 # list_labels -------------------------------------------------------------------------
@@ -148,12 +228,14 @@ def test_list_messages_sends_q_verbatim(replay_fixture: ReplayFixture) -> None:
 
 
 def test_list_messages_repeats_label_ids(replay_fixture: ReplayFixture) -> None:
+    """NOT RECORDED as such: the recorded list of one label answers the call with two, of
+    which only what was sent is asserted (conventions §10, kind 3)."""
     replay_fixture("oauth2_token", "ok")
     route = replay_fixture("list_messages", "label", match_params=["labelIds"])
     result = tasks.list_messages(DEMO, label_ids=["INBOX"])
     assert sent_query(route) == recorded_query(recorded("list_messages", "label"))
     assert result.meta.request == {"account": DEMO, "labelIds": ["INBOX"]}
-    two = replay_fixture("list_messages", "label")  # the path alone: the answer stands in
+    two = replay_fixture("list_messages", "label")  # the path alone
     tasks.list_messages(DEMO, label_ids=["INBOX", "UNREAD"])
     assert httpx.URL(sent_urls(two)[-1]).params.get_list("labelIds") == ["INBOX", "UNREAD"]
 
@@ -161,8 +243,10 @@ def test_list_messages_repeats_label_ids(replay_fixture: ReplayFixture) -> None:
 def test_list_messages_sends_include_spam_trash_only_when_true(
     replay_fixture: ReplayFixture,
 ) -> None:
+    """NOT RECORDED as such: the recorded list of ``maxResults=2`` answers both calls, of
+    which only what was sent is asserted (conventions §10, kind 3)."""
     replay_fixture("oauth2_token", "ok")
-    route = replay_fixture("list_messages", "ok")  # the path alone: the answer stands in
+    route = replay_fixture("list_messages", "ok")  # the path alone
     result = tasks.list_messages(DEMO, include_spam_trash=True, page_token="0123")
     assert sent_query(route) == {"includeSpamTrash": "true", "pageToken": "0123"}
     assert result.meta.request == {"account": DEMO, "includeSpamTrash": True, "pageToken": "0123"}
@@ -459,8 +543,9 @@ def test_a_long_message_comes_back_as_a_preview_and_the_note(
 
     sdk-core ADR-0038 gives the note.
 
-    The recorded message is short, so its text is made 40 times as long in memory; the
-    cap and its note are the tool's own, from ``MCP_CAPS``.
+    The recorded message is short, so its text is made 40 times as long in memory: the
+    longer result is an input of the test, not an answer from Gmail. The cap and its note
+    are the tool's own, from ``MCP_CAPS``.
     """
     replay_fixture("oauth2_token", "ok")
     replay_fixture("get_message", "ok")
@@ -487,9 +572,8 @@ def test_a_long_message_comes_back_as_a_preview_and_the_note(
 def test_internal_date_is_parsed_to_an_aware_utc_datetime() -> None:
     """``internalDate``, epoch milliseconds as a string, kept to the millisecond.
 
-    NOT RECORDED: messages built in memory, ``internalDate`` as the discovery document
-    gives it (conventions §10, kind 2); ``soon`` is an input to the model under test and
-    no answer of Gmail's.
+    Each message, its ``internalDate`` as the discovery document gives it or ``soon``, is an
+    input of the test, not an answer from Gmail.
     """
     message = Message.model_validate({"id": "m1", "internalDate": "1793267674123"})
     assert message.internal_date == datetime(2026, 10, 29, 9, 54, 34, 123000, tzinfo=UTC)
@@ -500,8 +584,8 @@ def test_internal_date_is_parsed_to_an_aware_utc_datetime() -> None:
 
 
 def test_internal_date_keeps_an_aware_datetime_as_it_is() -> None:
-    """NOT RECORDED: the ``datetime`` and the ``int`` are inputs to the model under test,
-    as Python code may give them, and no answer of Gmail's."""
+    """The ``datetime`` and the ``int``, as Python code may give them: each message is an input
+    of the test, not an answer from Gmail."""
     sent_at = datetime(2026, 10, 29, 10, 54, 34, tzinfo=timezone(timedelta(hours=1)))
     message = Message.model_validate({"id": "m1", "internalDate": sent_at})
     assert message.internal_date == sent_at
@@ -544,8 +628,8 @@ def test_internal_date_keeps_an_aware_datetime_as_it_is() -> None:
 def test_internal_date_refuses_every_other_shape(value: object, says: str) -> None:
     """A refusal is core's ``ValidationError``, naming the shape and never the value.
 
-    NOT RECORDED: each ``value`` is an input to ``parse`` and the model under test, given
-    as a message's ``internalDate``, and no answer of Gmail's.
+    Each ``value``, given as a message's ``internalDate``, is an input of the test, not an
+    answer from Gmail.
     """
     with pytest.raises(ValidationError) as info:
         parse(Message, {"id": "m1", "internalDate": value}, source=SOURCE, endpoint=GET)
@@ -563,6 +647,10 @@ def b64url(text: str, charset: str = "utf-8") -> str:
 
 
 def made_up(payload: dict[str, Any]) -> Message:
+    """A message of ``payload`` in the discovery document's shape, for the decoder.
+
+    The message is an input of the test, not an answer from Gmail.
+    """
     return Message.model_validate(
         {"id": "m1", "threadId": "t1", "labelIds": ["INBOX"], "snippet": "s", "payload": payload}
     )
@@ -642,9 +730,8 @@ def test_the_decoder_walks_the_tree_by_role() -> None:
 
 
 def test_the_decoder_s_edges() -> None:
-    """NOT RECORDED: the module's messages built in memory (conventions §10, kind 2).
-    ``abcde``, a ``body.data`` that is no base64url, is an input to the decoder under test
-    and no answer of Gmail's; the assertion names the built message, ``m1``."""
+    """A missing part, an empty one, an unknown charset and a ``body.data`` that is no
+    base64url (``abcde``): each message is an input of the test, not an answer from Gmail."""
     html_only = made_up(leaf("", "text/html", b64url("<b>x</b>")))
     assert decode_message(html_only, endpoint=GET).text is None
     empty = made_up(leaf("", "text/plain"))
@@ -682,7 +769,8 @@ async def test_messages_attachments_get_sends_both_ids_as_path_segments(
     replay_fixture("oauth2_token", "ok")
     url = f"{BASE}/messages/19a0b0c0d0e0f001/attachments/att%2F1"
     route = respx_mock.get(url).respond(200, json={"size": 3, "data": b64url("abc")})
-    body = await api.messages_attachments_get(client_for(DEMO), "19a0b0c0d0e0f001", "att/1")
+    read = await api.messages_attachments_get(client_for(DEMO), "19a0b0c0d0e0f001", "att/1")
+    body = read.payload
     assert isinstance(body, MessagePartBody)
     assert (body.size, text_of(body.data or "")) == (3, "abc")
     assert sent_urls(route) == [url]
@@ -696,7 +784,7 @@ def test_every_read_task_has_a_sync_twin() -> None:
 
 
 def test_a_decode_error_names_the_operation_the_message_came_from() -> None:
-    """NOT RECORDED: ``abcde`` is an input to the decoder under test, no answer of Gmail's."""
+    """Not always ``messages.get``: here ``threads.get``, which the caller asked."""
     broken = made_up(leaf("", "text/plain", "abcde"))
     with pytest.raises(ValidationError, match=r"^google-mail gmail.users.threads.get: message m1"):
         decode_message(broken, endpoint=THREAD)

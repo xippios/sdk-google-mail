@@ -11,9 +11,8 @@ query. Supports the same query format as the Gmail search box."), ``labelIds`` (
 (``docs/upstream/pages/quota.md``).
 """
 
-from xippios.core import AsyncClient, parse
+from xippios.core import Answer, AsyncClient
 
-from xippios.google.mail._client import SOURCE
 from xippios.google.mail.models import ListMessagesResponse
 
 __all__ = ["messages_list"]
@@ -30,7 +29,7 @@ async def messages_list(
     max_results: int | None = None,
     page_token: str | None = None,
     include_spam_trash: bool | None = None,
-) -> ListMessagesResponse:
+) -> Answer[ListMessagesResponse]:
     """gmail.users.messages.list: one page of the ids of the messages that match; 5 units.
 
     A parameter left ``None`` is not sent, so upstream's default applies.
@@ -51,5 +50,6 @@ async def messages_list(
         "includeSpamTrash": include_spam_trash,
     }
     params = {name: value for name, value in sent.items() if value is not None}
-    raw = await client.get_json("messages", params=params or None)
-    return parse(ListMessagesResponse, raw, source=SOURCE, endpoint=ENDPOINT)
+    return await client.get_answer(
+        "messages", params=params or None, parse=ListMessagesResponse, endpoint=ENDPOINT
+    )

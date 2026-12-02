@@ -18,15 +18,16 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "xippios-core~=0.4.0",
+  "xippios-core~=0.5.0",
 ]
 
 [project.optional-dependencies]
-mcp = ["xippios-core[mcp]~=0.4.0"]
-http = ["xippios-core[http]~=0.4.0"]
-testing = ["xippios-core[testing]~=0.4.0"]
+mcp = ["xippios-core[mcp]~=0.5.0"]
+http = ["xippios-core[http]~=0.5.0"]
+testing = ["xippios-core[testing]~=0.5.0"]
 
 [project.scripts]
+# The servers' entry points, the template's; a script of the package's own goes after them.
 xippios-google-mail-mcp-read = "xippios.google.mail.mcp:run"
 xippios-google-mail-mcp-write = "xippios.google.mail.mcp_write:run"
 xippios-google-mail-auth = "xippios.google.mail._consent:run"
@@ -48,8 +49,8 @@ dev = [
   "respx>=0.22",
   "anyio>=4",
   "detect-secrets>=1.5",
-  # scripts/refresh_upstream.py's one converter, at the pin of the script's own dependency
-  # block, so that mypy --strict reads its types; the two move together.
+  # The converter of scripts/refresh_upstream.py's own hook, pinned, since another release
+  # could write the same page otherwise (sdk-core ADR-0062, decision 1).
   "markdownify==1.2.3",
 ]
 
@@ -69,7 +70,15 @@ include = ["/src", "/docs", "/README.md", "/CHANGELOG.md", "/LICENSE"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
-extend-exclude = ["docs", ".claude"]
+# The ADR index script and the two release scripts are the organization's one version each,
+# carried byte for byte, so ruff leaves them alone; mypy still checks them.
+extend-exclude = [
+  "docs",
+  ".claude",
+  "scripts/adr_index.py",
+  "scripts/changelog_assemble.py",
+  "scripts/release_prepare.py",
+]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "UP", "B", "SIM", "RUF", "D", "ANN", "PTH", "PT", "T20", "C4"]
@@ -107,7 +116,3 @@ addopts = "-ra --strict-markers --import-mode=importlib"
 testpaths = ["tests"]
 # record_property, in a live test say, warns under xunit2 when a run writes --junitxml.
 junit_family = "xunit1"
-# Core's plugin sets them to the placeholder key in every test not marked live
-# (sdk-core ADR-0035), the reserved account's credential first: demo's refresh token and
-# the OAuth client pair, each a variable RefreshTokenAuth reads when it refreshes.
-xippios_placeholder_key_envs = ["GOOGLE_DEMO_REFRESH_TOKEN", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]

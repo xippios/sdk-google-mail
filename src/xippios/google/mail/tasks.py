@@ -13,9 +13,11 @@ accounts' names only, so an agent can form valid calls.
 (sdk-core ADR-0036, decision 5), and ``meta.request`` holds ``account`` plus the parameters sent,
 under upstream's names (``labelIds``, ``maxResults``, ``format``), and a parameter the
 task applies itself under its own name (``include_html``, ``start``, ``limit``); never a
-body. Gmail publishes no release time or identifier for a mailbox, so ``published_at``
-and ``vintage`` stay empty, and it reports no count of what a query matches, only
-``resultSizeEstimate``, an estimate, so ``meta.total`` stays ``None`` (sdk-core ADR-0034).
+body. ``meta.retrieved_at`` is when the answer arrived; ``search_messages``, which reads each
+message it shows, states the oldest of its answers. Gmail publishes no release time or
+identifier for a mailbox, so ``published_at`` and ``vintage`` stay empty, and it reports no
+count of what a query matches, only ``resultSizeEstimate``, an estimate, so ``meta.total``
+stays ``None`` (sdk-core ADR-0034).
 
 The message tasks return projections (conventions §3): ``get_message`` and
 ``get_thread`` the decoded view of sdk-core ADR-0025 (``_decode.decode_message``), whose faithful
@@ -24,6 +26,7 @@ message.
 """
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
 from xippios.core import Result, ResultCap, ResultMeta, list_task, sync
@@ -82,6 +85,23 @@ MCP_CAPS: Mapping[str, ResultCap] = {
 }
 """Per-tool result caps, keyed by the task function's name (conventions §8, sdk-core ADR-0038)."""
 
+MCP_INSTRUCTIONS = (
+    "Gmail via xippios. Tools are read-only. google_mail_list_accounts lists the configured "
+    "accounts; every other tool takes account, the name of one of them, and an unknown name "
+    "is answered with the declared ones. Call the list tools (google_mail_list_*) first to "
+    "find valid values, then query."
+)
+"""The read server's instructions, which core's ``ToolSet.from_tasks`` reads (sdk-core
+ADR-0063, decision 7)."""
+MCP_BOUND_INSTRUCTIONS = (
+    "Gmail via xippios. Tools are read-only. Call the list tools (google_mail_list_*) first to "
+    "find valid values, then query."
+)
+"""Those of a server bound to one account, which core ends with the account's sentence."""
+MCP_LOOPBACK_ONLY = True
+"""The read server reaches every declared mailbox and carries no authentication, so core
+holds it to loopback as it holds a write server (sdk-core ADR-0025, D-a)."""
+
 SEARCH_MAX_RESULTS = 23
 """The most messages ``search_messages`` shows: one list and 23 reads, 24 requests and
 5 + 20 x 23 = 465 quota units, about two dozen requests a call (conventions §8; sdk-core
@@ -92,13 +112,23 @@ SEARCH_HEADERS = ["From", "Subject", "Date"]
 """The ``metadataHeaders`` ``search_messages`` asks for, the three a ``SearchRow`` shows."""
 
 
-def _meta(account: str, endpoint: str, params: Mapping[str, Any]) -> ResultMeta:
-    """``meta`` of a task's result: ``account`` as the tenant and first in ``request``."""
+def _meta(
+    account: str, endpoint: str, params: Mapping[str, Any], *, retrieved_at: datetime | None
+) -> ResultMeta:
+    """``meta`` of a task's result: ``account`` as the tenant and first in ``request``.
+
+    ``retrieved_at`` is the client's time of the answer (``Answer.retrieved_at``), the oldest
+    where a task reads several (conventions §4). ``None`` is now: for a write that read
+    nothing before it, whose answer core's ``post_json`` gives without a time, and for the
+    preview of one.
+    """
+    when = {} if retrieved_at is None else {"retrieved_at": retrieved_at}
     return ResultMeta(
         source=SOURCE,
         endpoint=endpoint,
         request={"account": account, **params},
         tenant=account,
+        **when,
     )
 
 
@@ -126,8 +156,11 @@ async def get_profile_async(account: str) -> Result[Profile]:
         account: A declared account's name, e.g. ``demo`` or ``work``;
             ``google_mail_list_accounts`` lists them.
     """
-    profile = await api.get_profile(client_for(account))
-    return Result(data=profile, meta=_meta(account, GET_PROFILE, {}))
+    answer = await api.get_profile(client_for(account))
+    return Result(
+        data=answer.payload,
+        meta=_meta(account, GET_PROFILE, {}, retrieved_at=answer.retrieved_at),
+    )
 
 
 get_profile = sync(get_profile_async)
@@ -145,7 +178,10 @@ async def list_labels_async(account: str) -> Result[list[Label]]:
             ``google_mail_list_accounts`` lists them.
     """
     answer = await api.labels_list(client_for(account))
-    return Result(data=answer.labels, meta=_meta(account, LABELS_LIST, {}))
+    return Result(
+        data=answer.payload.labels,
+        meta=_meta(account, LABELS_LIST, {}, retrieved_at=answer.retrieved_at),
+    )
 
 
 list_labels = sync(list_labels_async)
@@ -196,7 +232,10 @@ async def list_messages_async(
         "pageToken": page_token,
         "includeSpamTrash": include_spam_trash or None,
     }
-    return Result(data=answer, meta=_meta(account, MESSAGES_LIST, sent))
+    return Result(
+        data=answer.payload,
+        meta=_meta(account, MESSAGES_LIST, sent, retrieved_at=answer.retrieved_at),
+    )
 
 
 list_messages = sync(list_messages_async)
@@ -238,11 +277,14 @@ async def search_messages_async(
         )
     client = client_for(account)
     found = await api.messages_list(client, q=q, label_ids=label_ids, max_results=max_results)
+    oldest = found.retrieved_at
     rows = []
-    for ref in found.messages:
-        message = await api.messages_get(
+    for ref in found.payload.messages:
+        read = await api.messages_get(
             client, ref.id, format="metadata", metadata_headers=SEARCH_HEADERS
         )
+        oldest = min(oldest, read.retrieved_at)
+        message = read.payload
         headers = message.payload.headers if message.payload is not None else []
         rows.append(
             SearchRow.project(
@@ -259,7 +301,7 @@ async def search_messages_async(
         "format": "metadata",
         "metadataHeaders": SEARCH_HEADERS,
     }
-    return Result(data=rows, meta=_meta(account, MESSAGES_LIST, sent))
+    return Result(data=rows, meta=_meta(account, MESSAGES_LIST, sent, retrieved_at=oldest))
 
 
 search_messages = sync(search_messages_async)
@@ -284,11 +326,11 @@ async def get_message_async(
         include_html: ``True`` returns the HTML version in ``html`` as well, for a
             message whose plain text is missing or poor; it makes the answer longer.
     """
-    message = await api.messages_get(client_for(account), id, format="full")
+    answer = await api.messages_get(client_for(account), id, format="full")
     sent = {"id": id, "format": "full", "include_html": include_html}
     return Result(
-        data=decode_message(message, endpoint=MESSAGES_GET, include_html=include_html),
-        meta=_meta(account, MESSAGES_GET, sent),
+        data=decode_message(answer.payload, endpoint=MESSAGES_GET, include_html=include_html),
+        meta=_meta(account, MESSAGES_GET, sent, retrieved_at=answer.retrieved_at),
     )
 
 
@@ -323,13 +365,16 @@ async def get_thread_async(
         raise refused(f"start is {start}; it counts messages from 0")
     if limit is not None and limit < 1:
         raise refused(f"limit is {limit}; show at least 1 message, or omit it")
-    thread = await api.threads_get(client_for(account), id, format="full")
+    answer = await api.threads_get(client_for(account), id, format="full")
     end = None if limit is None else start + limit
     views = [
-        decode_message(message, endpoint=THREADS_GET) for message in thread.messages[start:end]
+        decode_message(message, endpoint=THREADS_GET)
+        for message in answer.payload.messages[start:end]
     ]
     sent = {"id": id, "format": "full", "start": start, "limit": limit}
-    return Result(data=views, meta=_meta(account, THREADS_GET, sent))
+    return Result(
+        data=views, meta=_meta(account, THREADS_GET, sent, retrieved_at=answer.retrieved_at)
+    )
 
 
 get_thread = sync(get_thread_async)

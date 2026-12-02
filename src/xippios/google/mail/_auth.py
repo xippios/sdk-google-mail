@@ -141,9 +141,11 @@ class RefreshTokenAuth(RenewingBearerAuth):
     held expires within ``margin`` (60 s) of its ``expires_in``, ahead of the request it
     signs, and keeps the access token and when it lapses; ``read_token`` keeps the granted
     ``scope`` set too, under a lock, in memory only. Every request goes out with
-    ``Authorization: Bearer <access token>``. A request answered with HTTP 401 refreshes
-    once more and goes out again, once; the answer to that one goes back to the client,
-    whose ``classify`` maps a second 401 to ``AuthError``.
+    ``Authorization: Bearer <access token>``. A read answered with HTTP 401 refreshes once
+    more and goes out again, once; the answer to that one goes back to the client, whose
+    ``classify`` maps a second 401 to ``AuthError``. A write goes out once (sdk-core
+    ADR-0011): its 401 goes back at once, the refused access token is dropped, and the next
+    request refreshes first.
 
     The exchange runs inside the request's ``httpx`` auth flow, below core's limiter,
     hooks, cache and ``classify``: a refresh is not paced, not seen by the quota policy

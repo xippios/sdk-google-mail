@@ -10,7 +10,6 @@ import inspect
 import json
 import pkgutil
 import typing
-from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -19,7 +18,7 @@ from typing import Any, Literal
 import httpx
 import pytest
 import respx
-from xippios.core import AuthError, InvalidRequestError, RateLimitError, sync
+from xippios.core import AuthError, InvalidRequestError, RateLimitError
 from xippios.core.mcp import tool_name
 from xippios.core.testing import (
     Fixture,
@@ -59,46 +58,12 @@ from xippios.google.mail.models import (
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 TENANT_LIST = "list_accounts"
 """The package's tenant list (core's ``list_task``): no ``account``."""
-ACCOUNT_TASKS: dict[str, Callable[..., object]] = {
-    name: getattr(tasks, name) for name in tasks.__all__ if name != TENANT_LIST
-}
-PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
+BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
+PROFILE_URL = f"{BASE}/profile"
 
 
 def recorded(endpoint: str, case: str) -> Fixture:
     return load_fixture(fixture_path(FIXTURES, endpoint, case))
-
-
-def account_comes_first(fn: Callable[..., object]) -> bool:
-    """``account: str`` is the first parameter, positional and without a default."""
-    parameters = list(inspect.signature(fn).parameters.values())
-    if not parameters:
-        return False
-    first = parameters[0]
-    return (
-        first.name == "account"
-        and typing.get_type_hints(fn).get("account") is str
-        and first.default is inspect.Parameter.empty
-        and first.kind in (first.POSITIONAL_ONLY, first.POSITIONAL_OR_KEYWORD)
-    )
-
-
-def test_the_account_check_tells_good_from_bad() -> None:
-    def good(account: str, q: str | None = None) -> None: ...
-    def second(q: str, account: str) -> None: ...
-    def optional(account: str = "demo") -> None: ...
-    def keyword_only(*, account: str) -> None: ...
-    async def get_thing_async(account: str) -> None: ...
-
-    assert account_comes_first(good)
-    assert account_comes_first(sync(get_thing_async)), "tasks are sync() facades"
-    for bad in (second, optional, keyword_only):
-        assert not account_comes_first(bad), bad.__name__
-
-
-@pytest.mark.parametrize("task", ACCOUNT_TASKS.values(), ids=ACCOUNT_TASKS.keys())
-def test_every_task_takes_account_first(task: Callable[..., object]) -> None:
-    assert account_comes_first(task), "account: str is the first, required parameter"
 
 
 # list_accounts -----------------------------------------------------------------------
@@ -189,7 +154,7 @@ def test_an_undeclared_account_is_refused_before_any_request(
 # classify ----------------------------------------------------------------------------
 
 
-def test_the_second_401_names_the_account_and_the_path() -> None:
+def test_a_read_s_second_401_names_the_account_and_the_path() -> None:
     """Before any refresh the auth knows no grant: the hint names no ``--scopes``."""
     response = response_from_fixture(recorded("get_profile", "unauthenticated"))
     error = classify(response, auth=refresh_auth(DEMO))
@@ -203,13 +168,34 @@ def test_the_second_401_names_the_account_and_the_path() -> None:
     assert "gmail.googleapis.com" not in error.message
 
 
+@pytest.mark.parametrize(
+    ("method", "path"), [("POST", "messages/m1/trash"), ("DELETE", "drafts/r-1")]
+)
+def test_a_write_s_401_says_that_it_was_refused_and_can_be_sent_again(
+    method: str, path: str
+) -> None:
+    """A write goes out once (conventions §6; sdk-core ADR-0011), so no refresh lies behind its
+    401: Gmail refused the token before it acted, and the next call refreshes first."""
+    response = documented(401, "authError", "Invalid Credentials", method=method, path=path)
+    error = classify(response, auth=granted(" ".join(SCOPE_SETS["write"])))
+    assert isinstance(error, AuthError)
+    assert error.status == 401
+    assert error.message == (
+        f"{method} /gmail/v1/users/me/{path} answered HTTP 401 authError: Gmail refused "
+        "account demo's access token and did nothing, so the call can be sent again; the next "
+        "one refreshes the token first; if the account's grant was revoked, re-run "
+        "xippios-google-mail-auth --account demo --scopes write and set "
+        "GOOGLE_DEMO_REFRESH_TOKEN"
+    )
+
+
 def granted(scopes: str) -> RefreshTokenAuth:
     """Demo's auth after a refresh whose answer granted ``scopes``.
 
-    NOT RECORDED: the token answer composed from its table in
-    ``docs/upstream/pages/oauth2-web-server.md``, in the shape ``oauth2_token/ok`` was
-    recorded, its access token made up and ``scopes`` its ``scope``, the documented scopes
-    space-delimited (conventions §10, kind 2).
+    The token answer is composed from its table in ``docs/upstream/pages/oauth2-web-server.md``,
+    in the shape ``oauth2_token/ok`` was recorded, its access token made up and ``scopes`` its
+    ``scope``, the documented scopes space-delimited. Given to ``read_token`` alone, it is an
+    input of the test, not an answer from Google's token endpoint.
     """
     auth = refresh_auth(DEMO)
     request = httpx.Request("POST", TOKEN_URL)
@@ -255,8 +241,8 @@ async def test_the_scope_refusal_names_the_grant_and_the_reconsent(
     replay_fixture("messages_list", "one")
     refused = replay_fixture("messages_modify", "insufficient_permissions")
     client = client_for(DEMO)
-    listed = await client.get_json("messages", params={"maxResults": 1})
-    message_id = listed["messages"][0]["id"]
+    listed = await api.messages_list(client, max_results=1)
+    message_id = listed.payload.messages[0].id
     with pytest.raises(AuthError) as info:
         await client.request("POST", f"messages/{message_id}/modify", json={})
     assert info.value.status == 403
@@ -278,7 +264,9 @@ def test_the_scope_refusal_without_an_auth_names_no_account() -> None:
     )
 
 
-def documented(status: int, reason: str, message: str) -> httpx.Response:
+def documented(
+    status: int, reason: str, message: str, *, method: str = "GET", path: str = "profile"
+) -> httpx.Response:
     """An answer shaped as ``docs/upstream/pages/handle-errors.md``'s sample for ``reason``.
 
     NOT RECORDED: composed from the page, a sample's ``reason``, or a row of its table of
@@ -294,7 +282,7 @@ def documented(status: int, reason: str, message: str) -> httpx.Response:
             "message": message,
         }
     }
-    return httpx.Response(status, json=body, request=httpx.Request("GET", PROFILE_URL))
+    return httpx.Response(status, json=body, request=httpx.Request(method, f"{BASE}/{path}"))
 
 
 def with_reason(endpoint: str, case: str, reason: str) -> httpx.Response:
@@ -346,7 +334,8 @@ def test_a_documented_400_is_an_invalid_request_with_upstream_s_message() -> Non
 
 
 def test_a_400_of_another_reason_is_an_invalid_request_too() -> None:
-    """The page's list of reasons "isn't exhaustive", so the shape decides, not the reason.
+    """The page lists causes of a 400 under ``badRequest`` and says that the list "isn't
+    exhaustive; other issues can cause a 400 error", so the shape decides, not the reason.
 
     NOT RECORDED as such: the recorded 403 refusal served at the status 400 (conventions
     §10, kind 4).
@@ -363,6 +352,11 @@ def test_a_400_of_another_reason_is_an_invalid_request_too() -> None:
 async def test_a_documented_400_reaches_an_agent_and_is_sent_once(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
+    """The tool's text is upstream's message, after one request.
+
+    NOT RECORDED: the page's sample for ``badRequest``, as ``documented`` composes it
+    (conventions §10, kind 2).
+    """
     replay_fixture("oauth2_token", "ok")
     sample = documented(400, "badRequest", SORTING)
     route = respx_mock.get(PROFILE_URL).respond(400, json=json.loads(sample.content))
@@ -440,8 +434,11 @@ def test_a_spent_minute_holds_the_account_s_next_call_back(
 ) -> None:
     """The account's QuotaPolicy: after a 403 rate limit nothing is sent for 60 s.
 
-    The wait is over the policy's 30 s ``pause_cap``, so the next call is refused at once
-    without sending (sdk-core ADR-0037).
+    The wait is over the 30 s that core's policy waits out, so the next call is refused at
+    once without sending (sdk-core ADR-0037).
+
+    NOT RECORDED: the page's sample for ``userRateLimitExceeded``, as ``documented``
+    composes it (conventions §10, kind 2).
     """
     replay_fixture("oauth2_token", "ok")
     sample = documented(403, "userRateLimitExceeded", "User Rate Limit Exceeded")

@@ -4,14 +4,10 @@ No consent is run (a consent is the operator's step): the browser is a plain ``u
 request to the loopback listener, and the token endpoint a ``respx`` route whose answer
 is written here, shaped as ``docs/upstream/pages/oauth2-native-app.md``'s exchange answer.
 
-NOT RECORDED, since no code exchange is recorded: ``READ_ANSWER`` is composed from that
-page's table of the exchange answer, in the shape ``oauth2_token/ok`` was recorded, its
-tokens made up (conventions §10, kind 2). The refusal is ``oauth2_token/invalid_grant``'s
-body, an ``invalid_grant`` the page documents for the exchange (kind 2). The answer without
-a ``refresh_token`` is the recorded ``oauth2_token/ok``, the refresh's, given in memory for
-the exchange's at the same endpoint (kind 3, within one operation). The snapshot documents
-such an answer only for a request without ``access_type=offline``, which the tool sends, so
-its test asserts what ``_report`` does with one, never that upstream sends it.
+No code exchange is recorded, so ``READ_ANSWER`` is composed from that page's table of the
+exchange answer, in the shape ``oauth2_token/ok`` was recorded, its tokens made up. A test
+that serves it at the token endpoint names its kind, and an answer given to ``_report``
+alone is an input of its test (conventions §10).
 """
 
 import base64
@@ -35,6 +31,7 @@ from xippios.core.testing import fixture_path, load_fixture, sent_bodies
 
 from xippios.google.mail import _consent
 from xippios.google.mail._auth import CLIENT_ID_ENV, CLIENT_SECRET_ENV, SCOPE_SETS, TOKEN_URL
+from xippios.google.mail._client import config
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 STATE = "fixed-state-for-the-test"
@@ -153,7 +150,11 @@ def test_one_consent_prints_the_refresh_token_once_and_stores_nothing(
     respx_mock: respx.MockRouter,
     no_writes: Callable[[], AbstractContextManager[list[tuple[str, str]]]],
 ) -> None:
-    """The listener, the redirect and the code exchange attempt no file write anywhere."""
+    """The listener, the redirect and the code exchange attempt no file write anywhere.
+
+    NOT RECORDED: ``READ_ANSWER``, composed from the page's table of the exchange answer in
+    the shape of the recorded refresh (conventions §10, kind 2).
+    """
     monkeypatch.setattr(secrets, "token_urlsafe", lambda _: STATE)
     token = respx_mock.post(TOKEN_URL).respond(200, json=READ_ANSWER)
     port = _free_port()
@@ -170,6 +171,10 @@ def test_one_consent_prints_the_refresh_token_once_and_stores_nothing(
     assert REFRESH not in err
     assert "set GOOGLE_WORK_REFRESH_TOKEN to it, and list work in GOOGLE_ACCOUNTS" in err
     assert "expires in 604799 s (7.0 days)" in err
+    waits = token.calls.last.request.extensions["timeout"]
+    assert waits == {"connect": 10.0, "read": config.read_timeout, "write": 10.0, "pool": 10.0}, (
+        "the bounds of the package's clients, the read's from their configuration"
+    )
     sent = sent_bodies(token)[-1]
     assert sent["grant_type"] == "authorization_code"
     assert sent["code"] == "the-code"
@@ -190,6 +195,11 @@ def test_a_redirect_with_another_state_is_refused(
     capsys: pytest.CaptureFixture[str],
     respx_mock: respx.MockRouter,
 ) -> None:
+    """The code of a forged redirect is not exchanged.
+
+    NOT RECORDED: ``READ_ANSWER``, composed from the page's table of the exchange answer in
+    the shape of the recorded refresh (conventions §10, kind 2), which nothing asks for.
+    """
     monkeypatch.setattr(secrets, "token_urlsafe", lambda _: STATE)
     token = respx_mock.post(TOKEN_URL).respond(200, json=READ_ANSWER)
     port = _free_port()
@@ -205,6 +215,10 @@ def test_a_redirect_with_another_state_is_refused(
 
 
 def _answer(status: int, payload: Mapping[str, object]) -> httpx.Response:
+    """The exchange's answer for ``_report``, which no route serves.
+
+    The answer is an input of the test, not an answer from Google's token endpoint.
+    """
     return httpx.Response(status, json=payload)
 
 
@@ -238,9 +252,9 @@ def test_demo_is_declared_by_its_token_alone(capsys: pytest.CaptureFixture[str])
 def test_an_answer_without_a_refresh_token_prints_none(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """NOT RECORDED as such: the body of ``oauth2_token/ok``, the token endpoint's recorded
-    answer to a refresh, which carries no ``refresh_token``, stands in memory for the code
-    exchange's at the same endpoint (conventions §10, kind 3, within one operation). The
+    """The body is that of ``oauth2_token/ok``, the token endpoint's recorded answer to a
+    refresh, which carries no ``refresh_token``; given to ``_report`` alone, it is an input of
+    the test, not an answer from the code exchange. The
     snapshot documents an exchange answer without a ``refresh_token`` only for an
     authorization request without ``access_type=offline`` (``oauth2-web-server.md``, the
     table of the answer). The tool sends ``offline``, and ``oauth2-native-app.md`` says an

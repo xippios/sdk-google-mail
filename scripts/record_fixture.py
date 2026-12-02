@@ -41,11 +41,12 @@ Gmail exchange the task makes is written under the task's name (conventions §10
 fixture recorded through a task lives under the task's name), the first as
 ``<task>/<case>.json`` and the k-th, from the second on, as ``<task>/<case>_<k>.json``:
 ``search_messages ok`` writes the list as ``ok.json`` and the two ``format=metadata``
-calls as ``ok_2.json`` and ``ok_3.json``. The task's client is the recorder's: it is put
-into the registry as demo's (``TENANTS.client_for(DEMO, ...)``), so the task's
-``client_for("demo")`` returns it, and its ``observe`` hook keeps each response. The
-token request runs inside the auth flow, unseen by the hook; ``oauth2_token/ok.json``
-replays it. ``OPERATIONS`` maps
+calls as ``ok_2.json`` and ``ok_3.json``. The recording of a task is this recorder's own
+(sdk-core ADR-0066, decision 9): its client for one attempt is put into the registry as
+demo's (``TENANTS.client_for(DEMO, ...)``), so the task's ``client_for("demo")`` returns
+it, its ``observe`` hook keeps each response, and the files are written once every exchange
+passed. The token request runs inside the auth flow, unseen by the hook;
+``oauth2_token/ok.json`` replays it. ``OPERATIONS`` maps
 each Gmail operation to its method and path under ``BASE_URL`` and counts its quota units
 (``docs/upstream/pages/quota.md``); ``oauth2_token`` is the refresh request of
 ``RefreshTokenAuth`` (``token_form``), sent to ``https://oauth2.googleapis.com/token`` as
@@ -80,10 +81,12 @@ message and writes no file.
 
 The account is not a parameter (``--account`` is no option and ``account=`` is refused).
 The recorder removes ``GOOGLE_ACCOUNTS`` from its own
-environment and records through ``client_for("demo")``'s configuration only, so it cannot
-reach another mailbox, in a client of its own that never retries
-(``RetryPolicy(max_attempts=1)``): a 5xx is recorded as it came and spends no quota on a
-retry. Three modes send a nonsense value and spend no quota:
+environment and records through ``client_for("demo")`` and its configuration only, so it
+cannot reach another mailbox. Each request is sent once, the one of an operation by core's
+``send_once`` and a task's by the client for one attempt: a 5xx is recorded as it came and
+spends no quota on a retry, and core refuses an answer of a 1xx or a 3xx status before
+anything is written (sdk-core ADR-0066, decisions 3 and 4). Three modes send a nonsense
+value and spend no quota:
 
 - ``--garbage-token`` (``oauth2_token``): the refresh request with ``GARBAGE_TOKEN`` for the
   refresh token and the real client pair, upstream's ``invalid_grant``;
@@ -93,17 +96,15 @@ retry. Three modes send a nonsense value and spend no quota:
 - ``--garbage-bearer`` (a Gmail operation): the request with ``Authorization: Bearer``
   ``GARBAGE_BEARER``, no refresh, upstream's 401 ``authError``.
 
-Nothing unscrubbed touches disk. The request goes through the real client with
-``raise_on_error=False``, and core's ``fixture_from_response`` turns the exchange into a
-fixture in memory with ``Scrub(secrets=[...])`` naming demo's refresh token, the client
-secret and the client id, read by name from the environment here and never printed, and
-every token the answer carries (conventions §10): credentials scrubbed, those values made
-``REDACTED`` where they appear as given, and a plain verify that refuses the exchange when
-one is still there as given. Then the recorder's own step (``rewrite``, sdk-core ADR-0042 decision
-4) runs on the ``Fixture`` core returns:
+Nothing unscrubbed touches disk. Core's ``fixture_from_response`` turns the exchange into
+a fixture in memory (``built``), with ``Scrub(secrets=[...])`` naming demo's refresh token,
+the client secret and the client id, read by name from the environment here and never
+printed, and every token the answer carries (conventions §10): those values become
+``REDACTED`` in each of their forms, a refresh token's ``/`` as ``%2F`` in a form body
+among them, and one that is still there refuses the exchange (sdk-core ADR-0066, decision
+11). Then core runs the recorder's own step, ``step``, passed as ``rewrite=`` (decisions 1
+and 2), on the scrubbed ``Fixture``:
 
-- the same values in their percent-encoded and JSON-escaped forms (a refresh token's
-  ``/`` is ``%2F`` in a form body) become ``REDACTED``;
 - a form request body's ``client_id``, ``client_secret``, ``refresh_token``, ``code`` and
   ``code_verifier`` become ``REDACTED`` by key, whatever they held;
 - the token answer's ``access_token``, ``id_token`` and ``refresh_token`` become
@@ -143,18 +144,21 @@ investigation's §2.7 list for messages and threads, numbering within the one fi
 
 Message and thread ids are kept: replay matches the path. A JSON answer the step changed
 is written again as JSON (two-space indent, UTF-8), one it left alone as upstream sent
-it. Last, before the one write, ``check`` searches the fixture's text, every decoded
-string of a JSON body and every decoded ``body.data`` for what must never be written:
-the secret values in any of those forms, Google's token shapes (``ya29.``, ``1//``,
+it. The step ends with ``check``, which searches the fixture's text, every decoded
+string of a JSON body and every decoded ``body.data`` for the shape of what must never be
+written: Google's token shapes (``ya29.``, ``1//``,
 ``GOCSPX-``, ``apps.googleusercontent.com``), also percent-decoded, an address other than
 ``user@example.com``, a ``<...@...>`` other than ``<n@example.com>`` and
 ``<user@example.com>``, a profile-picture URL, a token field whose value is not
 ``REDACTED``, a part's header
 outside the allowlist, an ``attachmentId`` that is not ``att-<n>`` and a ``raw`` field, a
 request's that is exactly ``REDACTED`` aside.
-Any of them means nothing is written and the exit status is 1; a refusal names what,
-never a value. Only the status, the method, the scrubbed URL and the quota units are
-printed.
+The step returns every value that it replaced, as it stood: a request's ``raw``, a token,
+an address, a ``Name <addr>``, a Message-ID, an attachment id, a picture's URL and a
+``body.data``, and no header that it left out, which ``check`` refuses by name. Core then
+refuses the exchange where one of them still stands. Any refusal means nothing is written
+and the exit status is 1; it names what, never a value. Only the status, the method, the
+scrubbed URL and the quota units are printed.
 """
 
 import argparse
@@ -172,7 +176,7 @@ from collections.abc import Awaitable, Callable, Generator, Iterator, Sequence
 from email.utils import getaddresses
 from pathlib import Path
 from typing import Any, TypeGuard
-from urllib.parse import parse_qsl, quote, quote_plus, unquote_plus, urlencode
+from urllib.parse import parse_qsl, quote_plus, unquote_plus, urlencode
 
 import httpx
 from xippios.core import AsyncClient, RetryPolicy, XippiosError, sync
@@ -183,16 +187,12 @@ from xippios.core.testing import (
     fixture_from_response,
     fixture_path,
     fixture_text,
+    send_once,
     write_fixture,
 )
 
 from xippios.google.mail import api, tasks, tasks_write
-from xippios.google.mail._auth import (
-    CLIENT_ID_ENV,
-    CLIENT_SECRET_ENV,
-    TOKEN_URL,
-    RefreshTokenAuth,
-)
+from xippios.google.mail._auth import CLIENT_ID_ENV, CLIENT_SECRET_ENV, TOKEN_URL
 from xippios.google.mail._client import (
     BASE_URL,
     DEMO,
@@ -372,7 +372,7 @@ EMAIL = re.compile(r"[\w.+-]+(?P<at>@|%40)[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}")
 TOKEN_FIELDS = ("access_token", "id_token", "refresh_token")
 """The token answer's fields whose value is never written."""
 _TOKEN_FIELD = re.compile(
-    r'(?P<field>"(?:' + "|".join(TOKEN_FIELDS) + r')"\s*:\s*)"(?:[^"\\]|\\.)*"'
+    r'(?P<field>"(?:' + "|".join(TOKEN_FIELDS) + r')"\s*:\s*)"(?P<value>(?:[^"\\]|\\.)*)"'
 )
 FORM_SECRETS = ("client_id", "client_secret", "refresh_token", "code", "code_verifier")
 """A form request body's fields whose value is never written, whatever it is."""
@@ -404,27 +404,46 @@ MESSAGE_ID_HEADERS = frozenset({"message-id", "in-reply-to", "references"})
 ADDRESS_HEADERS = frozenset({"from", "to", "cc", "bcc", "reply-to", "sender"})
 """The headers whose display names become ``User``, lower-cased."""
 _NAMED_ADDRESS = re.compile(
-    r'(?P<lead>^|,)(?P<space>\s*)(?P<name>"(?:[^"\\]|\\.)*"|[^,<>"]*?)\s*<[^<>]*>'
+    r'(?P<lead>(?:^|,)\s*)(?P<mailbox>(?P<name>"(?:[^"\\]|\\.)*"|[^,<>"]*?)\s*<[^<>]*>)'
 )
-"""One ``name <addr>`` of an address list: a quoted name, which may hold a comma, or a
-plain one, then the address in angle brackets; ``lead`` the comma before it, if any."""
+"""One ``name <addr>`` of an address list, ``mailbox``: a quoted name, which may hold a
+comma, or a plain one, then the address in angle brackets; ``lead`` the comma before it."""
 
 
-def scrub_display_names(value: str) -> str:
+def _sub(
+    pattern: re.Pattern[str],
+    replacement: Callable[[re.Match[str]], str],
+    text: str,
+    replaced: list[str] | None,
+    group: str | int = 0,
+) -> str:
+    """``pattern.sub``, each match that it changed noted in ``replaced`` by its ``group``."""
+
+    def noted(match: re.Match[str]) -> str:
+        new = replacement(match)
+        if replaced is not None and new != match.group(0):
+            replaced.append(match.group(group))
+        return new
+
+    return pattern.sub(noted, text)
+
+
+def scrub_display_names(value: str, replaced: list[str] | None = None) -> str:
     """An address header's value with every name and address made the placeholder's.
 
     ``Alice <a@x.org>, "Doe, John" <j@y.org>, <c@z.org>, d@w.org`` becomes ``User
     <user@example.com>, User <user@example.com>, <user@example.com>, d@w.org``, whose
     bare address the address scrub then makes ``user@example.com``. A value without an
-    angle-bracketed address is returned as given.
+    angle-bracketed address is returned as given. ``replaced`` collects each ``name <addr>``
+    that changed, and never a name alone, which may stand elsewhere in the message by right.
     """
 
     def named(match: re.Match[str]) -> str:
         name = match["name"].strip()
         address = f"<{SCRUBBED_EMAIL}>" if name in ("", '""') else f"User <{SCRUBBED_EMAIL}>"
-        return f"{match['lead']}{match['space']}{address}"
+        return f"{match['lead']}{address}"
 
-    return _NAMED_ADDRESS.sub(named, value)
+    return _sub(_NAMED_ADDRESS, named, value, replaced, "mailbox")
 
 
 _ANGLED = re.compile(r"<[^<>]*>")
@@ -451,21 +470,32 @@ class MessageScrub:
 
     One instance per fixture, so a Message-ID and an attachment id get the same number
     wherever they appear in it, the URL included.
+
+    Attributes:
+        replaced: Each value the scrub replaced, as it stood: what core looks for in the
+            rewritten fixture (``step``).
     """
 
     def __init__(self) -> None:
+        self.replaced: list[str] = []
         self._message_ids: dict[str, int] = {}
         self._attachment_ids: dict[str, int] = {}
+
+    def _noted(self, value: str, scrubbed: str) -> str:
+        """``scrubbed``, with ``value`` noted as replaced where the two differ."""
+        if scrubbed != value:
+            self.replaced.append(value)
+        return scrubbed
 
     def message_id(self, value: str) -> str:
         """``<n@example.com>`` for ``value``, an id in angle brackets, numbered from 1."""
         number = self._message_ids.setdefault(value, len(self._message_ids) + 1)
-        return f"<{number}@example.com>"
+        return self._noted(value, f"<{number}@example.com>")
 
     def attachment_id(self, value: str) -> str:
         """``att-<n>`` for ``value``, an attachment id, numbered from 1."""
         number = self._attachment_ids.setdefault(value, len(self._attachment_ids) + 1)
-        return f"att-{number}"
+        return self._noted(value, f"att-{number}")
 
     def header_value(self, value: str) -> str:
         """A Message-ID, In-Reply-To or References value with each id numbered."""
@@ -479,9 +509,13 @@ class MessageScrub:
             raw = _b64url_decode(data)
         except binascii.Error:
             return data  # not base64url: check() still reads the text as it is
-        text = scrub_avatars(scrub_emails(raw.decode("utf-8", "surrogateescape")))
+        text = self.text(raw.decode("utf-8", "surrogateescape"))
         encoded = base64.urlsafe_b64encode(text.encode("utf-8", "surrogateescape")).decode()
-        return encoded if data.endswith("=") else encoded.rstrip("=")
+        return self._noted(data, encoded if data.endswith("=") else encoded.rstrip("="))
+
+    def text(self, text: str) -> str:
+        """``text`` without an address or a profile picture's id."""
+        return scrub_avatars(scrub_emails(text, self.replaced), self.replaced)
 
     def url(self, url: str) -> str:
         """``url`` with an ``/attachments/<id>`` segment made ``att-<n>``."""
@@ -498,12 +532,13 @@ class MessageScrub:
         if isinstance(node, list):
             return [self.node(item, sent=sent) for item in node]
         if isinstance(node, str):
-            return scrub_avatars(scrub_emails(node))
+            return self.text(node)
         if not isinstance(node, dict):
             return node
         scrubbed: dict[str, Any] = {}
         for key, value in node.items():
             if key == "raw":  # a whole message as base64url text: never recorded
+                self.replaced.extend(text for text in _strings(value) if text != REDACTED)
                 if sent:
                     scrubbed[key] = REDACTED
             elif key == "headers" and _is_header_list(value):
@@ -523,7 +558,7 @@ class MessageScrub:
         if isinstance(value, str) and name in MESSAGE_ID_HEADERS:
             return {**item, "value": self.header_value(value)}
         if isinstance(value, str) and name in ADDRESS_HEADERS:
-            item = {**item, "value": scrub_display_names(value)}
+            item = {**item, "value": scrub_display_names(value, self.replaced)}
         return {key: self.node(field) for key, field in item.items()}
 
     def body(self, body: str, *, sent: bool = False) -> str:
@@ -651,16 +686,17 @@ def self_only(arguments: dict[str, Any], own: str) -> None:
 
 async def demo_address_async() -> str:
     """Demo's own address, from ``users.getProfile`` (1 unit), outside any recording."""
-    profile = await api.get_profile(client_for(DEMO))
-    return profile.email_address
+    answer = await api.get_profile(client_for(DEMO))
+    return answer.payload.email_address
 
 
 async def is_marked_async(message_id: str) -> bool:
     """Whether the message's Subject carries ``MARK`` (``format=metadata``, 20 units)."""
-    message = await api.messages_get(
+    answer = await api.messages_get(
         client_for(DEMO), message_id, format="metadata", metadata_headers=["Subject"]
     )
-    headers = message.payload.headers if message.payload is not None else []
+    payload = answer.payload.payload
+    headers = payload.headers if payload is not None else []
     return any(h.name.lower() == "subject" and MARK in h.value for h in headers)
 
 
@@ -703,25 +739,15 @@ def answer_tokens(response: httpx.Response) -> list[str]:
     return [value for name in TOKEN_FIELDS if isinstance(value := payload.get(name), str) and value]
 
 
-def forms_of(value: str) -> list[str]:
-    """``value`` as given, percent-encoded (both ways) and JSON-escaped: the forms looked for."""
-    return sorted({value, quote(value, safe=""), quote_plus(value), value.replace("/", "\\/")})
-
-
-def _secret_pattern(secrets: Sequence[str]) -> re.Pattern[str] | None:
-    forms = sorted({form for value in secrets for form in forms_of(value)}, key=len, reverse=True)
-    return re.compile("|".join(re.escape(form) for form in forms)) if forms else None
-
-
 AVATAR = re.compile(
     r"(?P<head>https?://lh\d+\.googleusercontent\.com/a-?/)(?!REDACTED)[^\"'\s()<>&]+"
 )
 """A Google account's profile-picture URL, its id after ``/a/``; ``REDACTED`` is kept."""
 
 
-def scrub_avatars(text: str) -> str:
+def scrub_avatars(text: str, replaced: list[str] | None = None) -> str:
     """``text`` with every profile-picture URL's id made ``REDACTED``."""
-    return AVATAR.sub(lambda match: f"{match['head']}{REDACTED}", text)
+    return _sub(AVATAR, lambda match: f"{match['head']}{REDACTED}", text, replaced)
 
 
 NUMBERED_ID = re.compile(r"\d+@example\.com")
@@ -734,45 +760,72 @@ def _scrubbed_email(match: re.Match[str]) -> str:
     return SCRUBBED_EMAIL.replace("@", match["at"]) if match["at"] else SCRUBBED_EMAIL
 
 
-def scrub_emails(text: str) -> str:
+def scrub_emails(text: str, replaced: list[str] | None = None) -> str:
     """``text`` with every e-mail address made ``user@example.com`` (``%40`` kept as such).
 
     A scrubbed Message-ID's ``n@example.com`` is no address and is left alone.
     """
-    return EMAIL.sub(_scrubbed_email, text)
+    return _sub(EMAIL, _scrubbed_email, text, replaced)
 
 
-def scrub_token_fields(text: str) -> str:
+def scrub_token_fields(text: str, replaced: list[str] | None = None) -> str:
     """``text`` with the value of every ``TOKEN_FIELDS`` field in raw JSON made ``REDACTED``."""
-    return _TOKEN_FIELD.sub(lambda match: f'{match["field"]}"{REDACTED}"', text)
+    return _sub(
+        _TOKEN_FIELD, lambda match: f'{match["field"]}"{REDACTED}"', text, replaced, "value"
+    )
 
 
-TEXT_REWRITES: tuple[Callable[[str], str], ...] = (scrub_token_fields, scrub_emails)
-"""The text rewrites of every location, after the secrets and ``MessageScrub``."""
+def scrub_form(body: str, replaced: list[str] | None = None) -> str:
+    """A form body with ``FORM_SECRETS`` made ``REDACTED`` by key, the other fields as sent.
 
-
-def scrub_form(body: str) -> str:
-    """A form body with ``FORM_SECRETS`` made ``REDACTED`` by key, the other fields as sent."""
+    ``replaced`` collects each value that changed as it is and as the form encodes it.
+    """
     pairs = parse_qsl(body, keep_blank_values=True)
+    if replaced is not None:
+        secret = [value for key, value in pairs if key in FORM_SECRETS and value != REDACTED]
+        replaced.extend(form for value in secret for form in (value, quote_plus(value)))
     return urlencode([(key, REDACTED if key in FORM_SECRETS else value) for key, value in pairs])
 
 
-def rewrite(fixture: Fixture, secrets: Sequence[str]) -> Fixture:
-    """The recorder's own step on core's ``Fixture``: the module docstring's list.
+def step(fixture: Fixture) -> tuple[Fixture, list[str]]:
+    """The recorder's step, which core runs as ``rewrite=`` on each scrubbed exchange.
+
+    ``rewrite``, then ``check`` on what it made, which refuses what must never be written by
+    its shape; the values that ``rewrite`` replaced go back to core, which refuses the
+    exchange where one of them still stands (sdk-core ADR-0066, decisions 1 and 2).
+
+    Raises:
+        ValueError: ``check`` found a leak; the message names what, never a value.
+    """
+    rewritten, replaced = rewrite(fixture)
+    leaks = check(fixture_text(rewritten), rewritten)
+    if leaks:
+        raise ValueError("the fixture would hold " + "; ".join(leaks))
+    return rewritten, replaced
+
+
+def built(response: httpx.Response) -> Fixture:
+    """The exchange as it is written: core's scrub with the secrets, ``step``, core's check.
+
+    Raises:
+        ValueError: Core's refusal or the step's; nothing may be written.
+    """
+    scrub = Scrub(secrets=secret_values(), response_secrets=answer_tokens)
+    return fixture_from_response(response, scrub=scrub, rewrite=step)
+
+
+def rewrite(fixture: Fixture) -> tuple[Fixture, list[str]]:
+    """The fixture without what the module docstring's list names, and the values replaced.
 
     ``MessageScrub`` reads a JSON request body and the response body as JSON first, one
-    instance for the fixture's URL and bodies, then the secrets in their encoded forms
-    and ``TEXT_REWRITES`` run over every location.
+    instance for the fixture's URL and bodies, then the token fields and the addresses go
+    from every location as text.
     """
-    pattern = _secret_pattern(secrets)
     messages = MessageScrub()
+    replaced = messages.replaced
 
     def text(value: str) -> str:
-        if pattern is not None:
-            value = pattern.sub(REDACTED, value)
-        for step in TEXT_REWRITES:
-            value = step(value)
-        return value
+        return scrub_emails(scrub_token_fields(value, replaced), replaced)
 
     request = fixture.request
     body = request.body
@@ -781,9 +834,9 @@ def rewrite(fixture: Fixture, secrets: Sequence[str]) -> Fixture:
             body = messages.body(body, sent=True)  # a write's body: its raw is redacted
         body = text(body)
         if (request.content_type or "").startswith("application/x-www-form-urlencoded"):
-            body = scrub_form(body)
+            body = scrub_form(body, replaced)
     response = fixture.response
-    return fixture.model_copy(
+    rewritten = fixture.model_copy(
         update={
             "request": request.model_copy(
                 update={"url": text(messages.url(request.url)), "body": body}
@@ -800,6 +853,7 @@ def rewrite(fixture: Fixture, secrets: Sequence[str]) -> Fixture:
             ),
         }
     )
+    return rewritten, list(dict.fromkeys(replaced))
 
 
 def _strings(node: Any) -> Iterator[str]:
@@ -868,8 +922,13 @@ def _message_leaks(decoded: Any, url: str, *, sent: bool = False) -> tuple[list[
     return sorted(set(leaks)), bodies
 
 
-def check(text: str, fixture: Fixture, secrets: Sequence[str]) -> list[str]:
-    """What the fixture would leak, by name, never by value; empty when it may be written."""
+def check(text: str, fixture: Fixture) -> list[str]:
+    """What the fixture would leak, by name, never by value; empty when it may be written.
+
+    A search by shape, which a value that no scrub was told of cannot pass: the credentials'
+    (``TOKEN_SHAPES``), an address, a Message-ID. The credentials' values are core's to look
+    for, in each of their encoded forms (sdk-core ADR-0066, decision 11).
+    """
     texts = [text]
     decoded: Any = None
     message_leaks: list[str] = []
@@ -895,9 +954,6 @@ def check(text: str, fixture: Fixture, secrets: Sequence[str]) -> list[str]:
     decoded_bodies = [*bodies, *(unquote_plus(item) for item in bodies)]
     texts = [*texts, *unquoted, *decoded_bodies]
     leaks: list[str] = []
-    pattern = _secret_pattern(secrets)
-    if pattern is not None and any(pattern.search(item) for item in texts):
-        leaks.append("a value of the refresh token, the client pair or an answer's token")
     for shape, what in TOKEN_SHAPES.items():
         if any(shape in item for item in texts):
             leaks.append(what)
@@ -942,69 +998,57 @@ class _Bearer(httpx.Auth):
         yield request
 
 
-def recording_client(
-    auth: httpx.Auth, *, keep: Callable[[httpx.Response], None] | None = None
-) -> AsyncClient:
-    """The client the recorder sends through: the demo account's, never retrying.
+def exchange(args: argparse.Namespace) -> tuple[httpx.Response, int]:
+    """The one request of the recording, whatever its final status; and its quota units.
 
-    ``client_for("demo")`` checks that the account is declared; its configuration
-    (``account_config``: base URL, pace, ``classify``, quota policy) is rebuilt on the
-    recorder's own auth with ``RetryPolicy(max_attempts=1)``, since core's ``record`` takes
-    no ``retry=``. ``keep``, a task recording's, is called with every response from the
-    wire after the quota policy's own ``observe``.
+    Sent once by core's ``send_once`` through the demo account's client, the token request
+    without the client's auth.
+
+    Raises:
+        ValueError: An answer of a 1xx or a 3xx status, which core refuses.
     """
-    client_for(DEMO)
-    signer = auth if isinstance(auth, RefreshTokenAuth) else refresh_auth(DEMO)
-    config = account_config(signer)
-    observe = config.observe
-    if keep is not None:
-        policy, kept = observe, keep
-
-        def observe(response: httpx.Response) -> None:
-            if policy is not None:
-                policy(response)
-            kept(response)
-
-    config = dataclasses.replace(config, retry=RetryPolicy(max_attempts=1), observe=observe)
-    return AsyncClient(config, auth=auth)
-
-
-async def exchange_async(args: argparse.Namespace) -> tuple[httpx.Response, int]:
-    """The one request of the recording, an error status returned; and its quota units."""
+    client = client_for(DEMO)
     if args.operation == TOKEN:
         auth = refresh_auth(
             DEMO, key=GARBAGE_TOKEN if args.garbage_token or args.garbage_client else None
         )
-        client = recording_client(auth)
         form = auth.token_form()
         if args.garbage_client:
             form.update(client_id=GARBAGE_CLIENT_ID, client_secret=GARBAGE_CLIENT_SECRET)
-        response = await client.request(
-            "POST",
-            TOKEN_URL,
-            data=form,
-            headers={"Accept": "application/json"},
-            auth=None,
-            raise_on_error=False,
-        )
-        return response, 0
+        accept = {"Accept": "application/json"}
+        return send_once(client, TOKEN_URL, method="POST", data=form, headers=accept, auth=None), 0
     operation = OPERATIONS[args.operation]
-    signer: httpx.Auth = _Bearer(GARBAGE_BEARER) if args.garbage_bearer else refresh_auth(DEMO)
-    client = recording_client(signer)
     path = operation.path.format(**{name: args.params[name] for name in operation.path_params})
     query = {key: value for key, value in args.params.items() if key not in operation.path_params}
-    response = await client.request(
-        operation.method,
-        path,
-        params=query or None,
-        json=operation.body,
-        raise_on_error=False,
+    bearer: dict[str, Any] = {"auth": _Bearer(GARBAGE_BEARER)} if args.garbage_bearer else {}
+    response = send_once(
+        client, path, method=operation.method, params=query or None, json=operation.body, **bearer
     )
     # A request without a valid bearer names no project to charge: no quota counted.
     return response, 0 if args.garbage_bearer else operation.units
 
 
-exchange = sync(exchange_async)
+def task_client(keep: Callable[[httpx.Response], None]) -> AsyncClient:
+    """The client a task is recorded through: the demo account's, for one attempt.
+
+    ``client_for("demo")`` checks that the account is declared; its configuration
+    (``account_config``: base URL, pace, ``classify``, quota policy) is rebuilt with
+    ``RetryPolicy(max_attempts=1)``, since a task sends through ``client.request`` and no
+    send of core records a task (sdk-core ADR-0066, decision 9). ``keep`` is called with
+    every response from the wire after the quota policy's own ``observe``.
+    """
+    client_for(DEMO)
+    auth = refresh_auth(DEMO)
+    config = account_config(auth)
+    policy = config.observe
+
+    def observe(response: httpx.Response) -> None:
+        if policy is not None:
+            policy(response)
+        keep(response)
+
+    config = dataclasses.replace(config, retry=RetryPolicy(max_attempts=1), observe=observe)
+    return AsyncClient(config, auth=auth)
 
 
 async def task_exchanges_async(name: str, arguments: dict[str, Any]) -> list[httpx.Response]:
@@ -1021,7 +1065,7 @@ async def task_exchanges_async(name: str, arguments: dict[str, Any]) -> list[htt
         XippiosError: The task's own error; the responses before it are not written.
     """
     responses: list[httpx.Response] = []
-    client = recording_client(refresh_auth(DEMO), keep=responses.append)
+    client = task_client(responses.append)
     TENANTS.reset()
     if TENANTS.client_for(DEMO, lambda _name: client) is not client or (
         client_for(DEMO) is not client
@@ -1062,23 +1106,14 @@ def record_task(args: argparse.Namespace) -> int:
         print(f"nothing written: {args.operation} sent no Gmail request")  # noqa: T201
         return 1
     files: list[tuple[Path, Fixture]] = []
-    scrub = Scrub(secrets=secret_values(), response_secrets=answer_tokens)
     for index, response in enumerate(responses, start=1):
         case = args.case if index == 1 else f"{args.case}_{index}"
         path = fixture_path(FIXTURES, args.operation, case)
-        secrets = [*secret_values(), *answer_tokens(response)]
         try:
-            fixture = rewrite(fixture_from_response(response, scrub=scrub), secrets)
-            text = fixture_text(fixture)
+            files.append((path, built(response)))
         except ValueError as refused:  # names what and where, never a value
             print(f"nothing written: {path.relative_to(ROOT)}: {refused}")  # noqa: T201
             return 1
-        leaks = check(text, fixture, secrets)
-        if leaks:
-            where = path.relative_to(ROOT)
-            print(f"nothing written: {where} would contain " + "; ".join(leaks))  # noqa: T201
-            return 1
-        files.append((path, fixture))
     for path, fixture in files:
         write_fixture(fixture, path)
         line = f"{fixture.response.status} {fixture.request.method} {fixture.request.url}"
@@ -1093,20 +1128,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.operation in RECORDED_TASKS:
         return record_task(args)
     path = fixture_path(FIXTURES, args.operation, args.case)
-    response, units = exchange(args)
-    secrets = [*secret_values(), *answer_tokens(response)]
-    scrub = Scrub(secrets=secret_values(), response_secrets=answer_tokens)
     try:
-        fixture = rewrite(fixture_from_response(response, scrub=scrub), secrets)
-        text = fixture_text(fixture)
-    except ValueError as refused:  # names what and where, never a value
+        response, units = exchange(args)
+    except ValueError as refused:  # a 1xx or a 3xx: core names the status, never a value
         print(f"not written {path.relative_to(ROOT)}: {refused}")  # noqa: T201
         return 1
-    leaks = check(text, fixture, secrets)
     spent = f" ({units} quota unit{'s' if units != 1 else ''})" if units else ""
-    if leaks:
-        print(f"not written {path.relative_to(ROOT)}: it would contain " + "; ".join(leaks))  # noqa: T201
-        print(f"sent: {fixture.request.method} {fixture.response.status}{spent}")  # noqa: T201
+    try:
+        fixture = built(response)
+    except ValueError as refused:  # names what and where, never a value
+        print(f"not written {path.relative_to(ROOT)}: {refused}")  # noqa: T201
+        print(f"sent: {response.request.method} {response.status_code}{spent}")  # noqa: T201
         return 1
     write_fixture(fixture, path)
     print(f"{fixture.response.status} {fixture.request.method} {fixture.request.url}{spent}")  # noqa: T201

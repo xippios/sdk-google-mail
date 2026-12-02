@@ -1,25 +1,24 @@
-# This file is the template's, edited by hand for the account model; keep the edits at an update.
 import contextlib
 import os
 import sys
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
+from datetime import datetime
 from typing import Any
 
 import pytest
+from xippios.core import Answer
 from xippios.core.testing import keep_reserved_tenants
 
+from xippios.google.mail import api
 from xippios.google.mail._client import DEMO, TENANTS
 
 # Core's plugin keeps the default run offline and free of real keys (sdk-core ADR-0035),
-# runs anyio tests on asyncio and serves the family check in tests/test_family.py; the
-# variables it sets to the placeholder are named under xippios_placeholder_key_envs in
-# pyproject.toml, not here: GOOGLE_DEMO_REFRESH_TOKEN, GOOGLE_CLIENT_ID and
-# GOOGLE_CLIENT_SECRET. No network outside a test marked live or network, no rate-limit
-# waits, and every RefreshTokenAuth sends PLACEHOLDER_KEY as every credential of the
-# refresh, pinned on RenewingBearerAuth.credential. What stays here is which accounts
-# exist in a test: demo only.
+# runs anyio tests on asyncio and serves the family check in tests/test_family.py; it sets
+# each secret variable of _client.ENV_VARS to its placeholder, so none is named here, and
+# every RefreshTokenAuth sends the placeholder as every credential of the refresh. What
+# stays here is which accounts exist in a test: demo only.
 pytest_plugins = ["xippios.core.testing.plugin"]
 
 # Once, when pytest imports this file, before any fixture of any scope: GOOGLE_ACCOUNTS and
@@ -49,6 +48,25 @@ def demo_account() -> str:
     names = TENANTS.names()
     assert names == (DEMO,), "live tests run against the demo account and nothing else"
     return DEMO
+
+
+@pytest.fixture
+def dated(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """``dated("messages_get", first, second)``: that wrapper's next answers, at those times.
+
+    The payload stays the one the wrapper read from the replayed recording; each time is an
+    input of the test, not an answer from Gmail.
+    """
+
+    def date(wrapper: str, *times: datetime) -> None:
+        read, left = getattr(api, wrapper), iter(times)
+
+        async def answer(*args: Any, **kwargs: Any) -> Answer[Any]:
+            return Answer((await read(*args, **kwargs)).payload, next(left))
+
+        monkeypatch.setattr(api, wrapper, answer)
+
+    return date
 
 
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC

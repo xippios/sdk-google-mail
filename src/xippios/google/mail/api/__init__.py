@@ -4,9 +4,13 @@
 its first argument: Gmail answers for the user the bearer names, ``userId`` ``me``. A
 module and its function carry the operation's id in the discovery document minus the
 prefix every method shares, ``gmail.users.``, in snake case (conventions §2):
-``gmail.users.messages.attachments.get`` is ``messages_attachments_get``. The five
-wrappers that write, ``drafts_create``, ``drafts_delete``, ``messages_send``,
-``messages_modify`` and ``messages_trash``, serve ``tasks_write`` only.
+``gmail.users.messages.attachments.get`` is ``messages_attachments_get``.
+
+The six wrappers that read return core's ``Answer``: ``payload`` the model, ``retrieved_at``
+the time that the task's ``meta`` states (conventions §4). The five that write,
+``drafts_create``, ``drafts_delete``, ``messages_send``, ``messages_modify`` and
+``messages_trash``, serve ``tasks_write`` only and return what upstream answers, parsed, for
+core's ``post_json`` gives no time.
 """
 
 from xippios.google.mail.api.drafts_create import drafts_create

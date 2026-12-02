@@ -251,7 +251,7 @@ def _exchange(
                 "code_verifier": verifier,
             },
             headers={"User-Agent": config.user_agent, "Accept": "application/json"},
-            timeout=config.timeouts.to_httpx(),
+            timeout=httpx.Timeout(10.0, read=config.read_timeout),
         )
     except httpx.RequestError as failure:
         _say(

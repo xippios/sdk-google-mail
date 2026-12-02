@@ -16,9 +16,8 @@ answer, so ``format`` takes ``minimal``, ``metadata`` or ``full``.
 from typing import Literal
 from urllib.parse import quote
 
-from xippios.core import AsyncClient, parse
+from xippios.core import Answer, AsyncClient
 
-from xippios.google.mail._client import SOURCE
 from xippios.google.mail.models import Message
 
 __all__ = ["MessageFormat", "messages_get"]
@@ -36,7 +35,7 @@ async def messages_get(
     *,
     format: MessageFormat | None = None,
     metadata_headers: list[str] | None = None,
-) -> Message:
+) -> Answer[Message]:
     """gmail.users.messages.get: one message; 20 units, 60 with ``format`` ``full``.
 
     A parameter left ``None`` is not sent, so upstream's default applies: ``format``
@@ -53,5 +52,5 @@ async def messages_get(
     """
     sent = {"format": format, "metadataHeaders": metadata_headers}
     params = {name: value for name, value in sent.items() if value is not None}
-    raw = await client.get_json(f"messages/{quote(id, safe='')}", params=params or None)
-    return parse(Message, raw, source=SOURCE, endpoint=ENDPOINT)
+    path = f"messages/{quote(id, safe='')}"
+    return await client.get_answer(path, params=params or None, parse=Message, endpoint=ENDPOINT)

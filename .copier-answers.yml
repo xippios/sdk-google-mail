@@ -1,23 +1,17 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-_commit: v0.4.0
+_commit: v0.5.0
 _src_path: https://github.com/xippios/sdk-template.git
-api_base_url: https://gmail.googleapis.com/gmail/v1/users/me
 api_key_env: ''
 core_git_ref: ''
-core_version: 0.4.0
-gateway: none
+core_version: 0.5.0
 has_files: false
 has_reference_data: false
-human: jdidaskalu
 import_path: google.mail
-live_secrets: '[GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET]'
-rate_limit_burst: 10
-rate_limit_per_minute: 60
-rate_limit_provenance: below-documented
+live_secrets: '[GOOGLE_DEMO_REFRESH_TOKEN, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET]'
+shape: source
 source_dependencies: '[]'
 source_name: Gmail
 source_slug: google-mail
-tenant_credential_env: GOOGLE_<NAME>_REFRESH_TOKEN
 tenant_param: account
 upstream_docs_url: https://developers.google.com/workspace/gmail/api/reference/rest
 upstream_url: https://developers.google.com/workspace/gmail/api
