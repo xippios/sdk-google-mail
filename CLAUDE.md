@@ -149,11 +149,11 @@ alone, and no `start` resumes it (sdk-core ADR-0025, sdk-core ADR-0038). `get_th
 returns the views of a thread's messages, text only, from `start`, at most `limit`, and
 records `start` in `meta.request`, so core's cut note ends `; resume with start=<start +
 shown>` (conventions §8). `search_messages` shows at most 23 messages (`SEARCH_MAX_RESULTS`,
-in the task for every caller, sdk-core ADR-0001): a list and one `format=metadata` call per
-id, 24 requests for 23 messages (conventions §8) and 5 + 20 units each, 465 units. Its
-`meta.retrieved_at` is the time of the oldest of them (conventions §4). No task reports
-`meta.total`: Gmail's `resultSizeEstimate` is an estimate, kept as a data field of
-`list_messages` (sdk-core ADR-0034).
+in the task for every caller, sdk-core ADR-0001): one list request, 5 quota units, and one
+`format=metadata` request per message, 20 units each, so at most 24 requests (conventions §8)
+and 465 units. Its `meta.retrieved_at` is the time of the oldest of them (conventions §4). No
+task reports `meta.total`: Gmail's `resultSizeEstimate` is an estimate, kept as a data field
+of `list_messages` (sdk-core ADR-0034).
 
 ### The write tools and the write safety rule
 
