@@ -457,7 +457,7 @@ async def test_a_preview_over_mcp_sends_nothing(respx_mock: respx.MockRouter) ->
     off = await mcp_call(
         write_server,
         "google_mail_trash_message",
-        {"account": DEMO, "message_id": "m1", "confirm": "false"},
+        {"account": DEMO, "id": "m1", "confirm": "false"},
     )
     assert off["data"]["performed"] is False
     assert not respx_mock.calls
@@ -483,7 +483,7 @@ W: Any = tasks_write
         ),
         (
             lambda: W.send_message(DEMO, [OWN], "s", "b", in_reply_to_message_id=""),
-            r"^in_reply_to_message_id is an id",
+            r"^in_reply_to_message_id is a message's id, e\.g\. ",
         ),
         (lambda: W.modify_message(DEMO, "m1"), r"both empty; name one label"),
         (
@@ -494,8 +494,8 @@ W: Any = tasks_write
             lambda: W.modify_message(DEMO, "m1", remove_label_ids=["x"] * 101),
             r"^remove_label_ids holds 101 labels; upstream takes 100 at most",
         ),
-        (lambda: W.trash_message(DEMO, " "), r"^message_id is an id"),
-        (lambda: W.delete_draft(DEMO, "", confirm=True), r"^draft_id is an id"),
+        (lambda: W.trash_message(DEMO, " "), r"^id is a message's id, e\.g\. "),
+        (lambda: W.delete_draft(DEMO, "", confirm=True), r"^id is a draft's id, e\.g\. "),
     ],
 )
 def test_a_bad_argument_is_refused_before_any_request(
@@ -566,7 +566,7 @@ async def test_delete_draft_over_mcp(replay_fixture: ReplayFixture) -> None:
     payload = await mcp_call(
         write_server,
         "google_mail_delete_draft",
-        {"account": DEMO, "draft_id": draft_id, "confirm": True},
+        {"account": DEMO, "id": draft_id, "confirm": True},
     )
     assert payload["data"] == {"performed": True, "id": draft_id}
 
@@ -622,7 +622,7 @@ async def test_trash_message_over_mcp(replay_fixture: ReplayFixture) -> None:
     payload = await mcp_call(
         write_server,
         "google_mail_trash_message",
-        {"account": DEMO, "message_id": message_id, "confirm": True},
+        {"account": DEMO, "id": message_id, "confirm": True},
     )
     assert "TRASH" in payload["data"]["label_ids"]
 
@@ -661,7 +661,7 @@ async def test_modify_message_over_mcp(replay_fixture: ReplayFixture) -> None:
         "google_mail_modify_message",
         {
             "account": DEMO,
-            "message_id": message_id,
+            "id": message_id,
             "add_label_ids": ["STARRED"],
             "remove_label_ids": ["UNREAD"],
             "confirm": True,
@@ -690,7 +690,7 @@ async def test_a_write_under_the_read_grant_tells_the_agent_to_re_consent(
     text = await mcp_call_text(
         write_server,
         "google_mail_modify_message",
-        {"account": DEMO, "message_id": message_id, "add_label_ids": ["STARRED"], "confirm": True},
+        {"account": DEMO, "id": message_id, "add_label_ids": ["STARRED"], "confirm": True},
     )
     assert text == (
         f"error: AuthError: POST /gmail/v1/users/me/messages/{message_id}/modify answered "

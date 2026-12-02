@@ -111,8 +111,8 @@ async def call(server: Any, name: str, arguments: dict[str, Any]) -> tuple[bool,
         (
             mcp_write,
             "google_mail_delete_draft",
-            {"account": DEMO, "draft_id": "d", "foo": 1},
-            "account, draft_id, confirm",
+            {"account": DEMO, "id": "d", "foo": 1},
+            "account, id, confirm",
         ),
     ],
     ids=["read", "write"],
@@ -149,13 +149,13 @@ async def test_a_bound_server_refuses_a_call_that_still_names_the_account() -> N
         (
             mcp,
             "google_mail_get_thread",
-            {"account": DEMO, "thread_id": "t", "start": "abc"},
+            {"account": DEMO, "id": "t", "start": "abc"},
             "start: Input should be a valid integer",
         ),
         (
             mcp_write,
             "google_mail_trash_message",
-            {"account": "nope", "message_id": "m"},
+            {"account": "nope", "id": "m"},
             "unknown tenant 'nope'",
         ),
     ],
@@ -193,7 +193,7 @@ def test_an_unknown_account_names_the_source_google_mail() -> None:
     ("path", "detail"),
     [
         (
-            "/google-mail/get_thread?account=demo&thread_id=t&start=abc",
+            "/google-mail/get_thread?account=demo&id=t&start=abc",
             "start: Input should be a valid integer, unable to parse string as an integer",
         ),
         ("/google-mail/get_profile", "account: Field required"),
@@ -236,7 +236,7 @@ def test_a_thread_cut_whose_first_message_alone_passes_the_cap_names_no_resume()
     meta = ResultMeta(
         source=SOURCE,
         endpoint="gmail.users.threads.get",
-        request={"account": DEMO, "thread_id": "t", "start": 0},
+        request={"account": DEMO, "id": "t", "start": 0},
         retrieved_at="2026-11-20T00:00:00Z",
     )
     capped = json.loads(

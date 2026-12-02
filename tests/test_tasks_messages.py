@@ -321,7 +321,7 @@ async def test_get_message_over_mcp(replay_fixture: ReplayFixture) -> None:
     replay_fixture("oauth2_token", "ok")
     replay_fixture("get_message", "ok")
     message = answer("get_message", "ok")
-    arguments = {"account": DEMO, "message_id": message["id"]}
+    arguments = {"account": DEMO, "id": message["id"]}
     payload = await mcp_call(server, "google_mail_get_message", arguments)
     assert payload["data"]["text"] == part_text(message, "text/plain")
     assert payload["data"]["html"] is None
@@ -414,7 +414,7 @@ async def test_get_thread_over_mcp(replay_fixture: ReplayFixture) -> None:
     replay_fixture("get_thread", "ok")
     thread = answer("get_thread", "ok")
     payload = await mcp_call(
-        server, "google_mail_get_thread", {"account": DEMO, "thread_id": thread["id"]}
+        server, "google_mail_get_thread", {"account": DEMO, "id": thread["id"]}
     )
     assert [view["id"] for view in payload["data"]] == [m["id"] for m in thread["messages"]]
     assert payload["meta"]["request"]["start"] == 0

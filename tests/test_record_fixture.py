@@ -138,11 +138,11 @@ def test_forms_of_a_secret_cover_the_encodings(recorder: ModuleType) -> None:
         ["threads_get", "ok"],
         ["get_profile", "Bad-Case"],
         ["get_message", "ok"],
-        ["get_message", "ok", "message_id=a", "message_id=b"],
+        ["get_message", "ok", "id=a", "id=b"],
         ["search_messages", "ok", "q=x", "max_results=two"],
         ["search_messages", "ok", "q=x", "include_html=true"],
-        ["get_thread", "ok", "thread_id=t", "start=-1"],
-        ["get_message", "ok", "message_id=m", "include_html=yes"],
+        ["get_thread", "ok", "id=t", "start=-1"],
+        ["get_message", "ok", "id=m", "include_html=yes"],
         ["list_labels", "ok", "account=work"],
         ["list_labels", "ok", "--garbage-bearer"],
     ],
@@ -229,8 +229,8 @@ def test_a_task_s_arguments_are_typed_by_its_signature(recorder: ModuleType) -> 
         ["list_messages", "label", "label_ids=INBOX", "label_ids=UNREAD", "max_results=2"]
     )
     assert args.task_arguments == {"label_ids": ["INBOX", "UNREAD"], "max_results": 2}
-    args = recorder.parse_args(["get_message", "ok", "message_id=abc", "include_html=true"])
-    assert args.task_arguments == {"message_id": "abc", "include_html": True}
+    args = recorder.parse_args(["get_message", "ok", "id=abc", "include_html=true"])
+    assert args.task_arguments == {"id": "abc", "include_html": True}
     assert recorder.parse_args(["list_labels", "ok"]).task_arguments == {}
 
 
@@ -662,8 +662,8 @@ def test_a_raw_left_in_the_request_body_is_refused(recorder: ModuleType) -> None
         ["create_draft", "ok", "subject=no marker", "body=b", "confirm=true"],
         ["send_message", "ok", "body=b"],
         ["trash_message", "ok", "confirm=true"],
-        ["modify_message", "ok", "message_id=m", "add_label_ids=STARRED", "confirm=yes"],
-        ["delete_draft", "ok", "draft_id=r-1", "account=work"],
+        ["modify_message", "ok", "id=m", "add_label_ids=STARRED", "confirm=yes"],
+        ["delete_draft", "ok", "id=r-1", "account=work"],
         ["send_message", "ok", "subject=xippios-live", "body=b", "--garbage-bearer"],
     ],
 )
@@ -746,7 +746,7 @@ def test_only_a_marked_message_is_trashed(
     trash = respx_mock.post(f"{GMAIL}/messages/m1/trash").respond(
         200, json={"id": "m1", "threadId": "m1", "labelIds": ["TRASH"]}
     )
-    assert recorder.main(["trash_message", "ok", "message_id=m1", "confirm=true"]) == status
+    assert recorder.main(["trash_message", "ok", "id=m1", "confirm=true"]) == status
     assert read.call_count == 1
     assert httpx.URL(sent_urls(read)[0]).params.get_list("metadataHeaders") == ["Subject"]
     assert trash.call_count == (1 if status == 0 else 0)
@@ -771,7 +771,7 @@ def test_only_a_marked_message_is_modified(
     modify = respx_mock.post(f"{GMAIL}/messages/m1/modify").respond(
         200, json={"id": "m1", "threadId": "m1", "labelIds": ["STARRED"]}
     )
-    argv = ["modify_message", "ok", "message_id=m1", "add_label_ids=STARRED", "confirm=true"]
+    argv = ["modify_message", "ok", "id=m1", "add_label_ids=STARRED", "confirm=true"]
     assert recorder.main(argv) == status
     assert read.call_count == 1
     assert httpx.URL(sent_urls(read)[0]).params.get_list("metadataHeaders") == ["Subject"]
