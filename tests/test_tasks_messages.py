@@ -239,7 +239,8 @@ def test_search_messages_shows_each_match_s_headers(replay_fixture: ReplayFixtur
 def test_search_messages_shows_at_most_23_messages(
     respx_mock: respx.MockRouter, max_results: int
 ) -> None:
-    with pytest.raises(InvalidRequestError, match=rf"^max_results is {max_results}; search_"):
+    refusal = rf"^max_results is {max_results}; search_.*\. Nothing was sent\.$"
+    with pytest.raises(InvalidRequestError, match=refusal):
         tasks.search_messages(DEMO, "newer_than:1y", max_results=max_results)
     assert not respx_mock.calls, "refused before any request, the token's included"
 
@@ -395,7 +396,9 @@ def test_get_thread_shows_the_slice_start_and_limit_name(replay_fixture: ReplayF
 def test_get_thread_refuses_a_bad_slice_before_any_request(
     respx_mock: respx.MockRouter, start: int, limit: int | None
 ) -> None:
-    with pytest.raises(InvalidRequestError, match=r"^(start|limit) is -?\d+;"):
+    with pytest.raises(
+        InvalidRequestError, match=r"^(start|limit) is -?\d+;.*\. Nothing was sent\.$"
+    ):
         tasks.get_thread(DEMO, "19a0b0c0d0e0f001", start=start, limit=limit)
     assert not respx_mock.calls
 

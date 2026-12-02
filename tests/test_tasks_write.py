@@ -304,7 +304,7 @@ def test_a_reply_takes_the_original_s_thread_ids_and_subject() -> None:
         ([3], r"^to: each item is an address"),
         (
             ["j@münchen.example"],
-            r"^to: the domain must be ASCII; IDNA encoding is not applied in 0\.1\.0$",
+            r"^to: the domain must be ASCII; the package applies no IDNA encoding\. Nothing",
         ),
         (["Jürgen <j@münchen.example>"], r"^to: the domain must be ASCII"),
     ],
@@ -312,6 +312,7 @@ def test_a_reply_takes_the_original_s_thread_ids_and_subject() -> None:
 def test_addresses_are_refused_by_name_never_by_value(values: Any, message: str) -> None:
     with pytest.raises(InvalidRequestError, match=message) as info:
         addresses("to", values, required=True)
+    assert info.value.message.endswith(". Nothing was sent.")
     assert "eve@" not in info.value.message
     assert "münchen" not in info.value.message
 
@@ -480,16 +481,12 @@ W: Any = tasks_write
 @pytest.mark.parametrize(
     ("call", "message"),
     [
-        (
-            lambda: W.send_message("work", to=[OWN], subject="s", body="b"),
-            r"^unknown tenant 'work'",
-        ),
-        (lambda: W.delete_draft("work", "r-1"), r"^unknown tenant 'work'"),
         (lambda: W.send_message(DEMO, to=OWN, subject="s", body="b"), r"^to takes a list"),
         (
             lambda: W.create_draft(DEMO, to=[OWN], subject="a\nBcc: x", body="b"),
             r"^subject holds no",
         ),
+        (lambda: W.create_draft(DEMO, to=[OWN], subject=3, body="b"), r"^subject is text, e\.g\. "),
         (lambda: W.create_draft(DEMO, to=[OWN], subject="s", body=3), r"^body is the message's"),
         (
             lambda: W.send_message(
@@ -509,6 +506,10 @@ W: Any = tasks_write
             r"^add_label_ids takes a list of label ids",
         ),
         (
+            lambda: W.modify_message(DEMO, "m1", remove_label_ids=["UNREAD", ""]),
+            r"^remove_label_ids: each item is a label id",
+        ),
+        (
             lambda: W.modify_message(DEMO, "m1", remove_label_ids=["x"] * 101),
             r"^remove_label_ids holds 101 labels; upstream takes 100 at most",
         ),
@@ -519,7 +520,26 @@ W: Any = tasks_write
 def test_a_bad_argument_is_refused_before_any_request(
     respx_mock: respx.MockRouter, call: Callable[[], Any], message: str
 ) -> None:
-    with pytest.raises(InvalidRequestError, match=message):
+    with pytest.raises(InvalidRequestError, match=message) as info:
+        call()
+    assert info.value.message.endswith(". Nothing was sent.")
+    assert info.value.source == SOURCE
+    assert not respx_mock.calls
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: W.send_message("work", to=[OWN], subject="s", body="b"),
+        lambda: W.delete_draft("work", "r-1"),
+    ],
+    ids=["composing", "by id"],
+)
+def test_an_undeclared_account_is_refused_before_any_request(
+    respx_mock: respx.MockRouter, call: Callable[[], Any]
+) -> None:
+    """The registry's refusal, which is core's and worded there."""
+    with pytest.raises(InvalidRequestError, match=r"^unknown tenant 'work'"):
         call()
     assert not respx_mock.calls
 

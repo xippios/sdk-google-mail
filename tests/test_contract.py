@@ -126,6 +126,18 @@ def test_only_the_account_and_what_names_the_record_are_positional() -> None:
     assert positional == POSITIONAL
 
 
+def test_every_refusal_before_a_request_is_worded_in_one_place() -> None:
+    """``_client.refused`` says ``Nothing was sent.`` after the problem (conventions §5), so
+    no other module builds an ``InvalidRequestError`` of its own."""
+    (package,) = xippios.google.mail.__path__
+    building = [
+        path.relative_to(package).as_posix()
+        for path in sorted(Path(package).rglob("*.py"))
+        if "InvalidRequestError(" in path.read_text(encoding="utf-8")
+    ]
+    assert building == ["_client.py"]
+
+
 # What a caller sees of core 0.4.0 -----------------------------------------------------
 
 
@@ -212,7 +224,8 @@ async def test_the_search_bound_names_the_tool_of_list_messages() -> None:
         mcp.server, "google_mail_search_messages", {"account": DEMO, "q": "x", "max_results": 24}
     )
     assert text.endswith(
-        "page through the ids with list_messages (over MCP, the tool google_mail_list_messages)"
+        "page through the ids with list_messages (over MCP, the tool "
+        "google_mail_list_messages). Nothing was sent."
     )
 
 
