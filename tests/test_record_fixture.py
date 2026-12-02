@@ -13,13 +13,17 @@ payload as upstream never sends it, is an input to the scrub under test, no answ
 """
 
 import base64
+import email
+import email.policy
 import importlib.util
 import json
 import os
 import sys
+from email.message import EmailMessage
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from urllib.parse import quote, quote_plus
 
 import httpx
 import pytest
@@ -31,7 +35,9 @@ from xippios.core.testing import (
     ReplayFixture,
     Scrub,
     fixture_from_response,
+    fixture_path,
     fixture_text,
+    load_fixture,
     sent_bodies,
     sent_urls,
 )
@@ -632,25 +638,44 @@ def test_display_names_go_on_every_part_s_address_headers_alone(recorder: Module
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 
 
-def send_exchange(raw: str) -> httpx.Response:
+def send_exchange(raw: Any) -> httpx.Response:
     """A made-up ``messages.send``: the request with its raw, the answer's ids and labels."""
     request = httpx.Request("POST", f"{GMAIL}/messages/send", json={"raw": raw, "threadId": "t1"})
     body = {"id": "19a0000000000009", "threadId": "t1", "labelIds": ["SENT"]}
     return httpx.Response(200, json=body, request=request)
 
 
-def test_a_write_s_raw_is_dropped_from_the_request_body(recorder: ModuleType) -> None:
-    raw = b64url("To: demo.inbox@example.net\r\nSubject: xippios-live\r\n\r\nhello\r\n")
-    fixture = scrubbed(recorder, send_exchange(raw))
-    assert json.loads(fixture.request.body or "") == {"threadId": "t1"}, "raw goes, ids stay"
+COMPOSED = b64url("To: demo.inbox@example.net\r\nSubject: xippios-live\r\n\r\nhello\r\n")
+
+
+def test_a_write_s_raw_is_kept_as_redacted(recorder: ModuleType) -> None:
+    """sdk-core ADR-0066, decision 7: a request's field is redacted and never dropped."""
+    fixture = scrubbed(recorder, send_exchange(COMPOSED))
+    assert json.loads(fixture.request.body or "") == {"raw": REDACTED, "threadId": "t1"}
     assert json.loads(fixture.response.body)["labelIds"] == ["SENT"]
     assert recorder.check(fixture_text(fixture), fixture, SECRETS) == []
 
 
-def test_a_raw_left_in_the_request_body_is_refused(recorder: ModuleType) -> None:
-    raw = fixture_from_response(send_exchange(b64url("Subject: xippios-live\r\n\r\nhello")))
-    leaks = recorder.check(fixture_text(raw), raw, SECRETS)
+@pytest.mark.parametrize(
+    "raw",
+    [COMPOSED, f"{REDACTED}{COMPOSED}", f"{REDACTED} ", REDACTED.lower(), "", None, [REDACTED]],
+)
+def test_any_other_raw_in_the_request_body_is_refused(recorder: ModuleType, raw: Any) -> None:
+    left = fixture_from_response(send_exchange(raw))
+    leaks = recorder.check(fixture_text(left), left, SECRETS)
     assert leaks == ["a raw field, a whole message, in the request body"]
+
+
+@pytest.mark.parametrize("raw", [COMPOSED, REDACTED])
+def test_an_answer_s_raw_is_dropped_and_refused(recorder: ModuleType, raw: str) -> None:
+    """The rule of a request's field speaks of none of an answer's, so ``REDACTED`` goes too."""
+    response = message_exchange({"id": "m1", "raw": raw})
+    left = fixture_from_response(response)
+    leaks = recorder.check(fixture_text(left), left, SECRETS)
+    assert leaks == ["a raw field, a whole message"]
+    fixture = scrubbed(recorder, response)
+    assert json.loads(fixture.response.body) == {"id": "m1"}
+    assert recorder.check(fixture_text(fixture), fixture, SECRETS) == []
 
 
 @pytest.mark.parametrize(
@@ -696,36 +721,59 @@ def test_self_only_refuses_any_address_but_demo_s_own(
     recorder.self_only({"to": ["Demo <USER@example.com>"]}, "user@example.com")
 
 
-def test_a_composing_recording_sends_to_demo_alone_and_keeps_no_raw(
+@pytest.mark.parametrize("body", ["Quokka marmalade", "Käsekuchen für Zürich"])
+@pytest.mark.parametrize(
+    ("task", "subject", "kept"),
+    [
+        ("create_draft", "xippios-live draft", {"message": {"raw": REDACTED}}),
+        ("send_message", "xippios-live send", {"raw": REDACTED}),
+    ],
+)
+def test_a_composing_recording_is_written_and_keeps_nothing_of_the_message(
     recorder: ModuleType,
     replay_fixture: ReplayFixture,
     respx_mock: respx.MockRouter,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    task: str,
+    subject: str,
+    kept: dict[str, Any],
+    body: str,
 ) -> None:
-    """Demo's address comes from the profile at runtime; the made-up send answer is not kept."""
+    """From the command line to the file, the recorded answer served.
+
+    The check runs after the write was sent, so a file it refuses is a message sent for
+    nothing. NOT RECORDED: the profile, the discovery document's ``Profile`` with a made-up
+    address (conventions §10, kind 2), since the recorded one holds the placeholder, which
+    would hide an address that the scrub left.
+    """
     monkeypatch.setattr(recorder, "ROOT", tmp_path)
     monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
-    replay_fixture("oauth2_token", "ok")
-    profile = replay_fixture("get_profile", "ok")
-    own = json.loads(
-        (ROOT / "tests" / "fixtures" / "get_profile" / "ok.json").read_text()
-    )  # the scrubbed profile: user@example.com
-    sent = respx_mock.post(f"{GMAIL}/messages/send").respond(
-        200, json={"id": "19a0000000000009", "threadId": "19a0000000000009", "labelIds": ["SENT"]}
-    )
-    argv = ["send_message", "ok", "subject=xippios-live send", "body=hello", "confirm=true"]
-    assert recorder.main(argv) == 0
-    assert profile.call_count == 1, "the profile is read, outside the recording"
-    raw = sent_bodies(sent)[-1]["raw"]
-    message = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode()
-    address = json.loads(own["response"]["body"])["emailAddress"]
-    assert f"To: {address}\r\n" in message
-    assert "Subject: xippios-live send\r\n" in message
-    written = sorted(p.name for p in (tmp_path / "fixtures" / "send_message").iterdir())
-    assert written == ["ok.json"], "the profile read is not recorded"
-    kept = json.loads((tmp_path / "fixtures" / "send_message" / "ok.json").read_text())
-    assert json.loads(kept["request"]["body"]) == {}, "no raw, no threadId for a new message"
+    own = "demo.inbox@example.net"
+    counts = {"messagesTotal": 3, "threadsTotal": 3, "historyId": "1353"}
+    token = replay_fixture("oauth2_token", "write")
+    profile = respx_mock.get(f"{GMAIL}/profile").respond(200, json={"emailAddress": own, **counts})
+    write = replay_fixture(task, "ok")
+    assert recorder.main([task, "ok", f"subject={subject}", f"body={body}", "confirm=true"]) == 0
+    assert (token.call_count, profile.call_count, write.call_count) == (2, 1, 1)
+    sent = sent_bodies(write)[-1]
+    raw = sent.get("message", sent)["raw"]
+    message = email.message_from_bytes(unb64url(raw), policy=email.policy.default)
+    assert isinstance(message, EmailMessage)
+    assert (message["To"], message["Subject"]) == (own, subject), "to demo's own address alone"
+    assert message.get_content().strip() == body
+    files = list((tmp_path / "fixtures" / task).iterdir())
+    assert [path.name for path in files] == ["ok.json"], "the profile read is not recorded"
+    text = files[0].read_text()
+    written = load_fixture(files[0])
+    assert json.loads(written.request.body or "") == kept
+    served = load_fixture(fixture_path(ROOT / "tests" / "fixtures", task, "ok"))
+    assert written.response.body == served.response.body
+    for word in ("demo.inbox", "xippios-live", *body.split()):
+        forms = {word, json.dumps(word)[1:-1], quote(word, safe=""), quote_plus(word)}
+        assert not [form for form in forms if form in text]
+    pieces = {raw[at : at + 8] for at in range(len(raw) - 7)}
+    assert not [piece for piece in pieces if piece in text], "no piece of the base64url text"
 
 
 @pytest.mark.parametrize(("subject", "status"), [("Lunch", 1), ("xippios-live send", 0)])
