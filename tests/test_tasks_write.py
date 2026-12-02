@@ -54,6 +54,7 @@ from xippios.core.testing import (
 )
 
 from xippios.google.mail import mcp, mcp_write, tasks, tasks_write
+from xippios.google.mail._auth import TOKEN_URL
 from xippios.google.mail._client import DEMO, SOURCE, client_for
 from xippios.google.mail._compose import (
     POLICY,
@@ -215,11 +216,7 @@ async def test_the_write_server_serves_the_write_tasks_only() -> None:
     """
     assert len(WRITE_TASKS) == 5
     await assert_write_tools(
-        write_server,
-        list(WRITE_TASKS.values()),
-        source=SOURCE,
-        read_server=read_server,
-        router=router,
+        mcp_write.build(), list(WRITE_TASKS.values()), read_server=read_server, router=router
     )
 
 
@@ -384,7 +381,49 @@ def test_a_preview_sends_nothing(respx_mock: respx.MockRouter, name: str, confir
     assert isinstance(result.data, ComposePreview | ActionPreview)
     assert result.meta.endpoint == result.data.endpoint == f"gmail.users.{_operation(name)}"
     assert result.meta.tenant == DEMO
+    assert result.data.reads == [], "it read nothing"
     assert not respx_mock.calls, "nothing sent, not even the token request"
+
+
+def is_read(request: httpx.Request) -> bool:
+    """A preview's read, or the exchange of the refresh token that goes ahead of it."""
+    return request.method == "GET" or str(request.url) == TOKEN_URL
+
+
+@pytest.mark.anyio
+async def test_every_preview_names_in_reads_what_it_sent(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """Core's dry run of each write tool, a reply's preview too (conventions §8; sdk-core
+    ADR-0050): no request but the original's read, and ``reads`` empty without one."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("create_draft", "reply")
+    composed = {"account": DEMO, "to": [OWN], "subject": f"{MARK} dry run", "body": BODY}
+    reply = composed | {"in_reply_to_message_id": answer("create_draft", "reply")["id"]}
+    by_id = {"account": DEMO, "id": "19a0b0c0d0e0f001"}
+    await assert_write_tools(
+        mcp_write.build(),
+        list(WRITE_TASKS.values()),
+        dry_run={
+            "create_draft": [composed, reply],
+            "send_message": [composed, reply],
+            "delete_draft": by_id,
+            "modify_message": by_id | {"add_label_ids": ["STARRED"]},
+            "trash_message": by_id,
+        },
+        sent=respx_mock,
+        is_read=is_read,
+    )
+
+
+@pytest.mark.parametrize("task", WRITE_TASKS.values(), ids=WRITE_TASKS.keys())
+def test_every_write_task_says_what_its_preview_reads(task: Callable[..., Any]) -> None:
+    text = description(task)
+    if "in_reply_to_message_id" in inspect.signature(task).parameters:
+        assert "A reply reads the original first" in text
+        assert "the preview's ``reads`` names that read, else it is empty." in text
+    else:
+        assert "The preview sends no request, and its ``reads`` is empty." in text
 
 
 def _operation(name: str) -> str:
@@ -458,6 +497,7 @@ def test_an_action_preview_names_the_message_and_the_labels(respx_mock: respx.Mo
             "19a0b0c0d0e0f001 of account demo"
         ),
         id="19a0b0c0d0e0f001",
+        reads=[],
         add_label_ids=["STARRED"],
         remove_label_ids=["UNREAD"],
     )
@@ -787,6 +827,7 @@ def test_a_reply_s_preview_reads_the_original_once(replay_fixture: ReplayFixture
     )
     preview = result.data
     assert isinstance(preview, ComposePreview)
+    assert preview.reads == ["gmail.users.messages.get"], "the original's read, named"
     assert preview.thread_id == original["threadId"]
     shown = {h.name: h.value for h in preview.headers}
     assert shown["Subject"] == f"Re: {headers['subject']}"
