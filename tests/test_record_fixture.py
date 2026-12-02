@@ -2,14 +2,10 @@
 
 ``scripts/record_fixture.py`` is no package module, so it is loaded from its path. The
 values below are made up in the shapes Google's credentials take (``1//``, ``GOCSPX-``,
-``ya29.``); none is a credential. The messages are made up in memory in the shape of the
-discovery document's ``Message`` (``format=full``): they test the scrubber, not a fixture.
-
-NOT RECORDED, since a recording keeps nothing the scrub removes: every exchange below is
-composed from the token answer's table in ``docs/upstream/pages/oauth2-web-server.md``,
-the discovery document's schemas and the shapes the fixtures were recorded in, with
-made-up values (conventions §10, kind 2). The message's ``raw``, beside a ``format=full``
-payload as upstream never sends it, is an input to the scrub under test, no answer of Gmail's.
+``ya29.``); none is a credential. The exchanges are inputs of the tests, since a recording
+keeps nothing that the scrub removes: each helper below says what its exchange is made of,
+the token answer's table in ``docs/upstream/pages/oauth2-web-server.md``, the discovery
+document's schemas and the shapes that the fixtures were recorded in, with made-up values.
 """
 
 import base64
@@ -18,6 +14,7 @@ import email.policy
 import importlib.util
 import json
 import os
+import re
 import sys
 from email.message import EmailMessage
 from pathlib import Path
@@ -50,6 +47,9 @@ CLIENT_ID = "123-made-up.apps.googleusercontent.com"
 CLIENT_SECRET = "GOCSPX-made-up-secret"  # pragma: allowlist secret
 ACCESS = "ya29.made-up-access-token"  # pragma: allowlist secret
 SECRETS = [REFRESH, CLIENT_SECRET, CLIENT_ID, ACCESS]
+GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
+RECORDED = sorted((ROOT / "tests" / "fixtures").rglob("*.json"))
+KEEP_THE_NAME = {"get_message/ok", "get_thread/ok", "search_messages/ok_2", "search_messages/ok_3"}
 
 
 @pytest.fixture(scope="module")
@@ -66,6 +66,10 @@ def recorder() -> ModuleType:
 
 
 def refresh_exchange() -> httpx.Response:
+    """A refresh of an access token with made-up credentials, as the recorder sends it.
+
+    The exchange is an input of the test, not an answer from Google's token endpoint.
+    """
     form = {
         "client_id": CLIENT_ID,
         "client_secret": CLIENT_SECRET,
@@ -78,16 +82,18 @@ def refresh_exchange() -> httpx.Response:
 
 
 def profile_exchange() -> httpx.Response:
+    """A ``users.getProfile`` of a made-up address.
+
+    The exchange is an input of the test, not an answer from Gmail.
+    """
     request = httpx.Request("GET", "https://gmail.googleapis.com/gmail/v1/users/me/profile")
     body = {"emailAddress": "someone.else@example.org", "messagesTotal": 3}
     return httpx.Response(200, json=body, request=request)
 
 
 def scrubbed(recorder: ModuleType, response: httpx.Response) -> Fixture:
-    fixture: Fixture = recorder.rewrite(
-        fixture_from_response(response, scrub=Scrub(secrets=SECRETS)), SECRETS
-    )
-    return fixture
+    """The exchange as a recording builds it: core's scrub, then the recorder's step."""
+    return fixture_from_response(response, scrub=Scrub(secrets=SECRETS), rewrite=recorder.step)
 
 
 def test_the_refresh_is_written_without_a_credential(recorder: ModuleType) -> None:
@@ -97,41 +103,95 @@ def test_the_refresh_is_written_without_a_credential(recorder: ModuleType) -> No
     )
     assert json.loads(fixture.response.body)["access_token"] == REDACTED
     text = fixture_text(fixture)
-    assert recorder.check(text, fixture, SECRETS) == []
+    assert recorder.check(text, fixture) == []
     for shape in recorder.TOKEN_SHAPES:
         assert shape not in text
 
 
-def test_core_alone_leaves_the_encoded_refresh_token_which_the_check_refuses(
-    recorder: ModuleType,
-) -> None:
-    """A refresh token's ``/`` is ``%2F`` in a form body: core's plain scrub misses it."""
-    fixture = fixture_from_response(refresh_exchange(), scrub=Scrub(secrets=SECRETS))
-    leaks = recorder.check(fixture_text(fixture), fixture, SECRETS)
-    assert "a value of the refresh token, the client pair or an answer's token" in leaks
+def test_a_secret_s_encoded_form_is_core_s_to_redact(recorder: ModuleType) -> None:
+    """A refresh token's ``/`` is ``%2F`` in a form body (sdk-core ADR-0066, decision 11)."""
+    sent = refresh_exchange()
+    assert quote_plus(REFRESH) in sent.request.content.decode(), "the form that is sent"
+    fixture = fixture_from_response(sent, scrub=Scrub(secrets=SECRETS))
+    assert quote_plus(REFRESH) not in fixture_text(fixture)
+    assert recorder.check(fixture_text(fixture), fixture) == [], "nothing is left for the step"
+    assert recorder.step(fixture) == (fixture, [])
+
+
+def test_a_credential_core_is_not_told_of_is_redacted_by_its_field(recorder: ModuleType) -> None:
+    """``--garbage-token`` and ``--garbage-client`` send values no variable holds."""
+    unnamed = fixture_from_response(refresh_exchange())
+    leaks = recorder.check(fixture_text(unnamed), unnamed)
     assert "a refresh token's shape (1//)" in leaks
+    fixture, replaced = recorder.step(unnamed)
+    assert fixture.request.body == (
+        "client_id=REDACTED&client_secret=REDACTED&grant_type=refresh_token&refresh_token=REDACTED"
+    )
+    assert json.loads(fixture.response.body)["access_token"] == REDACTED
+    assert set(replaced) == {*SECRETS, quote_plus(REFRESH)}
+
+
+def test_the_step_returns_every_value_that_it_replaced(recorder: ModuleType) -> None:
+    """What core looks for in the fixture afterwards (sdk-core ADR-0066, decisions 1 and 2)."""
+    message = made_up_message()
+    plain, html = parts_of(message["payload"])[2:4]
+    _, replaced = recorder.step(fixture_from_response(message_exchange(message)))
+    assert set(replaced) == {
+        message["raw"],
+        plain["body"]["data"],
+        html["body"]["data"],
+        "bob@corp.example.org",
+        "demo.inbox@example.net",
+        "Alice Example <alice@corp.example.org>",
+        "<CAmade-up-1@mail.example.net>",
+        "<parent-0@corp.example.org>",
+        "<p-1@x.example>",
+        ATTACHMENT,
+    }
+    _, replaced = recorder.step(fixture_from_response(send_exchange(COMPOSED)))
+    assert replaced == [COMPOSED]
+
+
+def test_a_value_left_where_the_step_does_not_look_is_refused(recorder: ModuleType) -> None:
+    """The step numbers an ``attachmentId`` by its key: the same id elsewhere stays as it came."""
+    with pytest.raises(ValueError, match="a value the rewrite step replaced") as info:
+        scrubbed(recorder, message_exchange(made_up_message(snippet=f"see {ATTACHMENT}")))
+    assert ATTACHMENT not in str(info.value)
+
+
+@pytest.mark.parametrize("path", RECORDED, ids=lambda path: f"{path.parent.name}/{path.stem}")
+def test_a_recorded_fixture_passes_through_the_step(recorder: ModuleType, path: Path) -> None:
+    """It comes back as it stands, so the step reads today's recordings as it wrote them.
+
+    The four of ``KEEP_THE_NAME`` were recorded before the rule on display names and keep
+    ``Google``: the step takes that name, and nothing else.
+    """
+    fixture = load_fixture(path)
+    rewritten, replaced = recorder.step(fixture)
+    kept = f"{path.parent.name}/{path.stem}" in KEEP_THE_NAME
+    assert set(replaced) == ({"Google <user@example.com>"} if kept else set())
+    named = fixture_text(fixture).replace("Google <user@", "User <user@")
+    assert fixture_text(rewritten) == named
 
 
 def test_every_address_becomes_the_placeholder(recorder: ModuleType) -> None:
     fixture = scrubbed(recorder, profile_exchange())
     assert json.loads(fixture.response.body)["emailAddress"] == "user@example.com"
-    assert recorder.check(fixture_text(fixture), fixture, SECRETS) == []
+    assert recorder.check(fixture_text(fixture), fixture) == []
     raw = fixture_from_response(profile_exchange())
-    leaks = recorder.check(fixture_text(raw), raw, SECRETS)
+    leaks = recorder.check(fixture_text(raw), raw)
     assert leaks == ["an e-mail address other than user@example.com"]
 
 
 def test_a_token_field_left_in_an_answer_is_refused(recorder: ModuleType) -> None:
+    """The answer is an input of the test, not an answer from Google's token endpoint."""
     request = httpx.Request("POST", "https://oauth2.googleapis.com/token")
     response = httpx.Response(200, json={"id_token": "an-unknown-value"}, request=request)
     raw = fixture_from_response(response)
-    assert recorder.check(fixture_text(raw), raw, []) == ["a value under id_token"]
-    fixture = recorder.rewrite(raw, [])
-    assert recorder.check(fixture_text(fixture), fixture, []) == []
-
-
-def test_forms_of_a_secret_cover_the_encodings(recorder: ModuleType) -> None:
-    assert set(recorder.forms_of("1//a+b")) == {"1//a+b", "1%2F%2Fa%2Bb", "1\\/\\/a+b"}
+    assert recorder.check(fixture_text(raw), raw) == ["a value under id_token"]
+    fixture, replaced = recorder.step(raw)
+    assert json.loads(fixture.response.body) == {"id_token": REDACTED}
+    assert replaced == ["an-unknown-value"]
 
 
 @pytest.mark.parametrize(
@@ -274,7 +334,10 @@ ATTACHMENT = "ANGjdJ8made-up-attachment-id_0123456789"  # pragma: allowlist secr
 
 
 def made_up_message(**overrides: Any) -> dict[str, Any]:
-    """A ``format=full`` message as upstream shapes it, with everything §2.7 scrubs."""
+    """A ``format=full`` message as upstream shapes it, with everything that the step scrubs.
+
+    Its ``raw`` stands beside the payload, as upstream never sends it.
+    """
     plain = "Hi,\r\nwrite to bob@corp.example.org or <bob@corp.example.org>.\r\n"
     html = '<p>Hi, <a href="mailto:bob@corp.example.org">Bob</a></p>'
     message = {
@@ -354,6 +417,10 @@ MESSAGE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/18f000000
 
 
 def message_exchange(body: Any, url: str = MESSAGE_URL) -> httpx.Response:
+    """A ``messages.get`` answered with ``body``, a message made up in memory.
+
+    The exchange is an input of the test, not an answer from Gmail.
+    """
     return httpx.Response(200, json=body, request=httpx.Request("GET", url))
 
 
@@ -400,7 +467,7 @@ def test_a_message_s_bodies_are_decoded_scrubbed_and_encoded_again(recorder: Mod
     assert "raw" not in message
     assert parts_of(message["payload"])[4]["body"]["attachmentId"] == "att-1"
     assert (message["id"], message["threadId"]) == (original["id"], original["threadId"])
-    assert recorder.check(fixture_text(fixture), fixture, SECRETS) == []
+    assert recorder.check(fixture_text(fixture), fixture) == []
 
 
 def test_bytes_in_another_charset_survive_the_body_scrub(recorder: ModuleType) -> None:
@@ -448,12 +515,12 @@ def test_an_attachment_id_is_numbered_in_the_path_and_the_body_alike(
     fixture = scrubbed(recorder, response)
     assert fixture.request.url == f"{MESSAGE_URL}/attachments/att-1"
     assert json.loads(fixture.response.body)["attachmentId"] == "att-1"
-    assert recorder.check(fixture_text(fixture), fixture, SECRETS) == []
+    assert recorder.check(fixture_text(fixture), fixture) == []
 
 
 def test_an_unscrubbed_message_is_refused(recorder: ModuleType) -> None:
     raw = fixture_from_response(message_exchange(made_up_message()))
-    leaks = recorder.check(fixture_text(raw), raw, SECRETS)
+    leaks = recorder.check(fixture_text(raw), raw)
     assert leaks == [
         "an e-mail address other than user@example.com",
         "a <...@...> other than <n@example.com> and <user@example.com>, in the fixture's "
@@ -474,7 +541,7 @@ def test_an_address_left_in_a_decoded_body_is_refused(recorder: ModuleType) -> N
         update={"response": fixture.response.model_copy(update={"body": json.dumps(message)})}
     )
     assert "bob@x.example" not in fixture_text(left)
-    leaks = recorder.check(fixture_text(left), left, SECRETS)
+    leaks = recorder.check(fixture_text(left), left)
     assert leaks == ["an e-mail address other than user@example.com"]
 
 
@@ -495,7 +562,7 @@ def test_a_link_in_angle_brackets_is_no_message_id(recorder: ModuleType) -> None
     fixture = scrubbed(recorder, message_exchange(message))
     data = json.loads(fixture.response.body)["payload"]["body"]["data"]
     assert "Email=user@example.com&x=1>" in unb64url(data).decode()
-    assert recorder.check(fixture_text(fixture), fixture, SECRETS) == []
+    assert recorder.check(fixture_text(fixture), fixture) == []
 
 
 def test_an_unnumbered_id_in_a_decoded_body_is_refused_by_where(recorder: ModuleType) -> None:
@@ -508,10 +575,12 @@ def test_an_unnumbered_id_in_a_decoded_body_is_refused_by_where(recorder: Module
             "body": {"data": b64url(text)},
         }
     )
-    fixture = scrubbed(recorder, message_exchange(message))
-    assert recorder.check(fixture_text(fixture), fixture, SECRETS) == [
-        "a <...@...> other than <n@example.com> and <user@example.com>, in a decoded body.data"
-    ]
+    refusal = (
+        "the fixture would hold a <...@...> other than <n@example.com> and <user@example.com>, "
+        "in a decoded body.data"
+    )
+    with pytest.raises(ValueError, match=f"^{re.escape(refusal)}$"):
+        scrubbed(recorder, message_exchange(message))
 
 
 def test_a_profile_picture_url_is_redacted(recorder: ModuleType) -> None:
@@ -528,15 +597,13 @@ def test_a_profile_picture_url_is_redacted(recorder: ModuleType) -> None:
         },
     )
     raw = fixture_from_response(message_exchange(message))
-    assert "a Google account's profile-picture URL" in recorder.check(
-        fixture_text(raw), raw, SECRETS
-    )
+    assert "a Google account's profile-picture URL" in recorder.check(fixture_text(raw), raw)
     fixture = scrubbed(recorder, message_exchange(message))
     scrubbed_message = json.loads(fixture.response.body)
     page_after = unb64url(scrubbed_message["payload"]["body"]["data"]).decode()
     assert 'src="https://lh3.googleusercontent.com/a/REDACTED"' in page_after
     assert scrubbed_message["snippet"] == "see https://lh3.googleusercontent.com/a/REDACTED"
-    assert recorder.check(fixture_text(fixture), fixture, SECRETS) == []
+    assert recorder.check(fixture_text(fixture), fixture) == []
 
 
 def test_a_task_recording_writes_each_exchange_under_the_task(
@@ -566,6 +633,52 @@ def test_a_task_recording_writes_each_exchange_under_the_task(
         if case != "ok":  # the committed fixtures keep "Google", recorded before the rule
             headers = {h["name"]: h["value"] for h in json.loads(body)["payload"]["headers"]}
             assert headers["From"] == "User <user@example.com>"
+
+
+def test_a_task_s_request_is_sent_once_and_its_error_writes_nothing(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The client for one attempt that a recording of a task keeps (sdk-core ADR-0066, 9).
+
+    NOT RECORDED: the ``backendError`` sample of ``docs/upstream/pages/handle-errors.md``, in
+    the shape of the recorded error answers (conventions §10, kind 2).
+    """
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "ok")
+    error = {"domain": "global", "reason": "backendError", "message": "Backend Error"}
+    labels = respx_mock.get(f"{GMAIL}/labels").respond(
+        500, json={"error": {"errors": [error], "code": 500, "message": "Backend Error"}}
+    )
+    assert recorder.main(["list_labels", "ok"]) == 1
+    assert labels.call_count == 1
+    assert not (tmp_path / "fixtures").exists()
+
+
+def test_a_redirect_is_not_recorded(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Core refuses it (sdk-core ADR-0066, decision 4), and the recorder says so and ends with 1.
+
+    NOT RECORDED: a 302, which Gmail is not seen to send for the profile (conventions §10,
+    kind 5).
+    """
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "ok")
+    moved = respx_mock.get(f"{GMAIL}/profile").respond(302, headers={"Location": f"{GMAIL}/x"})
+    assert recorder.main(["get_profile", "moved"]) == 1
+    assert moved.call_count == 1
+    assert capsys.readouterr().out.startswith("not written fixtures/get_profile/moved.json: ")
+    assert not (tmp_path / "fixtures").exists()
 
 
 def test_a_task_that_fails_writes_nothing(
@@ -635,11 +748,12 @@ def test_display_names_go_on_every_part_s_address_headers_alone(recorder: Module
 
 # The write tasks under the write safety rule ------------------------------------------
 
-GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
-
 
 def send_exchange(raw: Any) -> httpx.Response:
-    """A made-up ``messages.send``: the request with its raw, the answer's ids and labels."""
+    """A made-up ``messages.send``: the request with its raw, the answer's ids and labels.
+
+    The exchange is an input of the test, not an answer from Gmail.
+    """
     request = httpx.Request("POST", f"{GMAIL}/messages/send", json={"raw": raw, "threadId": "t1"})
     body = {"id": "19a0000000000009", "threadId": "t1", "labelIds": ["SENT"]}
     return httpx.Response(200, json=body, request=request)
@@ -653,7 +767,7 @@ def test_a_write_s_raw_is_kept_as_redacted(recorder: ModuleType) -> None:
     fixture = scrubbed(recorder, send_exchange(COMPOSED))
     assert json.loads(fixture.request.body or "") == {"raw": REDACTED, "threadId": "t1"}
     assert json.loads(fixture.response.body)["labelIds"] == ["SENT"]
-    assert recorder.check(fixture_text(fixture), fixture, SECRETS) == []
+    assert recorder.check(fixture_text(fixture), fixture) == []
 
 
 @pytest.mark.parametrize(
@@ -662,20 +776,23 @@ def test_a_write_s_raw_is_kept_as_redacted(recorder: ModuleType) -> None:
 )
 def test_any_other_raw_in_the_request_body_is_refused(recorder: ModuleType, raw: Any) -> None:
     left = fixture_from_response(send_exchange(raw))
-    leaks = recorder.check(fixture_text(left), left, SECRETS)
+    leaks = recorder.check(fixture_text(left), left)
     assert leaks == ["a raw field, a whole message, in the request body"]
 
 
 @pytest.mark.parametrize("raw", [COMPOSED, REDACTED])
 def test_an_answer_s_raw_is_dropped_and_refused(recorder: ModuleType, raw: str) -> None:
-    """The rule of a request's field speaks of none of an answer's, so ``REDACTED`` goes too."""
+    """The rule of a request's field speaks of none of an answer's, so ``REDACTED`` goes too.
+
+    The message is an input of the test, not an answer from Gmail.
+    """
     response = message_exchange({"id": "m1", "raw": raw})
     left = fixture_from_response(response)
-    leaks = recorder.check(fixture_text(left), left, SECRETS)
+    leaks = recorder.check(fixture_text(left), left)
     assert leaks == ["a raw field, a whole message"]
     fixture = scrubbed(recorder, response)
     assert json.loads(fixture.response.body) == {"id": "m1"}
-    assert recorder.check(fixture_text(fixture), fixture, SECRETS) == []
+    assert recorder.check(fixture_text(fixture), fixture) == []
 
 
 @pytest.mark.parametrize(
@@ -805,6 +922,11 @@ def test_only_a_marked_message_is_trashed(
     subject: str,
     status: int,
 ) -> None:
+    """The subject is read before the write, and one without the marker stops it.
+
+    NOT RECORDED: the message and the answer to the write, the discovery document's ``Message``
+    with a made-up subject, in the shape of the recorded ones (conventions §10, kind 2).
+    """
     monkeypatch.setattr(recorder, "ROOT", tmp_path)
     monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
     token = replay_fixture("oauth2_token", "ok")
@@ -830,6 +952,11 @@ def test_only_a_marked_message_is_modified(
     subject: str,
     status: int,
 ) -> None:
+    """As for the trash: the subject is read before the write.
+
+    NOT RECORDED: the message and the answer to the write, the discovery document's ``Message``
+    with a made-up subject, in the shape of the recorded ones (conventions §10, kind 2).
+    """
     monkeypatch.setattr(recorder, "ROOT", tmp_path)
     monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
     replay_fixture("oauth2_token", "ok")
