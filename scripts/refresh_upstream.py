@@ -10,7 +10,10 @@ script declares its ``Snapshot`` and runs it on core's frame, ``xippios.core.ref
   discovery service serves the members of every object in a new order on each request, so
   the file is the document as fetched, written again in one order;
 - ``pages/quota.md``, ``pages/handle-errors.md`` and ``pages/auth-scopes.md``: the Gmail
-  API's usage limits, its errors and its scopes, from developers.google.com;
+  API's quotas, its errors and its scopes, from developers.google.com. The quota page holds
+  the quota units a minute, each method's units and billing tier bucket, the sending limits,
+  the usage tiers with their daily allowances, and the quotas of Google's own Gmail MCP
+  server;
 - ``pages/search-operators.md``: the Gmail Help article on the search operators that
   ``messages.list``'s ``q`` takes;
 - ``pages/oauth2.md``, ``pages/oauth2-native-app.md`` and ``pages/oauth2-web-server.md``:
@@ -81,7 +84,7 @@ GMAIL_DOCS = "https://developers.google.com/workspace/gmail/api"
 IDENTITY_DOCS = "https://developers.google.com/identity/protocols/oauth2"
 DEVSITE = "developers.google.com"
 HELP_CENTER = "support.google.com"
-QUOTA_URL = f"{GMAIL_DOCS}/reference/quota"
+QUOTA_URL = f"{GMAIL_DOCS}/guides/quotas"
 HELP_URL = f"https://{HELP_CENTER}/mail/answer/7190"
 
 HTML_TABLES = {
@@ -110,7 +113,7 @@ def _converted(file: str) -> str:
 
 
 CONVERTED: tuple[tuple[str, str, str], ...] = (
-    (QUOTA_URL, "pages/quota.md", "Usage limits"),
+    (QUOTA_URL, "pages/quota.md", "Gmail API and MCP server quotas"),
     (f"{GMAIL_DOCS}/guides/handle-errors", "pages/handle-errors.md", "Resolve errors"),
     (f"{GMAIL_DOCS}/auth/scopes", "pages/auth-scopes.md", "Choose Gmail API scopes"),
     (HELP_URL, "pages/search-operators.md", "Refine searches in Gmail"),
@@ -415,6 +418,9 @@ class _Markdown(MarkdownConverter):
                 name.startswith(_ICONS) for name in _classes(element)
             ):
                 element.decompose()
+        root.smooth()  # else the line breaks around a dropped icon make a blank line
+        for step in root.find_all("span", attrs={"aria-label": "and then"}):
+            step.string = r"\>"  # a path through the console; a bare > at a line's start quotes
         for element in root.find_all(True):
             if element.name in _UNWRAPPED:
                 element.unwrap()
