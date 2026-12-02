@@ -155,6 +155,9 @@ def check_account(account: str) -> None:
         )
 
 
+_READS = frozenset({"GET"})
+"""The method of every read of Gmail that this package sends: core sends it again after a
+renewal, and a ``POST`` or ``DELETE`` once (sdk-core ADR-0011)."""
 _SCOPE_PARAM = re.compile(r'(?:^|[\s,])scope="([^"]*)"')
 """The ``scope`` parameter of a ``WWW-Authenticate: Bearer`` challenge, space-separated."""
 
@@ -259,9 +262,10 @@ def classify(
     mapping. Upstream's JSON error body names a ``reason`` in ``error.errors[0]`` and says
     in ``error.message`` what is wrong (``docs/upstream/pages/handle-errors.md``):
 
-    - HTTP 400 with both, ``badRequest`` or another reason, since the page's list "isn't
-      exhaustive": ``InvalidRequestError`` with upstream's own message, which the page says
-      to adjust the call by.
+    - HTTP 400 with both, whatever the reason: ``InvalidRequestError`` with upstream's own
+      message, which the page says to adjust the call by. The page names ``badRequest`` alone
+      and says of the causes it lists there that "This list isn't exhaustive; other issues
+      can cause a 400 error", so the shape decides.
     - HTTP 403 ``rateLimitExceeded`` or ``userRateLimitExceeded``: ``RateLimitError``
       with ``retry_after`` ``RATE_LIMIT_WAIT`` (60 s), the per-minute quota's window;
       the quota policy marks the account's quota spent for as long (``quota_spent``).
@@ -281,9 +285,11 @@ def classify(
       ``SCOPE_SETS`` among them (``gmail.modify``, ``write``, for a write).
     - HTTP 401 ``authError``, "Invalid Credentials": ``AuthError`` naming the account
       and the consent to re-run if the grant was revoked, with ``--scopes`` and the set
-      the account's last refresh granted when that is one of ``SCOPE_SETS``.
-      ``RefreshTokenAuth`` has refreshed the access token once on the first 401 and sent
-      the request again, so this is the second refusal.
+      the account's last refresh granted when that is one of ``SCOPE_SETS``. For a read it
+      is the second refusal: ``RefreshTokenAuth`` refreshed the access token on the first and
+      sent the read again. A write is sent once (sdk-core ADR-0011), so its 401 is the first:
+      Gmail refused the token before it acted, the call can be sent again, and the next call
+      refreshes first. The message says which, by the method.
 
     A 429 keeps core's mapping, ``RateLimitError`` with upstream's ``Retry-After`` when
     it sends one; without one the quota policy holds the account's requests back for its
@@ -341,9 +347,15 @@ def classify(
         name = auth.account if auth is not None else "<name>"
         granted = _granted_set(auth)
         scopes = f" --scopes {granted}" if granted is not None else ""
+        refusal = (
+            ", also after one refresh"
+            if response.request.method in _READS
+            else " and did nothing, so the call can be sent again; the next one refreshes the "
+            "token first"
+        )
         return AuthError(
-            f"{where} answered HTTP 401 authError: Gmail refused {named}'s access token, "
-            f"also after one refresh; if the account's grant was revoked, re-run "
+            f"{where} answered HTTP 401 authError: Gmail refused {named}'s access token"
+            f"{refusal}; if the account's grant was revoked, re-run "
             f"{CONSENT_COMMAND} --account {name}{scopes} and set "
             f"{TENANTS.var(name, 'REFRESH_TOKEN')}",
             status=status,
