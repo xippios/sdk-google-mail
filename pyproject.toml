@@ -49,8 +49,8 @@ dev = [
   "respx>=0.22",
   "anyio>=4",
   "detect-secrets>=1.5",
-  # scripts/refresh_upstream.py's one converter, at the pin of the script's own dependency
-  # block, so that mypy --strict reads its types; the two move together.
+  # The converter of scripts/refresh_upstream.py's own hook, pinned, since another release
+  # could write the same page otherwise (sdk-core ADR-0062, decision 1).
   "markdownify==1.2.3",
 ]
 
