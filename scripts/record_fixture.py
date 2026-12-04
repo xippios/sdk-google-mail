@@ -30,6 +30,9 @@ With ``R`` for ``direnv exec . uv run scripts/record_fixture.py``::
     R get_draft ok id=<the id create_draft/source.json answered>
     R get_draft missing id=r1000000000000000000
     R get_thread two id=<the threadId send_draft/reply.json answered>
+    R get_message attached id=<the id send_message/attached.json answered> include_html=true
+    R get_attachment text message_id=<that id> id=<its text file's attachment id>
+    R get_attachment pdf message_id=<that id> id=<its PDF's attachment id>
 
 and, under demo's write grant (``gmail.modify``), in this order::
 
@@ -49,15 +52,20 @@ and, under demo's write grant (``gmail.modify``), in this order::
     R create_draft thread subject="Re: xippios-live draft updated" body=<text>
       in_reply_to_message_id=<the id send_draft/ok.json answered> confirm=true
     R send_draft reply id=<the id create_draft/thread_2.json answered> confirm=true
+    R send_message attached subject="xippios-live attached" body=<text> html=<HTML>
+      attachments=<a text file> attachments=<a PDF> confirm=true
 
-the reads of the drafts, the sent draft and its reply's thread among the writes, as each
-needs the one before it.
+the reads of the drafts, the sent draft and its reply's thread, and those of the attached
+message and its two files, among the writes, as each needs the one before it. A recording
+keeps ``att-<n>`` in the place of an attachment's id, so the id that ``get_attachment``
+takes is read from the message in a read that is not recorded.
 
 ``<operation>`` names the wrapper the fixture belongs to, the directory of conventions
 §10: the fixture lands at ``tests/fixtures/<operation>/<case>.json``. A read task's name
 in its place (``TASKS``) records through the task itself: ``key=value`` arguments are the
 task's own parameters (``q``, ``max_results``, ``id``; a list parameter such as
-``label_ids`` repeated, a flag ``true`` or ``false``), the account is demo, and every
+``label_ids`` repeated, a flag ``true`` or ``false``, and a file to attach by its path,
+``attachments=<path>``, one for each file), the account is demo, and every
 Gmail exchange the task makes is written under the task's name (conventions §10: a
 fixture recorded through a task lives under the task's name), the first as
 ``<task>/<case>.json`` and the k-th, from the second on, as ``<task>/<case>_<k>.json``:
@@ -207,6 +215,7 @@ import binascii
 import dataclasses
 import inspect
 import json
+import mimetypes
 import os
 import re
 import sys
@@ -249,6 +258,7 @@ from xippios.google.mail._client import (
     client_for,
     refresh_auth,
 )
+from xippios.google.mail.models import OutgoingAttachment
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -300,6 +310,7 @@ TASKS: dict[str, Callable[..., Awaitable[Any]]] = {
     "get_thread": tasks.get_thread_async,
     "list_drafts": tasks.list_drafts_async,
     "get_draft": tasks.get_draft_async,
+    "get_attachment": tasks.get_attachment_async,
 }
 """The read tasks recorded through themselves, by name (fixture directory); module doc."""
 
@@ -380,16 +391,37 @@ def _kind(annotation: Any) -> Any:
     return typing.get_origin(annotation) or annotation
 
 
+def attached_file(path: str) -> OutgoingAttachment:
+    """The file at ``path`` as an attachment: its name, its media type and its content in base64.
+
+    The media type is the one ``mimetypes`` knows for the file's extension, else
+    ``application/octet-stream``.
+
+    Raises:
+        ValueError: No file stands at ``path``.
+    """
+    file = Path(path)
+    if not file.is_file():
+        raise ValueError(f"attachments takes the path of a file, not {path!r}")
+    mime_type, _ = mimetypes.guess_type(file.name)
+    return OutgoingAttachment(
+        filename=file.name,
+        mime_type=mime_type or "application/octet-stream",
+        data=base64.b64encode(file.read_bytes()).decode("ascii"),
+    )
+
+
 def task_arguments(name: str, pairs: Sequence[tuple[str, str]]) -> dict[str, Any]:
     """The keyword arguments of task ``name`` from ``key=value`` pairs, typed by its signature.
 
-    A ``list`` parameter collects its repeated pairs, a ``bool`` takes ``true`` or
-    ``false``, an ``int`` digits; ``account`` is never one, the recorder's account is demo,
-    and neither are a composing task's ``to``, ``cc`` and ``bcc``, which it fills.
+    A ``list`` parameter collects its repeated pairs, ``attachments`` the files at their
+    paths (``attached_file``), a ``bool`` takes ``true`` or ``false``, an ``int`` digits;
+    ``account`` is never one, the recorder's account is demo, and neither are a composing
+    task's ``to``, ``cc`` and ``bcc``, which it fills.
 
     Raises:
-        ValueError: An unknown or repeated parameter, a value of the wrong kind or a
-            required parameter missing.
+        ValueError: An unknown or repeated parameter, a value of the wrong kind, a file to
+            attach that is not there or a required parameter missing.
     """
     fn = RECORDED_TASKS[name]
     hints = typing.get_type_hints(fn)
@@ -402,7 +434,9 @@ def task_arguments(name: str, pairs: Sequence[tuple[str, str]]) -> dict[str, Any
         if key not in parameters:
             raise ValueError(f"{name} takes {', '.join(parameters) or 'no parameter'}, not {key}")
         kind = _kind(hints[key])
-        if kind is list:
+        if key == "attachments":
+            values.setdefault(key, []).append(attached_file(raw))
+        elif kind is list:
             values.setdefault(key, []).append(raw)
         elif key in values:
             raise ValueError(f"{key} is given twice")
