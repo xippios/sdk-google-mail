@@ -47,8 +47,9 @@ tests/
                    for its server, the read server's hold to loopback among it, what a caller is
                    told, the README's Scope against the discovery document, and no reference
                    scaffold
-  test_tasks_messages.py  the read tasks on labels, messages and threads: replays, MCP
-                   calls, the search's bound, its pages and its default page against the
+  test_tasks_messages.py  the read tasks on labels, messages and threads: replays, Gmail's
+                   refusals of an unknown id and a bad page token, MCP calls, the search's
+                   bound, its pages and its default page against the
                    discovery document, the thread's slice, its end and its cut note, and the
                    decoder's rules on messages built in memory
   test_tasks_write.py  the write tasks: previews that send nothing, the refusals before

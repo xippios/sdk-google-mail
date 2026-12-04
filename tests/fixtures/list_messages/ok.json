@@ -1,5 +1,5 @@
 {
-  "recorded_at": "2026-10-29T13:53:49.303066Z",
+  "recorded_at": "2026-12-04T10:37:22.919489Z",
   "request": {
     "body": null,
     "body_base64": false,
@@ -8,7 +8,7 @@
     "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=2"
   },
   "response": {
-    "body": "{\n  \"messages\": [\n    {\n      \"id\": \"1a18715327e2e304\",\n      \"threadId\": \"1a18715327e2e304\"\n    },\n    {\n      \"id\": \"1a187146c1f83c87\",\n      \"threadId\": \"1a187146c1f83c87\"\n    }\n  ],\n  \"nextPageToken\": \"09475579475404458139\",\n  \"resultSizeEstimate\": 201\n}\n",
+    "body": "{\n  \"messages\": [\n    {\n      \"id\": \"1a23695edee45b26\",\n      \"threadId\": \"1a23695edee45b26\"\n    },\n    {\n      \"id\": \"1a1fcb03e433b8f0\",\n      \"threadId\": \"1a1fcb03e433b8f0\"\n    }\n  ],\n  \"nextPageToken\": \"18099446015687875678\",\n  \"resultSizeEstimate\": 201\n}\n",
     "body_base64": false,
     "headers": [
       [
@@ -29,7 +29,7 @@
       ],
       [
         "date",
-        "Thu, 29 Oct 2026 13:53:46 GMT"
+        "Fri, 04 Dec 2026 10:37:23 GMT"
       ],
       [
         "server",

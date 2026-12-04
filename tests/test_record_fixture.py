@@ -50,7 +50,7 @@ ACCESS = "ya29.made-up-access-token"  # pragma: allowlist secret
 SECRETS = [REFRESH, CLIENT_SECRET, CLIENT_ID, ACCESS]
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 RECORDED = sorted((ROOT / "tests" / "fixtures").rglob("*.json"))
-KEEP_THE_NAME = {"get_message/ok", "get_thread/ok", "search_messages/ok_2", "search_messages/ok_3"}
+KEEP_THE_NAME = {"get_message/ok", "get_thread/ok"}
 
 
 @pytest.fixture(scope="module")
@@ -164,7 +164,7 @@ def test_a_value_left_where_the_step_does_not_look_is_refused(recorder: ModuleTy
 def test_a_recorded_fixture_passes_through_the_step(recorder: ModuleType, path: Path) -> None:
     """It comes back as it stands, so the step reads today's recordings as it wrote them.
 
-    The four of ``KEEP_THE_NAME`` were recorded before the rule on display names and keep
+    The two of ``KEEP_THE_NAME`` were recorded before the rule on display names and keep
     ``Google``: the step takes that name, and nothing else.
     """
     fixture = load_fixture(path)
@@ -613,12 +613,7 @@ def test_a_task_recording_writes_each_exchange_under_the_task(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """The search's list and two metadata calls, replayed, written as ok, ok_2 and ok_3.
-
-    NOT RECORDED as such: the recorded reads asked for three headers and answer the reads that
-    ask for five, which upstream answers alike but for To and Cc, so the written request keeps
-    the recorded path (conventions §10, kind 3).
-    """
+    """The search's list and two metadata calls, replayed, written as ok, ok_2 and ok_3."""
     monkeypatch.setattr(recorder, "ROOT", tmp_path)
     monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
     replay_fixture("oauth2_token", "ok")
@@ -635,9 +630,8 @@ def test_a_task_recording_writes_each_exchange_under_the_task(
         )
         body = again["response"]["body"]
         assert recorder.MessageScrub().body(body) == body, "the scrub is idempotent"
-        assert httpx.URL(again["request"]["url"]).path == httpx.URL(kept["request"]["url"]).path
-        assert {**again["request"], "url": ""} == {**kept["request"], "url": ""}
-        if case != "ok":  # the committed fixtures keep "Google", recorded before the rule
+        assert again["request"] == kept["request"]
+        if case != "ok":  # a display name is the placeholder's
             headers = {h["name"]: h["value"] for h in json.loads(body)["payload"]["headers"]}
             assert headers["From"] == "User <user@example.com>"
 
@@ -1155,43 +1149,13 @@ def test_a_draft_whose_write_met_a_503_may_have_been_applied(
     ]
 
 
-NOT_FOUND = {
-    "error": {
-        "code": 404,
-        "message": "Requested entity was not found.",
-        "errors": [
-            {"message": "Requested entity was not found.", "domain": "global", "reason": "notFound"}
-        ],
-        "status": "NOT_FOUND",
-    }
-}
-"""A 404 in the shape of the recorded error answers (``get_profile/unauthenticated``)."""
-BAD_REQUEST = {
-    "error": {
-        "code": 400,
-        "errors": [{"domain": "global", "message": "Invalid pageToken", "reason": "badRequest"}],
-        "message": "Invalid pageToken",
-    }
-}
-"""The ``badRequest`` sample of ``docs/upstream/pages/handle-errors.md``, its message made up."""
-
-
 @pytest.mark.parametrize(
-    ("argv", "path", "status", "body", "error", "units"),
+    ("argv", "status", "error", "units"),
     [
-        (
-            ["get_message", "missing", "id=1000000000000000"],
-            "messages/1000000000000000",
-            404,
-            NOT_FOUND,
-            "NotFoundError",
-            60,
-        ),
+        (["get_message", "missing", "id=1000000000000000"], 404, "NotFoundError", 60),
         (
             ["list_messages", "bad_token", "page_token=not-a-page-token"],
-            "messages",
             400,
-            BAD_REQUEST,
             "InvalidRequestError",
             5,
         ),
@@ -1201,26 +1165,21 @@ BAD_REQUEST = {
 def test_a_read_that_gmail_refuses_is_recorded(
     recorder: ModuleType,
     replay_fixture: ReplayFixture,
-    respx_mock: respx.MockRouter,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     argv: list[str],
-    path: str,
     status: int,
-    body: dict[str, Any],
     error: str,
     units: int,
 ) -> None:
-    """A read task's 404 or 400 is written as its fixture, so a replay holds the class.
-
-    NOT RECORDED: ``NOT_FOUND`` and ``BAD_REQUEST`` above (conventions §10, kind 2), which the
-    recordings of an unknown id and a bad page token replace.
-    """
+    """A read task's 404 or 400 is written as its fixture, so a replay holds the class: the
+    recordings of an unknown id and of a bad page token, replayed, are written again as they
+    stand."""
     monkeypatch.setattr(recorder, "ROOT", tmp_path)
     monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
     replay_fixture("oauth2_token", "ok")
-    read = respx_mock.get(f"{GMAIL}/{path}").respond(status, json=body)
+    read = replay_fixture(argv[0], argv[1])
     assert recorder.main(argv) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == f"sent: GET {status} ({units} quota units)"
@@ -1228,7 +1187,9 @@ def test_a_read_that_gmail_refuses_is_recorded(
     assert lines[1].endswith("; its answer is recorded")
     assert lines[2].endswith(f"-> fixtures/{argv[0]}/{argv[1]}.json")
     written = load_fixture(tmp_path / "fixtures" / argv[0] / f"{argv[1]}.json")
+    kept = load_fixture(ROOT / "tests" / "fixtures" / argv[0] / f"{argv[1]}.json")
     assert written.response.status == status
+    assert (written.request, written.response.body) == (kept.request, kept.response.body)
     assert read.call_count == 1
 
 
