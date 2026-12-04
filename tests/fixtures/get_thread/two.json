@@ -1,0 +1,57 @@
+{
+  "recorded_at": "2026-12-04T13:53:35.650376Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://gmail.googleapis.com/gmail/v1/users/me/threads/1a24154e810b6f4a?format=full"
+  },
+  "response": {
+    "body": "{\n  \"id\": \"1a24154e810b6f4a\",\n  \"historyId\": \"4420\",\n  \"messages\": [\n    {\n      \"id\": \"1a24154ed5c420a9\",\n      \"threadId\": \"1a24154e810b6f4a\",\n      \"labelIds\": [\n        \"UNREAD\",\n        \"SENT\",\n        \"INBOX\"\n      ],\n      \"snippet\": \"Marmalade on toast, changed.\",\n      \"payload\": {\n        \"partId\": \"\",\n        \"mimeType\": \"text/plain\",\n        \"filename\": \"\",\n        \"headers\": [\n          {\n            \"name\": \"To\",\n            \"value\": \"user@example.com\"\n          },\n          {\n            \"name\": \"Subject\",\n            \"value\": \"xippios-live draft updated\"\n          },\n          {\n            \"name\": \"Content-Type\",\n            \"value\": \"text/plain; charset=\\\"utf-8\\\"\"\n          },\n          {\n            \"name\": \"MIME-Version\",\n            \"value\": \"1.0\"\n          },\n          {\n            \"name\": \"Date\",\n            \"value\": \"Fri, 4 Dec 2026 08:53:34 -0500\"\n          },\n          {\n            \"name\": \"Message-Id\",\n            \"value\": \"<1@example.com>\"\n          },\n          {\n            \"name\": \"From\",\n            \"value\": \"User <user@example.com>\"\n          }\n        ],\n        \"body\": {\n          \"size\": 30,\n          \"data\": \"TWFybWFsYWRlIG9uIHRvYXN0LCBjaGFuZ2VkLg0K\"\n        }\n      },\n      \"sizeEstimate\": 597,\n      \"historyId\": \"4420\",\n      \"internalDate\": \"1796392414000\"\n    },\n    {\n      \"id\": \"1a24154f5aafea65\",\n      \"threadId\": \"1a24154e810b6f4a\",\n      \"labelIds\": [\n        \"UNREAD\",\n        \"SENT\",\n        \"INBOX\"\n      ],\n      \"snippet\": \"A reply to the changed draft.\",\n      \"payload\": {\n        \"partId\": \"\",\n        \"mimeType\": \"text/plain\",\n        \"filename\": \"\",\n        \"headers\": [\n          {\n            \"name\": \"To\",\n            \"value\": \"user@example.com\"\n          },\n          {\n            \"name\": \"Subject\",\n            \"value\": \"Re: xippios-live draft updated\"\n          },\n          {\n            \"name\": \"In-Reply-To\",\n            \"value\": \"<1@example.com>\"\n          },\n          {\n            \"name\": \"References\",\n            \"value\": \"<1@example.com>\"\n          },\n          {\n            \"name\": \"Content-Type\",\n            \"value\": \"text/plain; charset=\\\"utf-8\\\"\"\n          },\n          {\n            \"name\": \"MIME-Version\",\n            \"value\": \"1.0\"\n          },\n          {\n            \"name\": \"Date\",\n            \"value\": \"Fri, 4 Dec 2026 08:53:36 -0500\"\n          },\n          {\n            \"name\": \"Message-Id\",\n            \"value\": \"<2@example.com>\"\n          },\n          {\n            \"name\": \"From\",\n            \"value\": \"User <user@example.com>\"\n          }\n        ],\n        \"body\": {\n          \"size\": 31,\n          \"data\": \"QSByZXBseSB0byB0aGUgY2hhbmdlZCBkcmFmdC4NCg==\"\n        }\n      },\n      \"sizeEstimate\": 771,\n      \"historyId\": \"4399\",\n      \"internalDate\": \"1796392416000\"\n    }\n  ]\n}\n",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=UTF-8"
+      ],
+      [
+        "vary",
+        "Origin"
+      ],
+      [
+        "vary",
+        "X-Origin"
+      ],
+      [
+        "vary",
+        "Referer"
+      ],
+      [
+        "date",
+        "Fri, 04 Dec 2026 13:53:36 GMT"
+      ],
+      [
+        "server",
+        "ESF"
+      ],
+      [
+        "x-xss-protection",
+        "0"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "alt-svc",
+        "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"
+      ]
+    ],
+    "status": 200
+  }
+}
