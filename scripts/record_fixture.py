@@ -14,14 +14,18 @@ With ``R`` for ``direnv exec . uv run scripts/record_fixture.py``::
     R messages_modify insufficient_permissions id=<a message id>
     R list_labels ok
     R list_messages ok max_results=2
+    R list_messages page max_results=2 page_token=<ok.json's nextPageToken>
     R list_messages query q=newer_than:1y
     R list_messages label label_ids=INBOX
     R search_messages ok q=newer_than:1y max_results=2
     R search_messages page q=newer_than:1y max_results=2 page_token=<ok.json's nextPageToken>
     R get_message ok id=<a message id>
     R get_thread ok id=<its thread id>
-    R get_message missing id=<an id no message has>
-    R list_messages bad_token page_token=<no page's token>
+    R get_message missing id=1000000000000000
+    R get_thread missing id=1000000000000000
+    R list_messages bad_token page_token=not-a-page-token
+    R list_messages unknown_label label_ids=Label_0000000000
+    R list_messages updates q=category:updates max_results=1
 
 and, under demo's write grant (``gmail.modify``), in this order::
 
