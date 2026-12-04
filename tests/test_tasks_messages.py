@@ -59,6 +59,7 @@ from xippios.google.mail.models import (
     Message,
     MessagePartBody,
     Profile,
+    SearchPage,
     SearchRow,
     Thread,
 )
@@ -286,22 +287,40 @@ def headers_of(message: dict[str, Any]) -> dict[str, str]:
     return {header["name"]: header["value"] for header in message["payload"]["headers"]}
 
 
+SEARCHED = ["From", "To", "Cc", "Subject", "Date"]
+"""The headers a search asks for, the five a ``SearchRow`` shows."""
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def test_search_messages_shows_each_match_s_headers(replay_fixture: ReplayFixture) -> None:
+    """Each row's ids, labels, time, size, five headers and snippet, as the metadata read
+    answers them.
+
+    NOT RECORDED as such: the recorded reads asked for From, Subject and Date, and replay at
+    their paths the reads that ask for five, of which the path and the parameters are asserted
+    (conventions §10, kind 3).
+    """
     listed, gets = mount_search(replay_fixture)
     result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
     expected = [answer("search_messages", case) for case in ("ok_2", "ok_3")]
-    assert all(isinstance(row, SearchRow) for row in result.data)
-    assert [row.id for row in result.data] == [
+    assert isinstance(result.data, SearchPage)
+    assert all(isinstance(row, SearchRow) for row in result.data.messages)
+    assert [row.id for row in result.data.messages] == [
         m["id"] for m in answer("search_messages", "ok")["messages"]
     ]
-    for row, message in zip(result.data, expected, strict=True):
+    for row, message in zip(result.data.messages, expected, strict=True):
         headers = headers_of(message)
-        assert (row.from_, row.subject, row.date) == (
-            headers["From"],
-            headers["Subject"],
-            headers["Date"],
+        assert (row.from_, row.to, row.cc, row.subject, row.date) == (
+            headers.get("From"),
+            headers.get("To"),
+            headers.get("Cc"),
+            headers.get("Subject"),
+            headers.get("Date"),
         )
         assert (row.thread_id, row.snippet) == (message["threadId"], message["snippet"])
+        assert row.label_ids == message["labelIds"]
+        assert row.internal_date == EPOCH + timedelta(milliseconds=int(message["internalDate"]))
+        assert row.size_estimate == message["sizeEstimate"]
     assert_meta(
         result,
         "gmail.users.messages.list",
@@ -309,31 +328,34 @@ def test_search_messages_shows_each_match_s_headers(replay_fixture: ReplayFixtur
             "q": "newer_than:1y",
             "maxResults": 2,
             "format": "metadata",
-            "metadataHeaders": ["From", "Subject", "Date"],
+            "metadataHeaders": SEARCHED,
         },
     )
     assert sent_query(listed) == {"q": "newer_than:1y", "maxResults": "2"}
     assert sent_query(listed) == recorded_query(recorded("search_messages", "ok"))
     for route, case in zip(gets, ("ok_2", "ok_3"), strict=True):
         assert route.call_count == 1
-        sent = httpx.URL(sent_urls(route)[0]).params
-        assert sent.get_list("format") == ["metadata"]
-        assert sent.get_list("metadataHeaders") == ["From", "Subject", "Date"]
-        assert sent_urls(route) == [recorded(case=case, endpoint="search_messages").request.url]
+        sent = httpx.URL(sent_urls(route)[0])
+        assert sent.params.get_list("format") == ["metadata"]
+        assert sent.params.get_list("metadataHeaders") == SEARCHED
+        assert sent.path == httpx.URL(recorded("search_messages", case).request.url).path
 
 
-def test_a_search_says_when_gmail_names_a_next_page(replay_fixture: ReplayFixture) -> None:
-    """The recorded list names one, so the answer says in one sentence that it is a part."""
+def test_a_search_answers_its_next_page_token_on_the_data(replay_fixture: ReplayFixture) -> None:
+    """The cursor stays on the data under upstream's name, and no note repeats it
+    (conventions §4)."""
     mount_search(replay_fixture)
-    assert answer("search_messages", "ok")["nextPageToken"]
+    listed = answer("search_messages", "ok")
+    assert listed["nextPageToken"]
     result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
-    assert result.meta.notes == [
-        "more messages match than the 2 read here; list_messages (over MCP, the tool "
-        "google_mail_list_messages) pages through the ids of every match"
-    ]
+    assert result.data.next_page_token == listed["nextPageToken"]
+    assert result.data.result_size_estimate == listed["resultSizeEstimate"]
+    assert result.meta.total is None, "an estimate is no count (sdk-core ADR-0034)"
+    assert result.meta.notes == []
+    assert "notes" not in result.model_dump()["meta"]
 
 
-def test_a_search_of_every_match_carries_no_note(replay_fixture: ReplayFixture) -> None:
+def test_the_last_page_of_a_search_names_no_next_page(replay_fixture: ReplayFixture) -> None:
     """NOT RECORDED as such: the recorded list of the search with its ``nextPageToken`` removed
     in memory, a last page of two matches, which upstream was not seen to send (conventions
     §10, kind 4)."""
@@ -342,16 +364,45 @@ def test_a_search_of_every_match_carries_no_note(replay_fixture: ReplayFixture) 
     del page["nextPageToken"]
     listed.respond(json=page)
     result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
-    assert [row.id for row in result.data] == [message["id"] for message in page["messages"]]
-    assert result.meta.notes == []
-    assert "notes" not in result.model_dump()["meta"], "an answer without a note dumps as before"
+    rows = result.data.messages
+    assert [row.id for row in rows] == [message["id"] for message in page["messages"]]
+    assert result.data.next_page_token is None
+
+
+def test_a_search_sends_its_page_token_and_spam_and_trash(replay_fixture: ReplayFixture) -> None:
+    """NOT RECORDED as such: the recorded search answers a call with a page token and
+    ``include_spam_trash``, of which only what was sent is asserted (conventions §10, kind 3)."""
+    listed, _ = mount_search(replay_fixture)
+    result = tasks.search_messages(
+        DEMO, "newer_than:1y", max_results=2, page_token="0123", include_spam_trash=True
+    )
+    assert sent_query(listed) == {
+        "q": "newer_than:1y",
+        "maxResults": "2",
+        "pageToken": "0123",
+        "includeSpamTrash": "true",
+    }
+    assert result.meta.request == {
+        "account": DEMO,
+        "q": "newer_than:1y",
+        "maxResults": 2,
+        "pageToken": "0123",
+        "includeSpamTrash": True,
+        "format": "metadata",
+        "metadataHeaders": SEARCHED,
+    }
+    tasks.search_messages(DEMO, "newer_than:1y", max_results=2, include_spam_trash=False)
+    assert sent_query(listed) == {"q": "newer_than:1y", "maxResults": "2"}
 
 
 @pytest.mark.parametrize("max_results", [0, 24, 500])
 def test_search_messages_shows_at_most_23_messages(
     respx_mock: respx.MockRouter, max_results: int
 ) -> None:
-    refusal = rf"^max_results is {max_results}; search_.*\. Nothing was sent\.$"
+    refusal = (
+        rf"^max_results is {max_results}; search_messages shows 1 to 23 messages a page, .*"
+        r"the next page with page_token, .*\. Nothing was sent\.$"
+    )
     with pytest.raises(InvalidRequestError, match=refusal):
         tasks.search_messages(DEMO, "newer_than:1y", max_results=max_results)
     assert not respx_mock.calls, "refused before any request, the token's included"
@@ -414,12 +465,25 @@ async def test_search_messages_over_mcp(replay_fixture: ReplayFixture) -> None:
         "google_mail_search_messages",
         {"account": DEMO, "q": "newer_than:1y", "max_results": 2},
     )
-    assert [set(row) for row in payload["data"]] == [
-        {"id", "thread_id", "from_", "subject", "date", "snippet"}
-    ] * 2
-    assert payload["data"][0]["from_"] == "Google <user@example.com>"
-    [note] = payload["meta"]["notes"]
-    assert note.startswith("more messages match than the 2 read here")
+    rows = payload["data"]["messages"]
+    assert [set(row) for row in rows] == [set(SearchRow.model_fields)] * 2
+    assert set(SearchRow.model_fields) == {
+        "id",
+        "thread_id",
+        "label_ids",
+        "internal_date",
+        "size_estimate",
+        "from_",
+        "to",
+        "cc",
+        "subject",
+        "date",
+        "snippet",
+    }
+    assert rows[0]["from_"] == headers_of(answer("search_messages", "ok_2"))["From"]
+    listed = answer("search_messages", "ok")
+    assert payload["data"]["next_page_token"] == listed["nextPageToken"]
+    assert "notes" not in payload["meta"]
 
 
 @pytest.mark.anyio
