@@ -1319,6 +1319,78 @@ def test_a_reply_states_when_its_original_was_read(
     assert result.meta.retrieved_at == read_at
 
 
+LINE_BREAKS = [
+    "\r\n",
+    "\n",
+    "\r",
+    "\x0b",
+    "\x0c",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\x85",
+    "\u2028",
+    "\u2029",
+]
+"""CRLF and every character that ``str.splitlines`` splits on, which the standard library
+refuses in a header value."""
+
+
+@pytest.mark.parametrize("brk", LINE_BREAKS, ids=ascii)
+def test_a_line_break_in_the_original_s_headers_goes_out_as_a_space(brk: str) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/105: a reply copies the original's
+    Subject, Message-ID and References, so it takes each line break there as a space, the
+    whitespace that a folded header unfolds to, and composes where the library raised its
+    ``ValueError``. The original is an input of the test, not an answer from Gmail: no
+    recording holds such a header."""
+    original = Message.model_validate(
+        {
+            "id": "m1",
+            "threadId": "t1",
+            "payload": {
+                "headers": [
+                    {"name": "Subject", "value": f"Lunch{brk}on Friday"},
+                    {"name": "References", "value": f"<a@example.com>{brk}<b@example.com>"},
+                    {"name": "Message-Id", "value": f"<c@example.com>{brk}"},
+                ]
+            },
+        }
+    )
+    reply = Reply.of(original)
+    assert (reply.subject, reply.message_id) == ("Lunch on Friday", "<c@example.com>")
+    assert reply.references == "<a@example.com> <b@example.com>"
+    sent = decoded(encode_raw(built(subject="", reply=reply)))
+    assert sent["Subject"] == "Re: Lunch on Friday"
+    assert sent["In-Reply-To"] == "<c@example.com>"
+    assert sent["References"] == "<a@example.com> <b@example.com> <c@example.com>"
+
+
+def test_a_reply_s_preview_shows_a_line_break_of_the_original_s_subject_as_a_space(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, profile: respx.Route
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/105: the preview read the original
+    and then raised the standard library's ``ValueError``; it shows the reply's Subject with a
+    space in the break's place, and writes nothing.
+
+    NOT RECORDED: ``create_draft/reply``'s answer with U+2028 in place of the space of its
+    Subject, a form Gmail was not seen to send (conventions §10, kind 4).
+    """
+    original = answer("create_draft", "reply")
+    (subject,) = [h for h in original["payload"]["headers"] if h["name"] == "Subject"]
+    assert subject["value"] == f"{MARK} send"
+    subject["value"] = f"{MARK}\u2028send"
+    respx_mock.get(url__startswith=f"{BASE}/messages/{original['id']}?").respond(200, json=original)
+    result = tasks_write.create_draft(
+        DEMO, to=[OWN], subject="", body=BODY, in_reply_to_message_id=original["id"]
+    )
+    preview = result.data
+    assert isinstance(preview, ComposePreview)
+    shown = {h.name: h.value for h in preview.headers}
+    assert shown["Subject"] == f"Re: {MARK} send"
+    assert gmail_calls(respx_mock) == [f"GET messages/{original['id']}", "GET profile"]
+    assert profile.call_count == 1
+
+
 def test_a_confirmed_reply_joins_the_thread(replay_fixture: ReplayFixture) -> None:
     """``create_draft/thread``: the sent message's read, then the reply draft stored in its
     thread, as Gmail answered it."""
