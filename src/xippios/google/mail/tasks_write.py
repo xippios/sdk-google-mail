@@ -17,9 +17,10 @@ and ``0`` into ``False``, and refuses anything else.
   (10) lines and its line count, whether it carries a plain-text and an HTML part, each
   attachment's name, media type and size, and the ``threadId``; for ``send_draft`` the same
   of the stored draft, as Gmail gives it, so a draft of HTML alone shows no line and says
-  that it has no plain text; for ``delete_draft``, ``modify_message`` and
-  ``trash_message`` an ``ActionPreview``, the id, for a draft its message's headers and,
-  for a modify, the labels; for ``create_label``, ``update_label`` and ``delete_label`` a
+  that it has no plain text; for ``delete_draft``, ``modify_message``, ``trash_message``
+  and ``untrash_message`` an ``ActionPreview``, the id, for a draft its message's headers,
+  for a message the message as ``search_messages`` shows it and, for a modify, the labels;
+  for ``create_label``, ``update_label`` and ``delete_label`` a
   ``LabelPreview``, the fields the call would send and, for a change or a deletion, the label
   as it stands. Each says in ``action`` what the confirmed call does, and names in ``reads``
   the operations it read (sdk-core ADR-0050). The previews of the three tasks that take a
@@ -27,16 +28,22 @@ and ``0`` into ``False``, and refuses anything else.
   ``format=full``, 60 quota units), so a draft that does not exist is refused there by
   Gmail's answer, before any write; the confirmed call does not read it. The previews of
   ``update_label`` and ``delete_label`` read the label the same way, as ``tasks.get_label``
-  does (``labels.get``, 1 quota unit).
+  does (``labels.get``, 1 quota unit), and those of ``modify_message``, ``trash_message`` and
+  ``untrash_message`` the message, as ``tasks.search_messages`` reads one (``messages.get``,
+  ``format=metadata``, 20 quota units), so a message that does not exist is refused there; a
+  modify's preview reads the mailbox's labels too (``labels.list``, 1 quota unit) and refuses a
+  label id that no label has. The previews of ``create_draft``, ``update_draft`` and
+  ``send_message`` read the account's address, as ``tasks.get_profile`` does
+  (``users.getProfile``, 1 quota unit), and show it in ``from_``.
   A reply's headers are the original's, so its preview reads the original once
   (``messages.get``, ``format=metadata`` with Message-ID, References and Subject, 20 quota
-  units), and the confirmed call reads it again. The previews of ``create_draft``,
-  ``send_message``, ``modify_message``, ``trash_message`` and ``create_label`` read nothing
-  else.
+  units), and the confirmed call reads it again. The preview of ``create_label`` reads
+  nothing; no confirmed call reads but a reply's.
 - **Confirmed.** With ``confirm=True`` a task sends the write and returns upstream's
-  answer: the ``Draft`` stored or changed, the ``Message`` sent, modified or trashed, the
-  ``Label`` made or changed, as Gmail answers them, and for a draft's or a label's deletion,
-  which upstream answers without a body, ``DraftDeleted`` or ``LabelDeleted``.
+  answer: the ``Draft`` stored or changed, the ``Message`` sent, modified, trashed or
+  restored, the ``Label`` made or changed, as Gmail answers them, and for a draft's or a
+  label's deletion, which upstream answers without a body, ``DraftDeleted`` or
+  ``LabelDeleted``.
 - **Before any request** every argument is checked (``_compose.addresses``,
   ``check_recipients``, ``check_subject``, ``check_html``, ``check_attachments``, ``_check_id``,
   ``_labels``, ``_label_fields``) and the account looked up: an undeclared account, a
@@ -57,18 +64,20 @@ label its ``id`` and the fields sent, ``name``, ``messageListVisibility``,
 ``labelListVisibility`` and ``color``, under upstream's; never
 the message's ``body``, its ``html`` or an attachment's ``data``, which go to upstream
 inside ``raw`` and nowhere else (sdk-core ADR-0017; conventions §4). ``meta.retrieved_at``
-is the time of the oldest answer that the call read: of a preview that read a draft the
-draft's, of a reply the original's, its confirmed call too; of every other call it is when
-the task answered, since core's ``post_json`` gives no time and a call without a read has
-none. ``published_at`` and ``vintage`` stay empty.
+is the time of the oldest answer that the call read: of a preview the oldest of its reads, of
+a reply's confirmed call the original's; of every other call it is when the task answered,
+since core's ``post_json`` gives no time and a call without a read has none.
+``published_at`` and ``vintage`` stay empty.
 
 Quota units (``docs/upstream/pages/quota.md``): ``create_draft`` 10, ``update_draft`` 15,
 ``send_draft`` 100, ``send_message`` 100, ``delete_draft`` 10, ``modify_message`` 5,
-``trash_message`` 20, ``create_label`` 5, ``delete_label`` 5 and ``update_label`` 5, those of
-``labels.update``, since the page names none for ``labels.patch``; a reply 20 more for the
-original's read, and its preview 20; the preview of ``update_draft``, ``send_draft`` and
-``delete_draft`` 60 for the draft's read, that of ``update_label`` and ``delete_label`` 1 for
-the label's.
+``trash_message`` 20, ``untrash_message`` 5, ``create_label`` 5, ``delete_label`` 5 and
+``update_label`` 5, those of ``labels.update``, since the page names none for
+``labels.patch``; a reply 20 more for the original's read, and its preview 20; the preview of
+``update_draft``, ``send_draft`` and ``delete_draft`` 60 for the draft's read, that of
+``update_label`` and ``delete_label`` 1 for the label's, that of ``modify_message``,
+``trash_message`` and ``untrash_message`` 20 for the message's, a modify's 1 more for the
+labels, and that of a composing task 1 for the profile.
 """
 
 from collections.abc import Sequence
@@ -83,7 +92,7 @@ from pydantic import ValidationError
 from xippios.core import Result, sync
 
 from xippios.google.mail import api
-from xippios.google.mail._client import client_for, refused
+from xippios.google.mail._client import client_for, refused, refused_after
 from xippios.google.mail._compose import (
     PREVIEW_LINES,
     REPLY_HEADERS,
@@ -104,9 +113,11 @@ from xippios.google.mail.api.drafts_delete import ENDPOINT as DRAFTS_DELETE
 from xippios.google.mail.api.drafts_get import ENDPOINT as DRAFTS_GET
 from xippios.google.mail.api.drafts_send import ENDPOINT as DRAFTS_SEND
 from xippios.google.mail.api.drafts_update import ENDPOINT as DRAFTS_UPDATE
+from xippios.google.mail.api.get_profile import ENDPOINT as GET_PROFILE
 from xippios.google.mail.api.labels_create import ENDPOINT as LABELS_CREATE
 from xippios.google.mail.api.labels_delete import ENDPOINT as LABELS_DELETE
 from xippios.google.mail.api.labels_get import ENDPOINT as LABELS_GET
+from xippios.google.mail.api.labels_list import ENDPOINT as LABELS_LIST
 from xippios.google.mail.api.labels_patch import ENDPOINT as LABELS_PATCH
 from xippios.google.mail.api.messages_get import ENDPOINT as MESSAGES_GET
 from xippios.google.mail.api.messages_modify import ENDPOINT as MESSAGES_MODIFY
@@ -128,6 +139,7 @@ from xippios.google.mail.models import (
     Message,
     MessageListVisibility,
     OutgoingAttachment,
+    SearchRow,
 )
 from xippios.google.mail.tasks import (
     DRAFT_ID,
@@ -137,6 +149,9 @@ from xippios.google.mail.tasks import (
     _meta,
     _read_draft,
     _read_label,
+    _read_labels,
+    _read_profile,
+    _read_row,
 )
 
 __all__ = [
@@ -324,15 +339,21 @@ def _compose_preview(
     message: EmailMessage,
     given: _Given,
     reply: Reply | None,
+    sender: str,
     *,
     read_first: Sequence[str] = (),
 ) -> ComposePreview:
-    """The preview of a composed message; ``reads`` names ``read_first``, then a reply's read."""
+    """The preview of a composed message from ``sender``.
+
+    ``reads`` names ``read_first``, then a reply's read, then the profile's, in the order the
+    preview read them.
+    """
     lines = given.text.splitlines()
     return ComposePreview(
         endpoint=endpoint,
         action=action,
-        reads=[*read_first, *([] if reply is None else [MESSAGES_GET])],
+        reads=[*read_first, *([] if reply is None else [MESSAGES_GET]), GET_PROFILE],
+        from_=sender,
         thread_id=None if reply is None else reply.thread_id,
         headers=preview_headers(message),
         body_lines=lines[:PREVIEW_LINES],
@@ -360,14 +381,14 @@ async def create_draft_async(
 
     The draft waits in the mailbox's Drafts until someone sends it from Gmail or
     ``google_mail_delete_draft`` deletes it by the ``id`` this tool returns. Gmail sets
-    From to the account's address. A reply (``in_reply_to_message_id``) joins the
-    original's conversation: the draft carries its ``threadId``, In-Reply-To and
-    References, and keeps its subject unless given another. Without ``confirm=true``
-    nothing is stored: the answer is a preview (``performed`` false) with the headers,
-    the body's first 10 lines and the attachments; call again with ``confirm=true``.
-    10 quota units. A reply reads the original first, 20 units more: its preview sends 1
-    request in 4 attempts, retries counted, and the confirmed call 2 in 5; the preview's
-    ``reads`` names that read, else it is empty. If the confirmed call fails,
+    From to the account's address. Without ``confirm=true`` nothing is stored: the answer
+    is a preview (``performed`` false) with the sender, the headers, the body's first 10
+    lines and the attachments; call again with ``confirm=true``. 10 quota units. The
+    preview reads the account's address, as ``google_mail_get_profile`` does, 1 unit, and
+    shows it as ``from_``; a reply reads the original first, 20 units more. The preview
+    sends 1 request in 4 attempts, retries counted, 2 in 8 for a reply, and the confirmed
+    call 1, 2 in 5 for a reply; the preview's ``reads`` names what it read. If the
+    confirmed call fails,
     ``google_mail_list_messages`` on the read server with ``label_ids=["DRAFT"]`` shows
     whether it was applied.
 
@@ -384,7 +405,9 @@ async def create_draft_async(
         bcc: Blind copy recipients, a list of addresses, e.g. ``["dave@example.com"]``.
         in_reply_to_message_id: The id of the message this answers, e.g.
             ``"19a0b0c0d0e0f001"``, from ``google_mail_search_messages`` or
-            ``google_mail_list_messages`` on the read server.
+            ``google_mail_list_messages`` on the read server. The reply joins the
+            original's conversation: the draft carries its ``threadId``, In-Reply-To and
+            References, and keeps its subject unless given another.
         html: An HTML version of the message, sent beside the plain text, e.g.
             ``"<p>Hi Alice,</p><p>see you on <b>Friday</b>.</p>"``; omitted, none.
         attachments: Files to attach, each an object of ``filename``, ``mime_type`` and
@@ -397,12 +420,16 @@ async def create_draft_async(
     message, reply, read_at = await _compose(account, given)
     sent = _sent(to, subject, cc, bcc, in_reply_to_message_id, given.files, reply)
     if confirm is not True:
+        profile, profile_at = await _read_profile(account)
         action = (
             f"store this message as a draft in the mailbox of account {account}; nothing is sent"
         )
-        preview = _compose_preview(DRAFTS_CREATE, action, message, given, reply)
+        preview = _compose_preview(
+            DRAFTS_CREATE, action, message, given, reply, profile.email_address
+        )
         return Result[DraftOutcome](
-            data=preview, meta=_meta(account, DRAFTS_CREATE, sent, retrieved_at=read_at)
+            data=preview,
+            meta=_meta(account, DRAFTS_CREATE, sent, retrieved_at=_oldest(read_at, profile_at)),
         )
     draft = await api.drafts_create(
         client_for(account), raw=encode_raw(message), thread_id=sent["threadId"]
@@ -480,15 +507,16 @@ async def send_message_async(
     r"""Send a message from an account to its To, Cc and Bcc recipients, 500 at most.
 
     Gmail sets From to the account's address and keeps the message in its Sent label; a
-    message sent cannot be called back. A reply (``in_reply_to_message_id``) joins the
-    original's conversation: the message carries its ``threadId``, In-Reply-To and
-    References, and keeps its subject unless given another. Without ``confirm=true``
-    nothing is sent: the answer is a preview (``performed`` false) with the headers, the
-    body's first 10 lines and the attachments; call again with ``confirm=true``. 100 quota
-    units. A reply reads the original first, 20 units more: its preview sends 1 request in
-    4 attempts, retries counted, and the confirmed call 2 in 5; the preview's ``reads`` names
-    that read, else it is empty. If the confirmed call fails, ``google_mail_search_messages``
-    on the read server with ``q="in:sent"`` shows whether it was applied.
+    message sent cannot be called back. Without ``confirm=true`` nothing is sent: the
+    answer is a preview (``performed`` false) with the sender, the headers, the body's
+    first 10 lines and the attachments; call again with ``confirm=true``. 100 quota units.
+    The preview reads the account's address, as ``google_mail_get_profile`` does, 1 unit,
+    and shows it as ``from_``; a reply reads the original first, 20 units more. The preview
+    sends 1 request in 4 attempts, retries counted, 2 in 8 for a reply, and the confirmed
+    call 1, 2 in 5 for a reply; the preview's ``reads`` names what it read. If the
+    confirmed call fails,
+    ``google_mail_search_messages`` on the read server with ``q="in:sent"`` shows whether it
+    was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -504,7 +532,9 @@ async def send_message_async(
             the others do not see them.
         in_reply_to_message_id: The id of the message this answers, e.g.
             ``"19a0b0c0d0e0f001"``, from ``google_mail_search_messages`` or
-            ``google_mail_list_messages`` on the read server.
+            ``google_mail_list_messages`` on the read server. The reply joins the
+            original's conversation: the message carries its ``threadId``, In-Reply-To and
+            References, and keeps its subject unless given another.
         html: An HTML version of the message, sent beside the plain text, e.g.
             ``"<p>Hi Alice,</p><p>see you on <b>Friday</b>.</p>"``; omitted, none.
         attachments: Files to attach, each an object of ``filename``, ``mime_type`` and
@@ -517,13 +547,17 @@ async def send_message_async(
     message, reply, read_at = await _compose(account, given)
     sent = _sent(to, subject, cc, bcc, in_reply_to_message_id, given.files, reply)
     if confirm is not True:
+        profile, profile_at = await _read_profile(account)
         action = (
             f"send this message from account {account} to its To, Cc and Bcc recipients; "
             "once sent it cannot be called back"
         )
-        preview = _compose_preview(MESSAGES_SEND, action, message, given, reply)
+        preview = _compose_preview(
+            MESSAGES_SEND, action, message, given, reply, profile.email_address
+        )
         return Result[SendOutcome](
-            data=preview, meta=_meta(account, MESSAGES_SEND, sent, retrieved_at=read_at)
+            data=preview,
+            meta=_meta(account, MESSAGES_SEND, sent, retrieved_at=_oldest(read_at, profile_at)),
         )
     answer = await api.messages_send(
         client_for(account), raw=encode_raw(message), thread_id=sent["threadId"]
@@ -552,17 +586,17 @@ async def update_draft_async(
 ) -> Result[DraftOutcome]:
     r"""Replace the message of a stored draft with a new message, sending nothing.
 
-    The draft keeps its ``id``, and Gmail sets From to the account's address. A reply
-    (``in_reply_to_message_id``) joins the original's conversation as for
-    ``google_mail_create_draft``. Without ``confirm=true`` nothing changes: the answer is a
-    preview (``performed`` false) with the new headers, the body's first 10 lines and the
-    attachments; call again with ``confirm=true`` to replace the draft's message. 15 quota
-    units. The preview reads the draft first, as ``google_mail_get_draft`` does, 60 units,
-    and refuses an id that names no draft; a reply reads the original too, 20 units more.
-    The preview sends 1 request in 4 attempts, retries counted, 2 in 8 for a reply, and the
-    confirmed call 1, 2 in 5 for a reply; the preview's ``reads`` names what it read. If the
-    confirmed call fails, ``google_mail_get_draft`` on the read server, by the draft's
-    ``id``, shows whether it was applied.
+    The draft keeps its ``id``, and Gmail sets From to the account's address. Without
+    ``confirm=true`` nothing changes: the answer is a
+    preview (``performed`` false) with the sender, the new headers, the body's first 10 lines
+    and the attachments; call again with ``confirm=true``. 15 quota units. The preview reads
+    the draft first, as ``google_mail_get_draft`` does, 60 units, and refuses an id that
+    names no draft, then the account's address, as ``google_mail_get_profile`` does, 1 unit,
+    and shows it as ``from_``; a reply reads the original too, 20 units more. The preview
+    sends 2 requests in 8 attempts, retries counted, 3 in 12 for a reply, and the confirmed
+    call 1, 2 in 5 for a reply; the preview's ``reads`` names what it read. If the confirmed
+    call fails, ``google_mail_get_draft`` on the read server, by the draft's ``id``, shows
+    whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -577,7 +611,8 @@ async def update_draft_async(
         cc: Copy recipients, a list of addresses, e.g. ``["carol@example.com"]``.
         bcc: Blind copy recipients, a list of addresses, e.g. ``["dave@example.com"]``.
         in_reply_to_message_id: The id of the message this answers, e.g.
-            ``"19a0b0c0d0e0f001"``, from ``google_mail_search_messages`` on the read server.
+            ``"19a0b0c0d0e0f001"``, from ``google_mail_search_messages`` on the read server;
+            the reply joins the original's conversation as for ``google_mail_create_draft``.
             For a reply draft, pass it again: without it, the new message leaves the
             original's conversation for a conversation of its own.
         html: An HTML version of the message, sent beside the plain text, e.g.
@@ -597,16 +632,23 @@ async def update_draft_async(
     message, reply, read_at = await _compose(account, given)
     sent = {"id": id, **_sent(to, subject, cc, bcc, in_reply_to_message_id, given.files, reply)}
     if confirm is not True:
+        profile, profile_at = await _read_profile(account)
         action = (
             f"replace the message of the draft {id} of account {account} with this message; "
             "nothing is sent"
         )
         preview = _compose_preview(
-            DRAFTS_UPDATE, action, message, given, reply, read_first=[DRAFTS_GET]
+            DRAFTS_UPDATE,
+            action,
+            message,
+            given,
+            reply,
+            profile.email_address,
+            read_first=[DRAFTS_GET],
         )
+        oldest = _oldest(draft_read_at, read_at, profile_at)
         return Result[DraftOutcome](
-            data=preview,
-            meta=_meta(account, DRAFTS_UPDATE, sent, retrieved_at=_oldest(draft_read_at, read_at)),
+            data=preview, meta=_meta(account, DRAFTS_UPDATE, sent, retrieved_at=oldest)
         )
     draft = await api.drafts_update(
         client_for(account), id, raw=encode_raw(message), thread_id=sent["threadId"]
@@ -677,6 +719,11 @@ async def send_draft_async(account: str, id: str, *, confirm: bool = False) -> R
 send_draft = sync(send_draft_async)
 
 
+def _message(row: SearchRow, id: str) -> str:
+    """``the message "<subject>" (<id>)``, how an action names the message the preview read."""
+    return f'the message "{row.subject}" ({id})' if row.subject else f"the message {id}"
+
+
 def _change(add: list[str], remove: list[str]) -> str:
     """``add the labels A to and remove the labels B from``, the parts that apply."""
     parts = []
@@ -698,12 +745,15 @@ async def modify_message_async(
     """Add labels to and remove labels from one message of an account's mailbox.
 
     Label ids are those ``google_mail_list_labels`` on the read server lists: system
-    labels such as ``STARRED``, ``UNREAD``, ``IMPORTANT`` or ``INBOX`` and the user's own
-    (``Label_1``); one label at least, at most 100 to add and 100 to remove. The answer
-    is the message with the labels it carries afterwards. Without ``confirm=true``
-    nothing changes: the answer is a preview (``performed`` false) naming the message
-    and the labels; call again with ``confirm=true`` to change them. The preview sends no
-    request, and its ``reads`` is empty. 5 quota units. If the confirmed call fails,
+    labels such as ``STARRED``, ``UNREAD`` or ``INBOX`` and the user's own (``Label_1``).
+    The answer is the message with the labels it carries afterwards. Without
+    ``confirm=true`` nothing changes: the answer is a preview (``performed`` false) with
+    the message and the labels; call again with ``confirm=true``. 5 quota units. The
+    preview reads the message first, as ``google_mail_search_messages`` shows one, 20
+    units, and refuses an id that names no message, then the labels, as
+    ``google_mail_list_labels`` does, 1 unit, and refuses a label id that no label has: it
+    sends 2 requests in 8 attempts, retries counted, and the confirmed call 1; the
+    preview's ``reads`` names both. If the confirmed call fails,
     ``google_mail_get_message`` on the read server, by the message's ``label_ids``, shows
     whether it was applied.
 
@@ -712,8 +762,11 @@ async def modify_message_async(
             ``google_mail_list_accounts`` on the read server lists them.
         id: The message's ``id``, e.g. ``"19a0b0c0d0e0f001"``, from
             ``google_mail_search_messages`` or ``google_mail_list_messages``.
-        add_label_ids: Label ids to add, e.g. ``["STARRED"]`` or ``["Label_1"]``.
-        remove_label_ids: Label ids to remove, e.g. ``["UNREAD"]``.
+        add_label_ids: Label ids to add, at most 100, e.g. ``["STARRED"]`` or
+            ``["Label_1"]``; this or ``remove_label_ids`` names one label at least.
+        remove_label_ids: Label ids to remove, at most 100, e.g. ``["UNREAD"]``;
+            ``["TRASH"]`` takes a message out of the trash, as
+            ``google_mail_untrash_message`` does.
         confirm: ``true`` changes the labels; ``false`` (the default) only previews it.
     """
     _check_id("id", id, MESSAGE_ID)
@@ -727,16 +780,31 @@ async def modify_message_async(
     client = client_for(account)
     sent = {"id": id, "addLabelIds": add or None, "removeLabelIds": remove or None}
     if confirm is not True:
+        row, read_at = await _read_row(account, id)
+        labels, labels_at = await _read_labels(account)
+        held = {label.id for label in labels}
+        for name, ids in (("add_label_ids", add), ("remove_label_ids", remove)):
+            lacking = [each for each in ids if each not in held]
+            if lacking:
+                raise refused_after(
+                    f"{name} holds {', '.join(lacking)}, which no label of account {account} "
+                    "has; list_labels (over MCP, the tool google_mail_list_labels) lists the "
+                    "label ids",
+                    "The message and the mailbox's labels were read, a messages.get of 20 "
+                    "quota units and a labels.list of 1, and nothing was changed.",
+                )
         preview = ActionPreview(
             endpoint=MESSAGES_MODIFY,
-            action=f"{_change(add, remove)} the message {id} of account {account}",
+            action=f"{_change(add, remove)} {_message(row, id)} of account {account}",
             id=id,
-            reads=[],
+            reads=[MESSAGES_GET, LABELS_LIST],
+            message=row,
             add_label_ids=add,
             remove_label_ids=remove,
         )
+        oldest = _oldest(read_at, labels_at)
         return Result[ChangeOutcome](
-            data=preview, meta=_meta(account, MESSAGES_MODIFY, sent, retrieved_at=None)
+            data=preview, meta=_meta(account, MESSAGES_MODIFY, sent, retrieved_at=oldest)
         )
     answer = await api.messages_modify(client, id, add_label_ids=add, remove_label_ids=remove)
     return Result[ChangeOutcome](
@@ -754,11 +822,13 @@ async def trash_message_async(
 
     The answer is the message with the labels it carries afterwards, ``TRASH`` among
     them; ``google_mail_untrash_message`` takes it out again. Without ``confirm=true``
-    nothing moves: the answer is a preview (``performed`` false) naming the message; call
-    again with ``confirm=true`` to trash it. The preview sends no request, and its
-    ``reads`` is empty. 20 quota units. If the confirmed call fails,
-    ``google_mail_get_message`` on the read server, by the message's ``label_ids``, shows
-    whether it was applied.
+    nothing moves: the answer is a preview (``performed`` false) with the message, its
+    sender, subject and labels; call again with ``confirm=true`` to trash it. 20 quota
+    units. The preview reads the message first, as ``google_mail_search_messages`` shows
+    one, 20 units, and refuses an id that names no message: it sends 1 request in 4
+    attempts, retries counted, and the confirmed call 1; the preview's ``reads`` names that
+    read. If the confirmed call fails, ``google_mail_get_message`` on the read server, by the
+    message's ``label_ids``, shows whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -771,14 +841,16 @@ async def trash_message_async(
     client = client_for(account)
     sent = {"id": id}
     if confirm is not True:
+        row, read_at = await _read_row(account, id)
         preview = ActionPreview(
             endpoint=MESSAGES_TRASH,
-            action=f"move the message {id} of account {account} to the trash",
+            action=f"move {_message(row, id)} of account {account} to the trash",
             id=id,
-            reads=[],
+            reads=[MESSAGES_GET],
+            message=row,
         )
         return Result[ChangeOutcome](
-            data=preview, meta=_meta(account, MESSAGES_TRASH, sent, retrieved_at=None)
+            data=preview, meta=_meta(account, MESSAGES_TRASH, sent, retrieved_at=read_at)
         )
     answer = await api.messages_trash(client, id)
     return Result[ChangeOutcome](
@@ -796,10 +868,13 @@ async def untrash_message_async(
 
     The answer is the message with the labels it carries afterwards, ``TRASH`` no longer
     among them. Without ``confirm=true`` nothing moves: the answer is a preview
-    (``performed`` false) naming the message; call again with ``confirm=true`` to restore
-    it. The preview sends no request, and its ``reads`` is empty. 5 quota units. If the
-    confirmed call fails, ``google_mail_get_message`` on the read server, by the message's
-    ``label_ids``, shows whether it was applied.
+    (``performed`` false) with the message, its sender, subject and labels; call again with
+    ``confirm=true`` to restore it. 5 quota units. The preview reads the message first, as
+    ``google_mail_search_messages`` shows one, 20 units, and refuses an id that names no
+    message: it sends 1 request in 4 attempts, retries counted, and the confirmed call 1; the
+    preview's ``reads`` names that read. If the confirmed call fails,
+    ``google_mail_get_message`` on the read server, by the message's ``label_ids``, shows
+    whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -813,14 +888,16 @@ async def untrash_message_async(
     client = client_for(account)
     sent = {"id": id}
     if confirm is not True:
+        row, read_at = await _read_row(account, id)
         preview = ActionPreview(
             endpoint=MESSAGES_UNTRASH,
-            action=f"take the message {id} of account {account} out of the trash",
+            action=f"take {_message(row, id)} of account {account} out of the trash",
             id=id,
-            reads=[],
+            reads=[MESSAGES_GET],
+            message=row,
         )
         return Result[ChangeOutcome](
-            data=preview, meta=_meta(account, MESSAGES_UNTRASH, sent, retrieved_at=None)
+            data=preview, meta=_meta(account, MESSAGES_UNTRASH, sent, retrieved_at=read_at)
         )
     answer = await api.messages_untrash(client, id)
     return Result[ChangeOutcome](
