@@ -24,9 +24,10 @@ src/xippios/google/mail/
 src/xippios/google/mail/api/
   <operation>.py   one module per operation, named by its method id minus the shared
                    gmail.users. (conventions §2): the reads get_profile, labels_list,
-                   messages_list, messages_get, threads_get and messages_attachments_get,
-                   the last behind no task, and the writes drafts_create, drafts_delete,
-                   messages_send, messages_modify and messages_trash
+                   messages_list, messages_get, threads_get, drafts_list, drafts_get and
+                   messages_attachments_get, the last behind no task, and the writes
+                   drafts_create, drafts_update, drafts_send, drafts_delete, messages_send,
+                   messages_modify and messages_trash
 scripts/
   record_fixture.py  records one exchange of the demo account, sent once by core's send_once,
                      or every exchange of a task run for demo, a read's 400 or 404 among them
@@ -52,6 +53,8 @@ tests/
                    bound, its pages, the cap of a long page and its default page against the
                    discovery document, the thread's slice, its end and its cut note, and the
                    decoder's rules on messages built in memory
+  test_tasks_drafts.py  the draft tasks: what each sends, the previews that read the draft
+                   first and refuse an unknown id, the replays and MCP calls
   test_tasks_write.py  the write tasks: previews that send nothing, the refusals before
                    any request, those of an id for the read tasks too, the composer, replays
                    and MCP calls of the confirmed tools, the write server (core's

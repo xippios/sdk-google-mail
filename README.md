@@ -9,19 +9,16 @@ retrieved_at, request).
 ## Scope
 
 Gmail's discovery document (`docs/upstream/discovery.json`) gives each method an id, and the
-names here are what stands in it after `gmail.users.`. The package wraps 11 of the 79 methods:
-six that read, `getProfile`, `labels.list`, `messages.list`, `messages.get`,
-`messages.attachments.get` and `threads.get`, and five that write, `drafts.create`,
-`drafts.delete`, `messages.send`, `messages.modify` and `messages.trash`. The table under Status
-below gives the task of each but `messages.attachments.get`, a wrapper of
-`xippios.google.mail.api` that has no task yet
+names here are what stands in it after `gmail.users.`. The package wraps 15 of the 79 methods:
+eight that read, `getProfile`, `labels.list`, `messages.list`, `messages.get`,
+`messages.attachments.get`, `threads.get`, `drafts.list` and `drafts.get`, and seven that
+write, `drafts.create`, `drafts.update`, `drafts.send`, `drafts.delete`, `messages.send`,
+`messages.modify` and `messages.trash`. The table under Status below gives the task of each
+but `messages.attachments.get`, a wrapper of `xippios.google.mail.api` that has no task yet
 (https://github.com/xippios/sdk-google-mail/issues/7).
 
 The package leaves out these methods:
 
-- of the drafts, to read them, `drafts.get` and `drafts.list`
-  (https://github.com/xippios/sdk-google-mail/issues/7), and to change and send one,
-  `drafts.update` and `drafts.send` (https://github.com/xippios/sdk-google-mail/issues/21);
 - of the labels, `labels.get`, `labels.create`, `labels.update`, `labels.patch` and
   `labels.delete` (https://github.com/xippios/sdk-google-mail/issues/22);
 - of the messages, `messages.untrash` (https://github.com/xippios/sdk-google-mail/issues/24),
@@ -201,15 +198,18 @@ a loopback `--host` over `--http` unless `--allow-remote` is passed:
 Its refresh tokens come from `xippios-google-mail-auth --scopes write`; a deployment that
 only reads keeps the default `read` grant, which cannot change a mailbox.
 
-Five write tools store a draft (`google_mail_create_draft`), delete one
+Seven write tools store a draft (`google_mail_create_draft`), replace its message
+(`google_mail_update_draft`), send it (`google_mail_send_draft`), delete it
 (`google_mail_delete_draft`), send a message (`google_mail_send_message`), change a
 message's labels (`google_mail_modify_message`) and move a message to the trash
 (`google_mail_trash_message`). Every one returns a preview and changes nothing unless it
 is called with `confirm=true`: a message's preview shows its To, Cc, Bcc, Subject,
 In-Reply-To and References and the body's first 10 lines, the others name the draft or
-the message and the labels, and `reads` names what the preview read. Confirmed, a tool sends
-its write once and returns Gmail's answer: the draft, or the
-message with its labels; `google_mail_delete_draft`, which Gmail answers without a body,
+the message and the labels, and `reads` names what the preview read. The three tools that
+take a draft's `id` read the draft first, as `google_mail_get_draft` does, and refuse an id
+that names no draft before any write; the read server's `google_mail_list_drafts` lists the
+drafts' ids. Confirmed, a tool sends its write once and returns Gmail's answer: the draft,
+or the message with its labels; `google_mail_delete_draft`, which Gmail answers without a body,
 returns the package's acknowledgement, `{"performed": true, "id": "<the draft's id>"}`.
 A message is plain text in UTF-8, and Gmail sets From to the
 account's address; a reply (`in_reply_to_message_id`) joins the original's conversation
@@ -233,8 +233,12 @@ exactly tasks.__all__ and tasks_write.__all__. -->
 | `users.messages.list`, then `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=metadata`) per id | `search_messages(account, q, *, label_ids=None, max_results=20, page_token=None, include_spam_trash=False)` | `google_mail_search_messages` | available; one page: From, To, Cc, Subject, Date, labels, time, size and snippet per message, and `next_page_token`; `max_results` from 1 to 23 (5 quota units for the list, 20 a message) |
 | `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=full`) | `get_message(account, id, *, include_html=False)` | `google_mail_get_message` | available; the decoded view: thirteen headers, the plain text, the HTML on request, the attachments' metadata (no content) |
 | `GET gmail/v1/users/{userId}/threads/{id}` (`users.threads.get`, `format=full`) | `get_thread(account, id, *, start=0, limit=None)` | `google_mail_get_thread` | available; each message's decoded view, text only; `start` and `limit` read a long thread in parts, a `start` past its end refused |
+| `GET gmail/v1/users/{userId}/drafts` (`users.drafts.list`) | `list_drafts(account, *, q=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_drafts` | available; ids only, one page, and `next_page_token`; `q` in Gmail's search syntax, verbatim |
+| `GET gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.get`, `format=full`) | `get_draft(account, id)` | `google_mail_get_draft` | available; the draft's id and its message's decoded view, text only |
 | `POST gmail/v1/users/{userId}/drafts` (`users.drafts.create`) | `create_draft(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, confirm=False)` | `google_mail_create_draft` (write server) | available; a preview unless `confirm=True`; a reply reads the original's headers (`users.messages.get`, `format=metadata`) |
-| `DELETE gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.delete`) | `delete_draft(account, id, *, confirm=False)` | `google_mail_delete_draft` (write server) | available; a preview unless `confirm=True`; deleted permanently, not trashed |
+| `PUT gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.update`) | `update_draft(account, id, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, confirm=False)` | `google_mail_update_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and refuses an unknown id; a reply reads the original's headers |
+| `POST gmail/v1/users/{userId}/drafts/send` (`users.drafts.send`) | `send_draft(account, id, *, confirm=False)` | `google_mail_send_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`), shows its headers and first lines and refuses an unknown id |
+| `DELETE gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.delete`) | `delete_draft(account, id, *, confirm=False)` | `google_mail_delete_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and refuses an unknown id; deleted permanently, not trashed |
 | `POST gmail/v1/users/{userId}/messages/send` (`users.messages.send`) | `send_message(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, confirm=False)` | `google_mail_send_message` (write server) | available; a preview unless `confirm=True`; plain text in UTF-8, From set by Gmail |
 | `POST gmail/v1/users/{userId}/messages/{id}/modify` (`users.messages.modify`) | `modify_message(account, id, *, add_label_ids=None, remove_label_ids=None, confirm=False)` | `google_mail_modify_message` (write server) | available; a preview unless `confirm=True`; label ids only, 100 each at most |
 | `POST gmail/v1/users/{userId}/messages/{id}/trash` (`users.messages.trash`) | `trash_message(account, id, *, confirm=False)` | `google_mail_trash_message` (write server) | available; a preview unless `confirm=True` |

@@ -6,15 +6,19 @@ module and its function carry the operation's id in the discovery document minus
 prefix every method shares, ``gmail.users.``, in snake case (conventions §2):
 ``gmail.users.messages.attachments.get`` is ``messages_attachments_get``.
 
-The six wrappers that read return core's ``Answer``: ``payload`` the model, ``retrieved_at``
-the time that the task's ``meta`` states (conventions §4). The five that write,
-``drafts_create``, ``drafts_delete``, ``messages_send``, ``messages_modify`` and
-``messages_trash``, serve ``tasks_write`` only and return what upstream answers, parsed, for
-core's ``post_json`` gives no time.
+The eight wrappers that read return core's ``Answer``: ``payload`` the model, ``retrieved_at``
+the time that the task's ``meta`` states (conventions §4). The seven that write,
+``drafts_create``, ``drafts_update``, ``drafts_send``, ``drafts_delete``, ``messages_send``,
+``messages_modify`` and ``messages_trash``, serve ``tasks_write`` only and return what
+upstream answers, parsed, for core's ``post_json`` gives no time.
 """
 
 from xippios.google.mail.api.drafts_create import drafts_create
 from xippios.google.mail.api.drafts_delete import drafts_delete
+from xippios.google.mail.api.drafts_get import drafts_get
+from xippios.google.mail.api.drafts_list import drafts_list
+from xippios.google.mail.api.drafts_send import drafts_send
+from xippios.google.mail.api.drafts_update import drafts_update
 from xippios.google.mail.api.get_profile import get_profile
 from xippios.google.mail.api.labels_list import labels_list
 from xippios.google.mail.api.messages_attachments_get import messages_attachments_get
@@ -28,6 +32,10 @@ from xippios.google.mail.api.threads_get import threads_get
 __all__ = [
     "drafts_create",
     "drafts_delete",
+    "drafts_get",
+    "drafts_list",
+    "drafts_send",
+    "drafts_update",
     "get_profile",
     "labels_list",
     "messages_attachments_get",

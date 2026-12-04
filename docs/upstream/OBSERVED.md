@@ -14,7 +14,8 @@ the token endpoint, by its method and address, and the sample, a recording under
 no answer is said in words. The notes were written on 2026-12-02 from the recordings that the
 repository holds (https://github.com/xippios/sdk-google-mail/issues/35), and no request was
 sent to write them. Those of 2026-12-04 come from the recordings of that day, whose requests
-were sent to settle them (https://github.com/xippios/sdk-google-mail/issues/96).
+were sent to settle them (https://github.com/xippios/sdk-google-mail/issues/96,
+https://github.com/xippios/sdk-google-mail/issues/21).
 
 ## Refusals
 
@@ -103,12 +104,39 @@ Probe: 2026-10-29, `POST https://oauth2.googleapis.com/token` with the `grant_ty
 ### Gmail sets the From, Date and Message-ID that a sent message leaves out
 
 `discovery.json` asks for a message as RFC 2822 text in `raw` and says of no header that Gmail
-adds it. The package writes none of the three, and a message that it sent has them. The
-recording shows the Message-ID, which Gmail names `Message-Id`. From and Date are seen when the
-live suite sends a message and reads it back, which it asserts in each run
-(`tests/test_live.py`); no answer of it was kept.
+adds it. The package writes none of the three, and a message that it sent has them, which
+Gmail names `From`, `Date` and `Message-Id`; so does a draft that it stored, before any send.
+The recording of 2026-10-29 shows the Message-ID alone, and those of 2026-12-04 show all three:
+the draft read whole, and the two messages of the thread, each a draft that `drafts.send` sent.
 
 Probe: 2026-10-29, `gmail.users.messages.get` with `format=metadata` on a message that the
 recorder had sent through `send_message` just before, the exchange that
 https://github.com/xippios/sdk-google-mail/blob/v0.2.0/tests/fixtures/send_message/ok.json
-holds; sample `tests/fixtures/create_draft/reply.json`.
+holds; sample `tests/fixtures/create_draft/reply.json`. 2026-12-04, `gmail.users.drafts.get`
+and `gmail.users.threads.get` with `format=full`; samples `tests/fixtures/get_draft/ok.json`
+and `tests/fixtures/get_thread/two.json`.
+
+## Drafts
+
+### `drafts.update` gives the draft's message a new id
+
+`discovery.json` says that `drafts.update` "Replaces a draft's content." and names the draft by
+its `id`, but not what becomes of its message's. Gmail's answer kept the draft's `id` and
+gave its `message` a new `id`. The draft had been stored outside any thread, and its
+`threadId` changed with the message's, to the new message's `id`.
+
+Probe: 2026-12-04, `gmail.users.drafts.update` on a draft that `gmail.users.drafts.create`
+had stored just before; samples `tests/fixtures/create_draft/source.json` and
+`tests/fixtures/update_draft/ok.json`.
+
+### `drafts.send` answers the sent message under an id of its own
+
+`discovery.json` says that `drafts.send` "Sends the specified, existing draft to the recipients
+in the To, Cc, and Bcc headers." and answers a `Message`. Its `id` was not that of the draft's
+message: Gmail gave the sent message a new one, in the thread of the draft's message. A reply
+draft, stored in the thread of the message that it answers, was sent into that thread too.
+
+Probe: 2026-12-04, `gmail.users.drafts.send` on the draft that `gmail.users.drafts.update`
+had changed, and on a reply draft in its thread; samples `tests/fixtures/update_draft/ok.json`,
+`tests/fixtures/send_draft/ok.json`, `tests/fixtures/create_draft/thread_2.json` and
+`tests/fixtures/send_draft/reply.json`.

@@ -1,8 +1,9 @@
 """Live smoke tests, skipped unless XIPPIOS_LIVE_TESTS=1 (conventions §10).
 
-One test per read task, and the five write tasks in two sequences, so every task is called
-once at least; the reads pass ``page_token`` (the inbox's next page, where Gmail names one),
-``include_html``, ``start`` and ``limit``. After a run, xippios-core's testing plugin
+One test per read task but the draft reads, and the seven write tasks with ``get_draft`` and
+``list_drafts`` in two sequences, so every task is called once at least; the reads pass
+``page_token`` (the inbox's next page, where Gmail names one), ``include_html``, ``start``
+and ``limit``. After a run, xippios-core's testing plugin
 prints the requests they sent in one line, ``requests sent by the live run: <n>``: in the log
 of ``live.yml``, that line is the count a release cites (``/release-prep``), so this header
 states none.
@@ -22,15 +23,15 @@ sequences under the write safety rule (``CLAUDE.md``, Gmail specifics): demo wri
 itself only, its own address read from ``users.getProfile`` at runtime (``own_address``),
 never written down; ``self_addressed`` refuses, before any write, a To, Cc or Bcc other
 than that address or a Subject without ``MARK``, ``xippios-live``. Each sequence sweeps
-first: the marked messages an earlier run left outside the trash are trashed, drafts
-aside (``sweep``; a leftover draft is not reachable by its draft id without
-``drafts.list``, which the package does not wrap,
-https://github.com/xippios/sdk-google-mail/issues/7). Then it creates, reads back with
-``get_message`` and deletes the draft or trashes the message through the task, and in a
-``finally`` through the wrapper should an assertion fail first. The draft sequence
-previews, creates, reads back and deletes one draft; the message sequence sends one
-message, reads it back, previews a reply to it (the original's metadata read), stars and
-unstars it with two modifies and trashes it.
+first: the marked messages an earlier run left outside the trash are trashed, and the
+marked drafts it left are deleted (``sweep``). Then it writes, reads back, and deletes the
+draft or trashes the messages through the task, and in a ``finally`` through the wrapper
+should an assertion fail first. The draft sequence previews and creates one draft, reads
+it back with ``get_draft``, finds it with ``list_drafts``, previews and confirms an update,
+and previews and confirms its deletion; the message sequence sends one message and reads it
+back with ``get_message``, previews and creates a reply draft to it, previews and sends that
+draft, reads the reply as the thread's second message with ``start`` and ``limit``, stars
+and unstars the first message with two modifies and trashes both.
 """
 
 from datetime import timedelta
@@ -44,11 +45,14 @@ from xippios.google.mail import api, tasks, tasks_write
 from xippios.google.mail._client import client_for
 from xippios.google.mail._decode import HEADERS, header_value
 from xippios.google.mail.models import (
+    ActionPreview,
     ComposePreview,
+    DecodedDraft,
     DecodedMessage,
     Draft,
     DraftDeleted,
     Label,
+    ListDraftsResponse,
     ListMessagesResponse,
     Message,
     Profile,
@@ -60,6 +64,9 @@ KEPT = {name.lower() for name in HEADERS}
 MARK = "xippios-live"
 """The marker in the Subject of every message a live test writes, and the sweep's query."""
 BODY = "Written by the xippios-google-mail live tests, to this mailbox itself."
+CHANGED = "Changed by the xippios-google-mail live tests."
+SWEPT_DRAFTS = 10
+"""The most marked drafts one sweep deletes; the next sweep takes the rest."""
 
 pytestmark = pytest.mark.live
 
@@ -233,11 +240,13 @@ def own_address(demo_account: str) -> str:
 
 
 def sweep(account: str) -> int:
-    """Trash the marked messages earlier runs left, drafts aside; how many it trashed.
+    """Trash the marked messages and delete the marked drafts earlier runs left; how many.
 
-    One search finds at most ``SEARCH_MAX_RESULTS`` of them, and the next sweep the rest.
-    ``search_messages`` leaves the trash and spam out, and a found message is trashed
-    only when its Subject carries ``MARK``: the search's words are no proof.
+    One search finds at most ``SEARCH_MAX_RESULTS`` messages and one page of ``list_drafts``
+    at most ``SWEPT_DRAFTS`` drafts, and the next sweep the rest. ``search_messages`` leaves
+    the trash and spam out. A found message is trashed, and a found draft deleted, only when
+    its Subject carries ``MARK``, which a draft shows in one ``drafts.get`` with
+    ``format=metadata`` (20 units): the query's words are no proof.
     """
     found = tasks.search_messages(
         account, f'subject:"{MARK}" -in:drafts', max_results=tasks.SEARCH_MAX_RESULTS
@@ -246,7 +255,18 @@ def sweep(account: str) -> int:
     left = [row.id for row in found if MARK in (row.subject or "")]
     for message_id in left:
         trash(client_for(account), message_id)
-    return len(left)
+    drafts = tasks.list_drafts(account, q=f'subject:"{MARK}"', max_results=SWEPT_DRAFTS)
+    read, delete = sync(api.drafts_get), sync(api.drafts_delete)
+    marked = []
+    for stored in drafts.data.drafts:
+        message = read(client_for(account), stored.id, format="metadata").payload.message
+        payload = message.payload if message is not None else None
+        subject = header_value(payload.headers, "Subject") if payload is not None else None
+        if MARK in (subject or ""):
+            marked.append(stored.id)
+    for draft_id in marked:
+        delete(client_for(account), draft_id)
+    return len(left) + len(marked)
 
 
 def subject_of(view: DecodedMessage) -> str | None:
@@ -271,15 +291,38 @@ def test_a_draft_to_demo_itself_is_created_read_back_and_deleted(
         message = as_kind(draft.message, Message, "the draft's message")
         labels = message.label_ids
         assert "DRAFT" in labels
-        view = as_kind(
-            tasks.get_message(demo_account, message.id).data, DecodedMessage, "the read-back"
+        stored = as_kind(
+            tasks.get_draft(demo_account, draft.id).data, DecodedDraft, "the read-back"
         )
-        got_subject = subject_of(view)
+        same_draft = stored.id == draft.id and stored.message.id == message.id
+        assert same_draft, "the read-back is the draft created"
+        got_subject = subject_of(stored.message)
         assert got_subject == subject
-        to_self = own_address.lower() in (header_value(view.headers, "To") or "").lower()
+        to_self = own_address.lower() in (header_value(stored.message.headers, "To") or "").lower()
         assert to_self, "the draft is addressed to demo itself"
-        got_text = (view.text or "").strip()
+        got_text = (stored.message.text or "").strip()
         assert got_text == BODY
+        listed = tasks.list_drafts(demo_account, q=f'subject:"{subject}"', max_results=10)
+        page = as_kind(listed.data, ListDraftsResponse, "the list")
+        found = draft.id in [each.id for each in page.drafts]
+        assert found, "the list holds the draft created"
+        changed_subject = f"{MARK} draft changed"
+        self_addressed(own_address, to=to, subject=changed_subject)
+        previewed = tasks_write.update_draft(
+            demo_account, draft.id, to=to, subject=changed_subject, body=CHANGED
+        ).data
+        update_reads = as_kind(previewed, ComposePreview, "the update's preview").reads
+        assert update_reads == ["gmail.users.drafts.get"]
+        self_addressed(own_address, to=to, subject=changed_subject)
+        updated = tasks_write.update_draft(
+            demo_account, draft.id, to=to, subject=changed_subject, body=CHANGED, confirm=True
+        ).data
+        kept_id = as_kind(updated, Draft, "the update's answer").id == draft.id
+        assert kept_id, "the draft keeps its id"
+        deletion = tasks_write.delete_draft(demo_account, draft.id).data
+        shown = {h.name: h.value for h in as_kind(deletion, ActionPreview, "the preview").headers}
+        shown_subject = shown.get("Subject")
+        assert shown_subject == changed_subject, "the deletion's preview shows the update"
         acknowledgement = tasks_write.delete_draft(demo_account, draft.id, confirm=True).data
         acknowledged = acknowledgement == DraftDeleted(id=draft.id)
         assert acknowledged, "the deletion is acknowledged with the draft's id"
@@ -300,6 +343,8 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
     ).data
     sent = as_kind(answer, Message, "the confirmed answer")
     trashed = False
+    reply_draft: str | None = None
+    reply_id: str | None = None
     try:
         labels = sent.label_ids
         assert "SENT" in labels
@@ -324,6 +369,44 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
         assert answers_it, "In-Reply-To names the sent message's Message-ID"
         same_thread = reply.thread_id == sent.thread_id
         assert same_thread, "the reply joins the sent message's thread"
+        self_addressed(own_address, to=to, subject=f"Re: {subject}")
+        stored = tasks_write.create_draft(
+            demo_account, to=to, subject="", body=BODY, in_reply_to_message_id=sent.id, confirm=True
+        ).data
+        draft_id = as_kind(stored, Draft, "the reply draft").id
+        reply_draft = draft_id
+        sending = as_kind(
+            tasks_write.send_draft(demo_account, draft_id).data, ComposePreview, "the preview"
+        )
+        send_reads = sending.reads
+        assert send_reads == ["gmail.users.drafts.get"]
+        to_self = all(
+            own_address.lower() == address.lower()
+            for header in sending.headers
+            if header.name in ("To", "Cc", "Bcc")
+            for _, address in getaddresses([header.value])
+        )
+        assert to_self, "the stored draft is addressed to demo itself"
+        delivered = tasks_write.send_draft(demo_account, draft_id, confirm=True).data
+        reply_draft = None
+        reply_id = as_kind(delivered, Message, "the send's answer").id
+        thread_id = as_kind(sent.thread_id, str, "the sent message's thread id")
+        second = tasks.get_thread(demo_account, thread_id, start=1, limit=1)
+        views = second.data
+        count = len(views)
+        assert count == 1, "the thread holds two messages, and limit shows the second"
+        is_reply = views[0].id == reply_id
+        assert is_reply, "the thread's second message is the reply sent"
+        replies = header_value(views[0].headers, "In-Reply-To") == header_value(
+            view.headers, "Message-ID"
+        )
+        assert replies, "the second message answers the first"
+        sliced = (second.meta.request["start"], second.meta.request["limit"])
+        assert sliced == (1, 1)
+        reply_moved = tasks_write.trash_message(demo_account, reply_id, confirm=True).data
+        reply_labels = as_kind(reply_moved, Message, "the reply's trash").label_ids
+        assert "TRASH" in reply_labels
+        reply_id = None
         starred = tasks_write.modify_message(
             demo_account, sent.id, add_label_ids=["STARRED"], confirm=True
         ).data
@@ -339,5 +422,8 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
         assert "TRASH" in trashed_labels
         trashed = True
     finally:
-        if not trashed:
-            sync(api.messages_trash)(client_for(demo_account), sent.id)
+        if reply_draft is not None:
+            sync(api.drafts_delete)(client_for(demo_account), reply_draft)
+        for message_id in (reply_id, None if trashed else sent.id):
+            if message_id is not None:
+                sync(api.messages_trash)(client_for(demo_account), message_id)

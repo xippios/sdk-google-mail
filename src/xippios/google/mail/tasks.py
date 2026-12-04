@@ -22,27 +22,32 @@ stays ``None`` (sdk-core ADR-0034). ``meta.notes`` stays empty: a list's next pa
 
 The message tasks return projections (conventions §3): ``get_message`` and
 ``get_thread`` the decoded view of sdk-core ADR-0025 (``_decode.decode_message``), whose faithful
-MIME tree stays on the wrapper's ``Message``, and ``search_messages`` a ``SearchPage`` of one
-``SearchRow`` per message.
+MIME tree stays on the wrapper's ``Message``, ``get_draft`` a ``DecodedDraft``, the draft's id
+beside that view of its message, and ``search_messages`` a ``SearchPage`` of one ``SearchRow``
+per message. ``list_drafts`` and ``list_messages`` return upstream's page as it comes.
 """
 
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from xippios.core import Result, ResultCap, ResultMeta, list_task, sync
+from xippios.core import Result, ResultCap, ResultMeta, ValidationError, list_task, sync
 
 from xippios.google.mail import api
 from xippios.google.mail._client import SOURCE, TENANTS, client_for, refused, refused_after
 from xippios.google.mail._decode import decode_message, header_value
+from xippios.google.mail.api.drafts_get import ENDPOINT as DRAFTS_GET
+from xippios.google.mail.api.drafts_list import ENDPOINT as DRAFTS_LIST
 from xippios.google.mail.api.get_profile import ENDPOINT as GET_PROFILE
 from xippios.google.mail.api.labels_list import ENDPOINT as LABELS_LIST
 from xippios.google.mail.api.messages_get import ENDPOINT as MESSAGES_GET
 from xippios.google.mail.api.messages_list import ENDPOINT as MESSAGES_LIST
 from xippios.google.mail.api.threads_get import ENDPOINT as THREADS_GET
 from xippios.google.mail.models import (
+    DecodedDraft,
     DecodedMessage,
     Label,
+    ListDraftsResponse,
     ListMessagesResponse,
     Profile,
     SearchPage,
@@ -50,10 +55,12 @@ from xippios.google.mail.models import (
 )
 
 __all__ = [
+    "get_draft",
     "get_message",
     "get_profile",
     "get_thread",
     "list_accounts",
+    "list_drafts",
     "list_labels",
     "list_messages",
     "search_messages",
@@ -73,6 +80,14 @@ MCP_CAPS: Mapping[str, ResultCap] = {
             "the preview is the first 64 KB of the result, so a long message's text or html "
             "is cut; call with include_html=False for the text alone, or read the message "
             "in a mail client; there is no start to resume with"
+        )
+    ),
+    # A draft is no list either: its message's text is cut as get_message's is, and the
+    # view holds no HTML to leave out.
+    "get_draft": ResultCap(
+        note=(
+            "the preview is the first 64 KB of the result, so a long draft's text is cut; "
+            "read the draft in a mail client; there is no start to resume with"
         )
     ),
     # A thread's messages can pass the default 64 KB; the note names the two parameters
@@ -157,7 +172,8 @@ def _meta(
 
 MESSAGE_ID = "a message's id, e.g. '19a0b0c0d0e0f001'"
 THREAD_ID = "a thread's id, e.g. '19a0b0c0d0e0f001'"
-"""What a refusal says of an ``id`` that names no message, and no thread (``_check_id``)."""
+DRAFT_ID = "a draft's id, e.g. 'r-1234567890123456789'"
+"""What a refusal says of an ``id`` that names no message, thread or draft (``_check_id``)."""
 
 
 def _check_id(name: str, value: object, what: str) -> str:
@@ -459,3 +475,98 @@ async def get_thread_async(
 
 
 get_thread = sync(get_thread_async)
+
+
+async def list_drafts_async(
+    account: str,
+    *,
+    q: str | None = None,
+    max_results: int | None = None,
+    page_token: str | None = None,
+    include_spam_trash: bool = False,
+) -> Result[ListDraftsResponse]:
+    """List the drafts of an account that match a query, one page at a time, by id.
+
+    Each item is a draft's ``id``, for ``google_mail_get_draft``, with its message's ``id``
+    and ``thread_id`` alone. It returns one page; pass ``page_token`` from
+    ``next_page_token`` for the next; no call collects every page.
+    ``result_size_estimate`` is upstream's estimate of the matches, not a count. One call,
+    five quota units.
+
+    Args:
+        account: A declared account's name, e.g. ``demo`` or ``work``;
+            ``google_mail_list_accounts`` lists them.
+        q: A query in Gmail's own search syntax, sent verbatim, e.g.
+            ``"subject:invoice"`` or ``"to:alice@example.com"``; omitted, every draft
+            matches.
+        max_results: Drafts per page, e.g. ``10``; upstream's default 100, at most 500.
+        page_token: The ``next_page_token`` of the previous page, for the next page.
+        include_spam_trash: ``True`` lists drafts in SPAM and TRASH too.
+    """
+    answer = await api.drafts_list(
+        client_for(account),
+        q=q,
+        max_results=max_results,
+        page_token=page_token,
+        include_spam_trash=include_spam_trash or None,
+    )
+    sent = {
+        "q": q,
+        "maxResults": max_results,
+        "pageToken": page_token,
+        "includeSpamTrash": include_spam_trash or None,
+    }
+    return Result(
+        data=answer.payload,
+        meta=_meta(account, DRAFTS_LIST, sent, retrieved_at=answer.retrieved_at),
+    )
+
+
+list_drafts = sync(list_drafts_async)
+
+
+async def _read_draft(account: str, id: str) -> tuple[DecodedDraft, datetime]:
+    """The draft ``id`` of ``account`` as ``get_draft`` shows it, and when it was read.
+
+    One ``drafts.get`` with ``format=full``, 60 quota units, which the previews of
+    ``update_draft``, ``send_draft`` and ``delete_draft`` send too, so a draft that does not
+    exist is refused there as here, by Gmail's answer (sdk-core ADR-0050, decision 2).
+
+    Raises:
+        ValidationError: Gmail answered a draft without its message.
+    """
+    answer = await api.drafts_get(client_for(account), id, format="full")
+    message = answer.payload.message
+    if message is None:
+        raise ValidationError(
+            f"{DRAFTS_GET} answered draft {id} without its message", raw=None, source=SOURCE
+        )
+    view = decode_message(message, endpoint=DRAFTS_GET)
+    return DecodedDraft(id=answer.payload.id, message=view), answer.retrieved_at
+
+
+async def get_draft_async(account: str, id: str) -> Result[DecodedDraft]:
+    """Read one draft of an account: its id and its message's headers, text and attachments.
+
+    ``id`` is the draft's own; ``message`` shows its message as ``google_mail_get_message``
+    does, its HTML version left out: the ids, the labels, ``DRAFT`` among them, From, To,
+    Cc, Bcc, Subject and the other headers as the draft gives them, ``text`` the plain text
+    (``None`` when it has none) and each attachment's file name, type and size, not its
+    content. One call, 60 quota units.
+
+    Args:
+        account: A declared account's name, e.g. ``demo`` or ``work``;
+            ``google_mail_list_accounts`` lists them.
+        id: The draft's ``id``, e.g. ``"r-1234567890123456789"``, from
+            ``google_mail_list_drafts``; not the id of the draft's message.
+
+    Raises:
+        InvalidRequestError: ``id`` is empty, ``.`` or ``..``, before any request.
+    """
+    _check_id("id", id, DRAFT_ID)
+    draft, read_at = await _read_draft(account, id)
+    sent = {"id": id, "format": "full"}
+    return Result(data=draft, meta=_meta(account, DRAFTS_GET, sent, retrieved_at=read_at))
+
+
+get_draft = sync(get_draft_async)

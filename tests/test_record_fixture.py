@@ -313,7 +313,11 @@ def test_a_task_s_arguments_are_typed_by_its_signature(recorder: ModuleType) -> 
         ("threads/abc?format=full", 120),
         ("threads/abc?format=minimal", 40),
         ("messages/abc/attachments/att-1", 20),
-        ("drafts", None),
+        ("drafts?q=subject%3Axippios-live", 5),
+        ("drafts/r-1", 60),
+        ("drafts/r-1?format=full", 60),
+        ("drafts/r-1?format=metadata", 20),
+        ("history", None),
     ],
 )
 def test_the_units_of_a_call_follow_the_quota_page(
@@ -860,6 +864,10 @@ def test_an_answer_s_raw_is_dropped_and_refused(recorder: ModuleType, raw: str) 
         ["modify_message", "ok", "id=m", "add_label_ids=STARRED", "confirm=yes"],
         ["delete_draft", "ok", "id=r-1", "account=work"],
         ["send_message", "ok", "subject=xippios-live", "body=b", "--garbage-bearer"],
+        ["update_draft", "ok", "id=r-1", "subject=xippios-live", "body=b", "to=x@example.org"],
+        ["update_draft", "ok", "id=r-1", "subject=no marker", "body=b", "confirm=true"],
+        ["send_draft", "ok", "confirm=true"],
+        ["send_draft", "ok", "id=r-1", "to=other@example.org", "confirm=true"],
     ],
 )
 def test_a_write_recording_refuses_before_any_request(
@@ -949,20 +957,167 @@ def test_a_composing_recording_is_written_and_keeps_nothing_of_the_message(
 def test_a_draft_is_deleted_and_recorded_by_its_id(
     recorder: ModuleType,
     replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """What cleans up after ``create_draft``: one request, answered without a body."""
+    """What cleans up after ``create_draft``: its subject read, then one request, answered
+    without a body.
+
+    NOT RECORDED: the draft's headers, ``made_up_draft``'s (conventions §10, kind 2).
+    """
     monkeypatch.setattr(recorder, "ROOT", tmp_path)
     monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
     token = replay_fixture("oauth2_token", "write")
     delete = replay_fixture("delete_draft", "ok")
     served = load_fixture(fixture_path(ROOT / "tests" / "fixtures", "delete_draft", "ok"))
     draft_id = served.request.url.rsplit("/", 1)[-1]
+    read = respx_mock.get(f"{GMAIL}/drafts/{draft_id}").respond(
+        200, json=made_up_draft("xippios-live draft", To=OWN)
+    )
     assert recorder.main(["delete_draft", "ok", f"id={draft_id}", "confirm=true"]) == 0
-    assert (token.call_count, delete.call_count) == (1, 1)
+    assert (token.call_count, read.call_count, delete.call_count) == (2, 1, 1)
     written = load_fixture(tmp_path / "fixtures" / "delete_draft" / "ok.json")
     assert (written.request, written.response) == (served.request, served.response)
+    assert [path.name for path in (tmp_path / "fixtures" / "delete_draft").iterdir()] == [
+        "ok.json"
+    ], "the check is not recorded"
+
+
+OWN = "demo.inbox@example.net"
+"""Demo's made-up address, as the profiles below answer it."""
+
+
+def made_up_draft(subject: str, **headers: str) -> dict[str, Any]:
+    """A draft as ``drafts.get`` answers it with ``format=metadata``: the discovery document's
+    ``Draft`` in the shape of ``create_draft/ok``'s answer, its message's Subject ``subject``
+    and the headers ``headers`` (``To=...``), made up (conventions §10, kind 2)."""
+    found = [{"name": "Subject", "value": subject}]
+    found += [{"name": name, "value": value} for name, value in headers.items()]
+    message = {"id": "m1", "threadId": "m1", "labelIds": ["DRAFT"], "payload": {"headers": found}}
+    return {"id": "r-1", "message": message}
+
+
+# NOT RECORDED: the answers to the writes, the discovery document's Draft and Message
+# and drafts.delete's empty answer, made up (conventions §10, kind 2).
+DRAFT_WRITES = [
+    (
+        "update_draft",
+        ["subject=xippios-live changed", "body=Marmalade"],
+        "PUT",
+        "drafts/r-1",
+        httpx.Response(200, json={"id": "r-1", "message": {"id": "m2", "threadId": "m2"}}),
+    ),
+    (
+        "send_draft",
+        [],
+        "POST",
+        "drafts/send",
+        httpx.Response(200, json={"id": "m1", "threadId": "m1", "labelIds": ["SENT"]}),
+    ),
+    ("delete_draft", [], "DELETE", "drafts/r-1", httpx.Response(204)),
+]
+"""Each write on a stored draft: its task, its own arguments beside ``id=r-1 confirm=true``,
+its request and Gmail's answer."""
+
+
+@pytest.mark.parametrize(("subject", "status"), [("Lunch", 1), ("xippios-live draft", 0)])
+@pytest.mark.parametrize(
+    ("task", "arguments", "method", "path", "answer"),
+    DRAFT_WRITES,
+    ids=[write[0] for write in DRAFT_WRITES],
+)
+def test_only_a_marked_draft_is_changed_sent_or_deleted(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    task: str,
+    arguments: list[str],
+    method: str,
+    path: str,
+    answer: httpx.Response,
+    subject: str,
+    status: int,
+) -> None:
+    """The draft's subject is read first (``format=metadata``, 20 units), and one without the
+    marker stops the write; a draft changed or sent is addressed to demo's own address.
+
+    NOT RECORDED: the draft, ``made_up_draft``'s, and the profile, the discovery document's
+    ``Profile`` with a made-up address (conventions §10, kind 2).
+    """
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "write")
+    counts = {"messagesTotal": 3, "threadsTotal": 3, "historyId": "1353"}
+    profile = respx_mock.get(f"{GMAIL}/profile").respond(200, json={"emailAddress": OWN, **counts})
+    read = respx_mock.get(f"{GMAIL}/drafts/r-1").respond(200, json=made_up_draft(subject, To=OWN))
+    write = respx_mock.route(method=method, url=f"{GMAIL}/{path}").mock(return_value=answer)
+    assert recorder.main([task, "ok", "id=r-1", *arguments, "confirm=true"]) == status
+    lines = capsys.readouterr().out.splitlines()
+    assert read.call_count == 1
+    assert httpx.URL(sent_urls(read)[0]).params.get("format") == "metadata"
+    assert lines[0] == "checked: GET the draft's headers (20 quota units)"
+    assert write.call_count == (1 if status == 0 else 0)
+    assert profile.call_count == (1 if status == 0 and task != "delete_draft" else 0)
+    assert (tmp_path / "fixtures" / task).exists() == (status == 0)
+    if status == 1:
+        assert lines[1:] == [
+            f"nothing written: {task} refused: the draft's subject carries no xippios-live"
+        ]
+    elif task == "update_draft":
+        raw = sent_bodies(write)[0]["message"]["raw"]
+        message = email.message_from_bytes(unb64url(raw), policy=email.policy.default)
+        assert (message["To"], message["Subject"]) == (OWN, "xippios-live changed")
+    elif task == "send_draft":
+        assert sent_bodies(write) == [{"id": "r-1"}]
+
+
+@pytest.mark.parametrize(
+    ("headers", "refusal"),
+    [
+        ({"To": "other@example.org"}, "the draft's to holds an address other than demo's own"),
+        ({"To": OWN, "Cc": "other@example.org"}, "the draft's cc holds an address other"),
+        ({"To": OWN, "Bcc": "Other <other@example.org>"}, "the draft's bcc holds an address"),
+        ({"To": f"{OWN}, other@example.org"}, "the draft's to holds an address other"),
+        ({}, "the draft's to names no address"),
+    ],
+    ids=["to", "cc", "bcc", "two", "none"],
+)
+def test_a_draft_is_sent_to_demo_s_own_address_alone(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    headers: dict[str, str],
+    refusal: str,
+) -> None:
+    """The draft's To, Cc and Bcc, read with its subject, are held to demo's own address, read
+    from the profile, before the send; the refusal names no address.
+
+    NOT RECORDED: the draft, ``made_up_draft``'s, and the profile, as above (conventions §10,
+    kind 2).
+    """
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "write")
+    counts = {"messagesTotal": 3, "threadsTotal": 3, "historyId": "1353"}
+    profile = respx_mock.get(f"{GMAIL}/profile").respond(200, json={"emailAddress": OWN, **counts})
+    respx_mock.get(f"{GMAIL}/drafts/r-1").respond(
+        200, json=made_up_draft("xippios-live draft", **headers)
+    )
+    send = respx_mock.post(f"{GMAIL}/drafts/send").respond(200, json={"id": "m1"})
+    assert recorder.main(["send_draft", "ok", "id=r-1", "confirm=true"]) == 1
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1].startswith(f"nothing written: send_draft refused: {refusal}")
+    assert "example.org" not in out
+    assert "demo.inbox" not in out
+    assert (profile.call_count, send.call_count) == (1, 0)
+    assert not (tmp_path / "fixtures").exists()
 
 
 @pytest.mark.parametrize(("subject", "status"), [("Lunch", 1), ("xippios-live send", 0)])
@@ -1029,8 +1184,6 @@ def test_only_a_marked_message_is_modified(
 # What the recorder says of a write it sent and did not record, and of a refused read ----
 
 
-OWN = "demo.inbox@example.net"
-"""Demo's made-up address, as the profile below answers it."""
 DRAFT = ["create_draft", "ok", "subject=xippios-live Quokka", "body=Marmalade on toast"]
 """A confirmed draft's command; its subject's and body's words stand in no output."""
 
@@ -1226,7 +1379,9 @@ def test_a_read_s_5xx_is_not_recorded(
         ("POST", "messages/send", 100),
         ("POST", "messages/m1/modify", 5),
         ("POST", "messages/m1/trash", 20),
-        ("GET", "drafts", None),
+        ("PUT", "drafts/r-1", 15),
+        ("POST", "drafts/send", 100),
+        ("PUT", "messages/m1", None),
         ("DELETE", "messages/m1", None),
     ],
 )
