@@ -29,9 +29,10 @@ src/xippios/google/mail/api/
                    messages_send, messages_modify and messages_trash
 scripts/
   record_fixture.py  records one exchange of the demo account, sent once by core's send_once,
-                     or every exchange of a task run for demo, a write task under the write
-                     safety rule; core's Scrub takes the credentials in their every form, then
-                     its own step the addresses, names, ids and tokens, inside core's frame
+                     or every exchange of a task run for demo, a read's 400 or 404 among them
+                     and a write task under the write safety rule, naming the id of a write it
+                     sent; core's Scrub takes the credentials in their every form, then its own
+                     step the addresses, names, ids, links and tokens, inside core's frame
 tests/
   fixtures/        recorded responses, never hand-written: <wrapper>/<case>.json, or
                    <task>/<case>.json for an exchange recorded through a task (conventions
