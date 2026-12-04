@@ -867,12 +867,13 @@ async def untrash_message_async(
     """Take one message of an account's mailbox out of the trash, undoing a trash.
 
     The answer is the message with the labels it carries afterwards, ``TRASH`` no longer
-    among them. Without ``confirm=true`` nothing moves: the answer is a preview
-    (``performed`` false) with the message, its sender, subject and labels; call again with
-    ``confirm=true`` to restore it. 5 quota units. The preview reads the message first, as
-    ``google_mail_search_messages`` shows one, 20 units, and refuses an id that names no
-    message: it sends 1 request in 4 attempts, retries counted, and the confirmed call 1; the
-    preview's ``reads`` names that read. If the confirmed call fails,
+    among them; Gmail puts back no label that the trash took, ``INBOX`` among them, which
+    ``google_mail_modify_message`` adds again. Without ``confirm=true`` nothing moves: the
+    answer is a preview (``performed`` false) with the message, its sender, subject and
+    labels; call again with ``confirm=true`` to restore it. 5 quota units. The preview reads
+    the message first, as ``google_mail_search_messages`` shows one, 20 units, and refuses an
+    id that names no message: it sends 1 request in 4 attempts, retries counted, and the
+    confirmed call 1; the preview's ``reads`` names that read. If the confirmed call fails,
     ``google_mail_get_message`` on the read server, by the message's ``label_ids``, shows
     whether it was applied.
 

@@ -61,13 +61,19 @@ and, under demo's write grant (``gmail.modify``), in this order::
       renamed" confirm=true
     R delete_label ok id=<that id> confirm=true
     R get_label missing id=<that id, deleted>
+    R search_messages trashed q='in:trash subject:"xippios-live"' include_spam_trash=true
+      max_results=1
+    R untrash_message ok id=<the message search_messages/trashed.json found> confirm=true
+    R trash_message again id=<that id> confirm=true
+    R modify_message trash_label id=<that id> remove_label_ids=TRASH confirm=true
 
 the reads of the drafts, the sent draft and its reply's thread, those of the attached
-message and its two files, and the reads of the label between its making and its change and
-after its deletion, among the writes, as each needs the one before it. A recording keeps
-``att-<n>`` in the place of an attachment's id, and the recorder prints none, so the id that
-``get_attachment`` takes comes from Gmail's answer to the ``get_message`` before it, read in
-the process that records that answer, before the scrub; no other read is sent for it.
+message and its two files, the reads of the label between its making and its change and
+after its deletion, and the search of a marked message in the trash before its restore, among
+the writes, as each needs the one before it. A recording keeps ``att-<n>`` in the place of an
+attachment's id, and the recorder prints none, so the id that ``get_attachment`` takes comes
+from Gmail's answer to the ``get_message`` before it, read in the process that records that
+answer, before the scrub; no other read is sent for it.
 
 ``<operation>`` names the wrapper the fixture belongs to, the directory of conventions
 §10: the fixture lands at ``tests/fixtures/<operation>/<case>.json``. A read task's name
@@ -117,8 +123,9 @@ message it writes carries ``MARK``, ``xippios-live``, in its Subject.
   in its ``name``, or the recording is refused before any request. ``update_label`` and
   ``delete_label`` read the label first (``labels.get``, 1 unit, not recorded) and refuse one
   whose name carries no marker, a system label's among them.
-- ``confirm=true`` makes the write; without it the task previews, and a preview that
-  reads (a reply's, the original's metadata, a label's) records that read.
+- ``confirm=true`` makes the write; without it the task previews, and a preview records what
+  it reads: a reply's original, the account's profile, a message, the mailbox's labels, a
+  draft or a label.
 
 A read task that Gmail refuses with a 400 or a 404 is recorded all the same, its answer
 written as the task's fixture, so that a replay holds the error's class (``missing`` and
