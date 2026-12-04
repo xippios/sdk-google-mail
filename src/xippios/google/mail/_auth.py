@@ -120,6 +120,17 @@ class _TokenAnswer(BaseModel):
     refresh_token_expires_in: int | None = None
 
 
+def _token_answer(content: bytes) -> _TokenAnswer | None:
+    """The token answer read from ``content``; ``None`` when it is not the documented one.
+
+    Nothing of pydantic's error is kept, since it quotes the answer.
+    """
+    try:
+        return _TokenAnswer.model_validate_json(content)
+    except pydantic.ValidationError:
+        return None
+
+
 def _oauth_error(response: httpx.Response) -> str | None:
     """The ``error`` code of the token endpoint's JSON error answer, e.g. ``invalid_grant``."""
     try:
@@ -260,17 +271,17 @@ class RefreshTokenAuth(RenewingBearerAuth):
             ValidationError: An HTTP 200 that is not the documented answer; nothing of it
                 is quoted.
         """
-        try:
-            answer = _TokenAnswer.model_validate_json(response.content)
-        except pydantic.ValidationError:
-            # Raised without pydantic's text, which would quote the token it read.
+        answer = _token_answer(response.content)
+        if answer is None:
+            # Raised outside the except of the parse, so pydantic's error, which quotes the
+            # answer and the token in it, is neither the cause nor the context.
             raise ValidationError(
                 f"{request_description(response)} answered HTTP 200, but not the documented "
                 "token answer (access_token, expires_in, scope, token_type); the answer is not "
                 "shown",
                 raw="",
                 source=self.source,
-            ) from None
+            )
         with self._state:
             self._granted = frozenset(answer.scope.split())
             self._refresh_token_expires_in = answer.refresh_token_expires_in
