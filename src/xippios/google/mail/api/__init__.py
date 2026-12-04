@@ -7,11 +7,11 @@ prefix every method shares, ``gmail.users.``, in snake case (conventions §2):
 ``gmail.users.messages.attachments.get`` is ``messages_attachments_get``.
 
 The nine wrappers that read return core's ``Answer``: ``payload`` the model, ``retrieved_at``
-the time that the task's ``meta`` states (conventions §4). The ten that write,
+the time that the task's ``meta`` states (conventions §4). The eleven that write,
 ``drafts_create``, ``drafts_update``, ``drafts_send``, ``drafts_delete``, ``labels_create``,
-``labels_patch``, ``labels_delete``, ``messages_send``, ``messages_modify`` and
-``messages_trash``, serve ``tasks_write`` only and return what upstream answers, parsed, for
-core's ``post_json`` gives no time.
+``labels_patch``, ``labels_delete``, ``messages_send``, ``messages_modify``,
+``messages_trash`` and ``messages_untrash``, serve ``tasks_write`` only and return what
+upstream answers, parsed, for core's ``post_json`` gives no time.
 """
 
 from xippios.google.mail.api.drafts_create import drafts_create
@@ -32,6 +32,7 @@ from xippios.google.mail.api.messages_list import messages_list
 from xippios.google.mail.api.messages_modify import messages_modify
 from xippios.google.mail.api.messages_send import messages_send
 from xippios.google.mail.api.messages_trash import messages_trash
+from xippios.google.mail.api.messages_untrash import messages_untrash
 from xippios.google.mail.api.threads_get import threads_get
 
 __all__ = [
@@ -53,5 +54,6 @@ __all__ = [
     "messages_modify",
     "messages_send",
     "messages_trash",
+    "messages_untrash",
     "threads_get",
 ]

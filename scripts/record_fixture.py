@@ -105,8 +105,9 @@ message it writes carries ``MARK``, ``xippios-live``, in its Subject.
   records (1 unit, not recorded), never from a file or a variable; ``self_only`` then
   refuses, before the task runs, a To, Cc or Bcc that is not that address.
 - A composing task's ``subject`` carries ``MARK``, or the recording is refused before any
-  request. ``modify_message`` and ``trash_message`` read the message's Subject first
-  (``format=metadata``, 20 units, not recorded) and refuse one without the marker.
+  request. ``modify_message``, ``trash_message`` and ``untrash_message`` read the message's
+  Subject first (``format=metadata``, 20 units, not recorded) and refuse one without the
+  marker.
 - ``update_draft``, ``send_draft`` and ``delete_draft`` read the draft's headers first
   (``drafts.get`` with ``format=metadata``, 20 units, not recorded) and refuse a draft whose
   Subject carries no marker. ``send_draft`` then reads demo's address from
@@ -338,6 +339,7 @@ WRITE_TASKS: dict[str, Callable[..., Awaitable[Any]]] = {
     "delete_draft": tasks_write.delete_draft_async,
     "send_message": tasks_write.send_message_async,
     "trash_message": tasks_write.trash_message_async,
+    "untrash_message": tasks_write.untrash_message_async,
     "modify_message": tasks_write.modify_message_async,
     "create_label": tasks_write.create_label_async,
     "update_label": tasks_write.update_label_async,
@@ -349,7 +351,7 @@ MARK = "xippios-live"
 """The marker every message demo writes carries in its Subject, and every label in its name."""
 COMPOSING = frozenset({"create_draft", "update_draft", "send_message"})
 """The write tasks that build a message: sent to demo's own address alone."""
-MARKED_MESSAGES = frozenset({"modify_message", "trash_message"})
+MARKED_MESSAGES = frozenset({"modify_message", "trash_message", "untrash_message"})
 """The write tasks that change a message: only one whose Subject carries ``MARK``."""
 MARKED_DRAFTS = frozenset({"update_draft", "send_draft", "delete_draft"})
 """The write tasks on a stored draft: only one whose Subject carries ``MARK``."""
@@ -369,8 +371,9 @@ def units_of(url: str, method: str = "GET") -> int | None:
     ``drafts.get`` 20, 60 with ``format`` ``full`` (its default), ``raw`` or ``html``;
     ``labels.get`` 1; the writes ``drafts.create`` 10, ``drafts.update`` 15, ``drafts.send``
     100, ``drafts.delete`` 10, ``messages.send`` 100, ``messages.modify`` 5,
-    ``messages.trash`` 20, ``labels.create`` 5, ``labels.delete`` 5 and ``labels.patch`` 5,
-    which the page does not list: those of ``labels.update``, the same change.
+    ``messages.trash`` 20, ``messages.untrash`` 5, ``labels.create`` 5, ``labels.delete`` 5
+    and ``labels.patch`` 5, which the page does not list: those of ``labels.update``, the
+    same change.
     """
     parsed = httpx.URL(url)
     base = httpx.URL(BASE_URL).path + "/"
@@ -390,6 +393,8 @@ def units_of(url: str, method: str = "GET") -> int | None:
                 return 5
             case ["messages", _, "trash"]:
                 return 20
+            case ["messages", _, "untrash"]:
+                return 5
         return None
     if method == "PUT":
         return 15 if len(segments) == 2 and segments[0] == "drafts" else None

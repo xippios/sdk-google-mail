@@ -112,6 +112,7 @@ from xippios.google.mail.api.messages_get import ENDPOINT as MESSAGES_GET
 from xippios.google.mail.api.messages_modify import ENDPOINT as MESSAGES_MODIFY
 from xippios.google.mail.api.messages_send import ENDPOINT as MESSAGES_SEND
 from xippios.google.mail.api.messages_trash import ENDPOINT as MESSAGES_TRASH
+from xippios.google.mail.api.messages_untrash import ENDPOINT as MESSAGES_UNTRASH
 from xippios.google.mail.models import (
     ActionPreview,
     AttachedFile,
@@ -147,6 +148,7 @@ __all__ = [
     "send_draft",
     "send_message",
     "trash_message",
+    "untrash_message",
     "update_draft",
     "update_label",
 ]
@@ -177,7 +179,8 @@ message sent."""
 DeleteOutcome = ActionPreview | DraftDeleted
 """``delete_draft``'s data: the preview (``performed`` false) or the acknowledgement."""
 ChangeOutcome = ActionPreview | Message
-"""``modify_message``'s and ``trash_message``'s data: the preview or the message changed."""
+"""``modify_message``'s, ``trash_message``'s and ``untrash_message``'s data: the preview or
+the message changed."""
 LabelOutcome = LabelPreview | Label
 """``create_label``'s and ``update_label``'s data: the preview or the label made or changed."""
 LabelDeleteOutcome = LabelPreview | LabelDeleted
@@ -750,11 +753,12 @@ async def trash_message_async(
     """Move one message of an account's mailbox to the trash.
 
     The answer is the message with the labels it carries afterwards, ``TRASH`` among
-    them. Without ``confirm=true`` nothing moves: the answer is a preview (``performed``
-    false) naming the message; call again with ``confirm=true`` to trash it. The preview
-    sends no request, and its ``reads`` is empty. 20 quota units. If the confirmed call
-    fails, ``google_mail_get_message`` on the read server, by the message's ``label_ids``,
-    shows whether it was applied.
+    them; ``google_mail_untrash_message`` takes it out again. Without ``confirm=true``
+    nothing moves: the answer is a preview (``performed`` false) naming the message; call
+    again with ``confirm=true`` to trash it. The preview sends no request, and its
+    ``reads`` is empty. 20 quota units. If the confirmed call fails,
+    ``google_mail_get_message`` on the read server, by the message's ``label_ids``, shows
+    whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -783,6 +787,48 @@ async def trash_message_async(
 
 
 trash_message = sync(trash_message_async)
+
+
+async def untrash_message_async(
+    account: str, id: str, *, confirm: bool = False
+) -> Result[ChangeOutcome]:
+    """Take one message of an account's mailbox out of the trash, undoing a trash.
+
+    The answer is the message with the labels it carries afterwards, ``TRASH`` no longer
+    among them. Without ``confirm=true`` nothing moves: the answer is a preview
+    (``performed`` false) naming the message; call again with ``confirm=true`` to restore
+    it. The preview sends no request, and its ``reads`` is empty. 5 quota units. If the
+    confirmed call fails, ``google_mail_get_message`` on the read server, by the message's
+    ``label_ids``, shows whether it was applied.
+
+    Args:
+        account: A declared account's name, e.g. ``demo`` or ``work``;
+            ``google_mail_list_accounts`` on the read server lists them.
+        id: The message's ``id``, e.g. ``"19a0b0c0d0e0f001"``, from
+            ``google_mail_search_messages`` with ``include_spam_trash=true``, which finds a
+            message in the trash.
+        confirm: ``true`` restores the message; ``false`` (the default) only previews it.
+    """
+    _check_id("id", id, MESSAGE_ID)
+    client = client_for(account)
+    sent = {"id": id}
+    if confirm is not True:
+        preview = ActionPreview(
+            endpoint=MESSAGES_UNTRASH,
+            action=f"take the message {id} of account {account} out of the trash",
+            id=id,
+            reads=[],
+        )
+        return Result[ChangeOutcome](
+            data=preview, meta=_meta(account, MESSAGES_UNTRASH, sent, retrieved_at=None)
+        )
+    answer = await api.messages_untrash(client, id)
+    return Result[ChangeOutcome](
+        data=answer, meta=_meta(account, MESSAGES_UNTRASH, sent, retrieved_at=None)
+    )
+
+
+untrash_message = sync(untrash_message_async)
 
 
 def _label_fields(

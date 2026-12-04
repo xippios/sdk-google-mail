@@ -31,7 +31,8 @@ src/xippios/google/mail/api/
                    labels_get, messages_list, messages_get, threads_get, drafts_list,
                    drafts_get and messages_attachments_get, and the writes drafts_create,
                    drafts_update, drafts_send, drafts_delete, labels_create, labels_patch,
-                   labels_delete, messages_send, messages_modify and messages_trash
+                   labels_delete, messages_send, messages_modify, messages_trash and
+                   messages_untrash
 scripts/
   record_fixture.py  records one exchange of the demo account, sent once by core's send_once,
                      or every exchange of a task run for demo, a read's 400 or 404 among them

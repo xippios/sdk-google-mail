@@ -3,8 +3,9 @@
 Upstream: Gmail. Every task takes ``account``, a declared account, first, except
 ``list_accounts``, which takes no argument and lists the declared accounts' names. The
 write tasks (``create_draft``, ``update_draft``, ``send_draft``, ``delete_draft``,
-``send_message``, ``modify_message``, ``trash_message``, ``create_label``, ``update_label``
-and ``delete_label``, from ``tasks_write``) preview unless called with ``confirm=True``.
+``send_message``, ``modify_message``, ``trash_message``, ``untrash_message``,
+``create_label``, ``update_label`` and ``delete_label``, from ``tasks_write``) preview
+unless called with ``confirm=True``.
 """
 
 from xippios.google.mail._version import __version__
@@ -30,6 +31,7 @@ from xippios.google.mail.tasks_write import (
     send_draft,
     send_message,
     trash_message,
+    untrash_message,
     update_draft,
     update_label,
 )
@@ -55,6 +57,7 @@ __all__ = [
     "send_draft",
     "send_message",
     "trash_message",
+    "untrash_message",
     "update_draft",
     "update_label",
 ]
