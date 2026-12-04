@@ -15,7 +15,8 @@ no answer is said in words. The notes were written on 2026-12-02 from the record
 repository holds (https://github.com/xippios/sdk-google-mail/issues/35), and no request was
 sent to write them. Those of 2026-12-04 come from the recordings of that day, whose requests
 were sent to settle them (https://github.com/xippios/sdk-google-mail/issues/96,
-https://github.com/xippios/sdk-google-mail/issues/21).
+https://github.com/xippios/sdk-google-mail/issues/21,
+https://github.com/xippios/sdk-google-mail/issues/7).
 
 ## Refusals
 
@@ -115,6 +116,24 @@ https://github.com/xippios/sdk-google-mail/blob/v0.2.0/tests/fixtures/send_messa
 holds; sample `tests/fixtures/create_draft/reply.json`. 2026-12-04, `gmail.users.drafts.get`
 and `gmail.users.threads.get` with `format=full`; samples `tests/fixtures/get_draft/ok.json`
 and `tests/fixtures/get_thread/two.json`.
+
+### A file of a sent message comes back by an `attachmentId`, and its read without one
+
+`discovery.json` says of a part's `body.attachmentId` "When present, contains the ID of an
+external attachment that can be retrieved in a separate `messages.attachments.get` request.
+When not present, the entire content of the message part body is contained in the data field.",
+but not when it is present. Both files of a message that the package sent, a text file of 62
+bytes and a PDF of 862, came back as parts with a `filename` and an `attachmentId` and no
+`data`, and its plain text and HTML part with `data` and no `attachmentId`. A file named in
+RFC 2231's form, `Notiz ü.txt`, came back with that name decoded. `messages.attachments.get`
+answered `size` and `data` alone, its `data` base64url with the padding, as the message's own
+parts carried theirs; `_decode.py` reads `data` with or without it.
+
+Probe: 2026-12-04, `gmail.users.messages.send` of a message with a text file and a PDF, then
+`gmail.users.messages.get` with `format=full` and `gmail.users.messages.attachments.get` of
+each file; samples `tests/fixtures/send_message/attached.json`,
+`tests/fixtures/get_message/attached.json`, `tests/fixtures/get_attachment/text.json` and
+`tests/fixtures/get_attachment/pdf.json`.
 
 ## Drafts
 

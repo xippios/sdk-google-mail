@@ -10,8 +10,13 @@ outside ASCII goes out in its IDNA form (https://github.com/xippios/sdk-google-m
 and more than 500 recipients are refused before any request
 (https://github.com/xippios/sdk-google-mail/issues/30).
 
-A test that serves an answer that was not recorded for its request says where it comes from and
-names its kind (conventions §10); a message built in memory is an input of its test.
+The recordings of 2026-12-04 are one run of the recorder through the tasks, in this order:
+``send_message/attached`` (a message to demo itself, Subject ``xippios-live attached``, with a
+plain text, an HTML part, the text file ``Notiz ü.txt`` and a PDF of two pages),
+``get_message/attached`` (that message read whole) and ``get_attachment/text`` and
+``get_attachment/pdf`` (its two files). The message was moved to the trash after them. A test
+that serves an answer that was not recorded for its request says where it comes from and names
+its kind (conventions §10); a message built in memory is an input of its test.
 """
 
 import base64
@@ -108,14 +113,25 @@ PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\
 """The first bytes of a PNG file, its signature and header: no text and no PDF."""
 
 
+def answer(task: str, case: str) -> Any:
+    """The JSON answer of a recording."""
+    return json.loads(load_fixture(fixture_path(FIXTURES, task, case)).response.body or "")
+
+
+SENT: str = answer("send_message", "attached")["id"]
+"""The message that the recordings of 2026-12-04 sent with two files, read and read the files of."""
+SENT_TEXT = "Grüße from the xippios-live attachment test.\nA second line.\n"
+"""The text file that message carries, ``Notiz ü.txt``."""
+
+
 def served(respx_mock: respx.MockRouter, content: bytes) -> tuple[respx.Route, str]:
     """``messages.attachments.get`` of ``MESSAGE``'s ``ATTACHMENT`` answering ``content``.
 
-    NOT RECORDED: the answer is composed from the discovery document's
-    ``schemas.MessagePartBody``, ``size`` and ``data`` in base64url, the shape in which the
-    recorded messages carry their parts' bodies (conventions §10, kind 2).
+    NOT RECORDED: the answer is composed in the shape of ``get_attachment/text``, ``size`` and
+    ``data`` in base64url with its padding, for a file that was not recorded (conventions §10,
+    kind 2).
     """
-    data = b64url(content)
+    data = base64.urlsafe_b64encode(content).decode("ascii")
     route = respx_mock.get(f"{BASE}/messages/{MESSAGE}/attachments/{ATTACHMENT}").respond(
         200, json={"size": len(content), "data": data}
     )
@@ -125,33 +141,32 @@ def served(respx_mock: respx.MockRouter, content: bytes) -> tuple[respx.Route, s
 # get_attachment ----------------------------------------------------------------------
 
 
-def test_a_text_attachment_comes_back_as_its_text(
-    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
-) -> None:
+def test_a_text_file_replays_as_its_text(replay_fixture: ReplayFixture) -> None:
+    """The recording of 2026-12-04: the text file of the message sent with two files."""
     replay_fixture("oauth2_token", "ok")
-    content = "Grüße aus Zürich.\nA second line.\n".encode()
-    route, _ = served(respx_mock, content)
-    result = tasks.get_attachment(DEMO, MESSAGE, ATTACHMENT)
+    route = replay_fixture("get_attachment", "text")
+    result = tasks.get_attachment(DEMO, SENT, "att-1")
     read = result.data
     assert isinstance(read, AttachmentContent)
-    assert (read.form, read.text, read.data) == ("text", content.decode(), None)
+    assert (read.form, read.text, read.data) == ("text", SENT_TEXT, None)
+    content = SENT_TEXT.encode()
     assert (read.size, read.content) == (len(content), content), "the bytes whole in Python"
-    assert sent_urls(route) == [f"{BASE}/messages/{MESSAGE}/attachments/{ATTACHMENT}"]
+    assert sent_urls(route) == [f"{BASE}/messages/{SENT}/attachments/att-1"]
     meta = result.meta
     assert (meta.source, meta.endpoint, meta.tenant) == (SOURCE, ENDPOINT, DEMO)
-    assert meta.request == {"account": DEMO, "messageId": MESSAGE, "id": ATTACHMENT}
+    assert meta.request == {"account": DEMO, "messageId": SENT, "id": "att-1"}
 
 
-def test_a_pdf_comes_back_as_its_pages_text(
-    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
-) -> None:
+def test_a_pdf_replays_as_its_pages_text(replay_fixture: ReplayFixture) -> None:
+    """The recording of 2026-12-04: the PDF of two pages of the message sent with two files."""
     replay_fixture("oauth2_token", "ok")
-    content = tiny_pdf(["Invoice 2026-104", "Total due on receipt"])
-    served(respx_mock, content)
-    read = tasks.get_attachment(DEMO, MESSAGE, ATTACHMENT).data
+    replay_fixture("get_attachment", "pdf")
+    read = tasks.get_attachment(DEMO, SENT, "att-1").data
     assert read.form == "pdf"
-    assert read.text == "Invoice 2026-104\fTotal due on receipt", "a form feed between pages"
-    assert (read.data, read.content) == (None, content)
+    assert read.text == "xippios-live attachment\fsecond page", "a form feed between pages"
+    assert read.data is None
+    assert (read.size, len(read.content)) == (862, 862)
+    assert read.content.startswith(b"%PDF-1.4\n")
 
 
 def test_anything_else_comes_back_as_gmail_s_base64(
@@ -162,6 +177,28 @@ def test_anything_else_comes_back_as_gmail_s_base64(
     read = tasks.get_attachment(DEMO, MESSAGE, ATTACHMENT).data
     assert (read.form, read.text, read.data) == ("base64", None, data), "as Gmail gave it"
     assert read.content == PNG
+
+
+def test_the_message_lists_its_files_by_the_ids_that_get_attachment_takes(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """The recording of 2026-12-04: the message sent with an HTML part and two files, read
+    whole; the recorder numbers each attachment id ``att-<n>`` within its file."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("get_message", "attached")
+    view = tasks.get_message(DEMO, SENT, include_html=True).data
+    assert (view.text or "").splitlines() == [
+        "Written by the step's networked turn, to this mailbox itself.",
+        "Two files are attached.",
+    ]
+    assert (view.html or "").startswith("<p>Written by the step's networked turn, <b>")
+    assert [
+        (each.part_id, each.filename, each.mime_type, each.size, each.attachment_id)
+        for each in view.attachments
+    ] == [
+        ("1", "Notiz ü.txt", "text/plain", len(SENT_TEXT.encode()), "att-1"),
+        ("2", "xippios-live.pdf", "application/pdf", 862, "att-2"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -175,10 +212,16 @@ def test_anything_else_comes_back_as_gmail_s_base64(
     ],
     ids=["damaged-pdf", "ascii-not-a-pdf", "bom", "nul", "empty"],
 )
-def test_the_form_follows_the_content(content: bytes, form: str) -> None:
-    """A ``MessagePartBody`` built here is an input of the test, not an answer from Gmail."""
-    body = MessagePartBody(size=len(content), data=b64url(content))
-    read = decode_attachment(body, endpoint=ENDPOINT, id=ATTACHMENT)
+@pytest.mark.parametrize("padded", [True, False], ids=["padded", "unpadded"])
+def test_the_form_follows_the_content(content: bytes, form: str, padded: bool) -> None:
+    """A ``MessagePartBody`` built here is an input of the test, not an answer from Gmail.
+
+    Gmail pads its base64url (``get_attachment/text``); the decoder takes it without, too.
+    """
+    data = base64.urlsafe_b64encode(content).decode() if padded else b64url(content)
+    read = decode_attachment(
+        MessagePartBody(size=len(content), data=data), endpoint=ENDPOINT, id=ATTACHMENT
+    )
     assert read.form == form
     assert read.content == content
     assert (read.data is not None) == (form == "base64")
@@ -207,24 +250,21 @@ def test_the_bytes_stay_out_of_every_json_answer() -> None:
 
 
 @pytest.mark.anyio
-async def test_get_attachment_over_mcp(
-    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
-) -> None:
+async def test_get_attachment_over_mcp(replay_fixture: ReplayFixture) -> None:
     replay_fixture("oauth2_token", "ok")
-    content = tiny_pdf(["Over MCP"])
-    served(respx_mock, content)
+    replay_fixture("get_attachment", "pdf")
     payload = await mcp_call(
         read_server,
         "google_mail_get_attachment",
-        {"account": DEMO, "message_id": MESSAGE, "id": ATTACHMENT},
+        {"account": DEMO, "message_id": SENT, "id": "att-1"},
     )
     assert payload["data"] == {
-        "size": len(content),
+        "size": 862,
         "form": "pdf",
-        "text": "Over MCP",
+        "text": "xippios-live attachment\fsecond page",
         "data": None,
     }
-    assert payload["meta"]["request"] == {"account": DEMO, "messageId": MESSAGE, "id": ATTACHMENT}
+    assert payload["meta"]["request"] == {"account": DEMO, "messageId": SENT, "id": "att-1"}
 
 
 def test_get_attachment_has_a_cap_of_its_own_with_a_note() -> None:
@@ -255,10 +295,14 @@ def decoded(raw: str) -> EmailMessage:
 def test_a_message_with_html_and_files_is_sent_as_its_parts(
     replay_fixture: ReplayFixture,
 ) -> None:
-    """The decoded ``raw`` holds the text and the HTML as alternatives, then each file."""
+    """The decoded ``raw`` holds the text and the HTML as alternatives, then each file.
+
+    ``send_message/attached`` is the recording of 2026-12-04 of such a message, with other
+    files; its request keeps ``raw`` as ``REDACTED``, so what was sent is read from the route.
+    """
     replay_fixture("oauth2_token", "write")
-    route = replay_fixture("send_message", "ok")
-    W.send_message(
+    route = replay_fixture("send_message", "attached")
+    sent = W.send_message(
         DEMO,
         to=[OWN],
         subject=f"{MARK} attached",
@@ -266,7 +310,8 @@ def test_a_message_with_html_and_files_is_sent_as_its_parts(
         html=HTML,
         attachments=[NOTE, INVOICE],
         confirm=True,
-    )
+    ).data
+    assert (sent.id, sent.label_ids) == (SENT, ["UNREAD", "SENT", "INBOX"])
     message = decoded(sent_bodies(route)[-1]["raw"])
     assert message.get_content_type() == "multipart/mixed"
     alternative, note, invoice = message.iter_parts()
@@ -281,9 +326,9 @@ def test_a_message_with_html_and_files_is_sent_as_its_parts(
         "Rechnung ü.pdf",
         "application/pdf",
     )
-    assert invoice.get_payload(decode=True) == PDF
     assert invoice["Content-Transfer-Encoding"] == "base64"
     pdf = invoice.get_payload(decode=True)
+    assert pdf == PDF
     assert isinstance(pdf, bytes)
     reader = PdfReader(io.BytesIO(pdf))
     assert reader.pages[0].extract_text() == "xippios-live attachment"
