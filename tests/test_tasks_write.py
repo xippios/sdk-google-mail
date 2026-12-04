@@ -307,6 +307,10 @@ def test_a_reply_takes_the_original_s_thread_ids_and_subject() -> None:
         (["alice@example.com\r\nBcc: eve@example.com"], r"^to: an address holds no line break"),
         (["Eve\u2028Bcc <eve@example.com>"], r"^to: an address holds no line break"),
         (["Eve\x85 <eve@example.com>"], r"^to: an address holds no line break"),
+        # 0.3.0 composed these three with the line break dropped.
+        (["eve@example.com\u2028"], r"^to: an address holds no line break"),
+        (["Eve <eve@example.com\x85>"], r"^to: an address holds no line break"),
+        (["eve@\u2029example.com"], r"^to: an address holds no line break"),
         ([""], r"^to: each item is an address"),
         ([3], r"^to: each item is an address"),
         (
