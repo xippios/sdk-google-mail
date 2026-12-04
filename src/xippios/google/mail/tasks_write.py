@@ -477,6 +477,8 @@ async def update_draft_async(
         bcc: Blind copy recipients, a list of addresses, e.g. ``["dave@example.com"]``.
         in_reply_to_message_id: The id of the message this answers, e.g.
             ``"19a0b0c0d0e0f001"``, from ``google_mail_search_messages`` on the read server.
+            For a reply draft, pass it again: without it, the new message leaves the
+            original's conversation for a conversation of its own.
         confirm: ``true`` replaces the draft's message; ``false`` (the default) only
             previews it.
     """
