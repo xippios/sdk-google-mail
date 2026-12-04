@@ -1,9 +1,11 @@
 """Live smoke tests, skipped unless XIPPIOS_LIVE_TESTS=1 (conventions §10).
 
 One test per read task, and the five write tasks in two sequences, so every task is called
-once at least. After a run, xippios-core's testing plugin prints the requests they sent in
-one line, ``requests sent by the live run: <n>``: in the log of ``live.yml``, that line is the
-count a release cites (``/release-prep``), so this header states none.
+once at least; the reads pass ``page_token`` (the inbox's next page, where Gmail names one),
+``include_html``, ``start`` and ``limit``. After a run, xippios-core's testing plugin
+prints the requests they sent in one line, ``requests sent by the live run: <n>``: in the log
+of ``live.yml``, that line is the count a release cites (``/release-prep``), so this header
+states none.
 
 Every live test takes the ``demo_account`` fixture: live runs reach the demo account only,
 a throwaway gmail.com mailbox, with ``GOOGLE_DEMO_REFRESH_TOKEN`` and the OAuth client pair
@@ -124,6 +126,16 @@ def test_list_messages_answers_a_page_of_ids(demo_account: str) -> None:
     total, request = result.meta.total, result.meta.request
     assert total is None
     assert request == {"account": demo_account, "labelIds": ["INBOX"], "maxResults": 2}
+    if page.next_page_token is None:
+        return  # the inbox fits one page: no second request
+    second = tasks.list_messages(
+        demo_account, max_results=2, label_ids=["INBOX"], page_token=page.next_page_token
+    )
+    following = as_kind(second.data, ListMessagesResponse, "the next page")
+    others = {m.id for m in following.messages}.isdisjoint(m.id for m in page.messages)
+    assert others, "the next page holds other messages"
+    sent_token = "pageToken" in second.meta.request
+    assert sent_token, "the page token was sent"
 
 
 def test_search_messages_shows_two_messages(demo_account: str) -> None:
@@ -143,7 +155,7 @@ def test_search_messages_shows_two_messages(demo_account: str) -> None:
 
 def test_get_message_decodes_a_message(demo_account: str) -> None:
     message_id, thread_id = first_message_id(demo_account)
-    result = tasks.get_message(demo_account, message_id)
+    result = tasks.get_message(demo_account, message_id, include_html=True)
     view = as_kind(result.data, DecodedMessage, "the answer")
     same_ids = view.id == message_id and view.thread_id == thread_id
     assert same_ids, "the view is of the message asked for"
@@ -152,8 +164,10 @@ def test_get_message_decodes_a_message(demo_account: str) -> None:
     assert {"from", "date"} <= names
     text_is_text = view.text is None or isinstance(view.text, str)
     assert text_is_text, "text is a string or None"
-    no_html = view.html is None
-    assert no_html, "html only on request"
+    html_is_text = view.html is None or isinstance(view.html, str)
+    assert html_is_text, "html, asked for, is a string or None"
+    asked_html = result.meta.request["include_html"]
+    assert asked_html is True
     offset = None if view.internal_date is None else view.internal_date.utcoffset()
     assert offset == timedelta(0), "an aware UTC datetime"
     endpoint = result.meta.endpoint
@@ -162,16 +176,18 @@ def test_get_message_decodes_a_message(demo_account: str) -> None:
 
 def test_get_thread_decodes_its_messages(demo_account: str) -> None:
     _, thread_id = first_message_id(demo_account)
-    result = tasks.get_thread(demo_account, thread_id)
+    result = tasks.get_thread(demo_account, thread_id, start=0, limit=1)
     views = result.data
     count = len(views)
-    assert count >= 1, "a thread holds a message at least"
+    assert count == 1, "a thread holds a message at least, and limit shows one"
     text_only = all(isinstance(view, DecodedMessage) and view.html is None for view in views)
     assert text_only, "every view is a DecodedMessage, text only"
     same_thread = all(view.thread_id == thread_id for view in views)
     assert same_thread, "every view is of the thread asked for"
-    start, endpoint = result.meta.request["start"], result.meta.endpoint
-    assert (start, endpoint) == (0, "gmail.users.threads.get")
+    start, limit = result.meta.request["start"], result.meta.request["limit"]
+    assert (start, limit) == (0, 1)
+    endpoint = result.meta.endpoint
+    assert endpoint == "gmail.users.threads.get"
 
 
 # The write tasks, under the write safety rule ----------------------------------------
