@@ -491,10 +491,12 @@ def sweep_labels(account: str) -> int:
 
 
 def test_a_marked_label_is_made_read_back_renamed_and_deleted(demo_account: str) -> None:
-    """Seven requests and 19 units, beside the sweep's one and 5 for each label it deletes.
+    """Six requests and 18 units, and the sweep's apart.
 
-    ``labels.create``, ``labels.get``, the change's preview read and ``labels.patch``, the
-    deletion's preview read and ``labels.delete``; the creation's preview sends nothing.
+    The sequence sends ``labels.create`` (5 units), ``labels.get`` (1), the change's preview
+    read (1) and ``labels.patch`` (5), the deletion's preview read (1) and ``labels.delete``
+    (5); the creation's preview sends nothing. The sweep before it sends one ``labels.list``
+    (1 unit) and one ``labels.delete`` (5 units) for each marked label that it finds.
     """
     sweep_labels(demo_account)
     name, renamed_name = f"{MARK} label", f"{MARK} label renamed"
