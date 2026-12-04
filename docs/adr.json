@@ -8,7 +8,12 @@
       "status": "Accepted",
       "date": "2026-12-02",
       "decided_by": "https://github.com/xippios/sdk-core/issues/484",
-      "amended": [],
+      "amended": [
+        {
+          "date": "2026-12-04",
+          "by": "https://github.com/xippios/sdk-google-mail/issues/25"
+        }
+      ],
       "amends": [],
       "supersedes": [],
       "other": [],
