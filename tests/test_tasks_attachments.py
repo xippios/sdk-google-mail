@@ -345,10 +345,10 @@ def test_a_message_without_html_or_files_stays_one_text_part(
 
 
 @pytest.mark.parametrize("name", ["create_draft", "send_message", "update_draft"])
+@pytest.mark.usefixtures("profile")
 def test_a_preview_names_each_file_and_the_html_part(
-    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, name: str
+    replay_fixture: ReplayFixture, name: str
 ) -> None:
-    replay_fixture("oauth2_token", "write")
     replay_fixture("get_draft", "ok")
     draft = json.loads(load_fixture(fixture_path(FIXTURES, "get_draft", "ok")).response.body)
     task: Any = getattr(tasks_write, name)
@@ -380,13 +380,14 @@ def test_a_preview_names_each_file_and_the_html_part(
     assert "<b>" not in dumped
 
 
-def test_a_preview_without_files_names_none(respx_mock: respx.MockRouter) -> None:
+def test_a_preview_without_files_names_none(profile: respx.Route) -> None:
+    """The preview reads the sender alone; ``respx`` answers no other request."""
     result = tasks_write.send_message(DEMO, to=[OWN], subject=f"{MARK} send", body=BODY)
     preview = result.data
     assert isinstance(preview, ComposePreview)
     assert (preview.has_text, preview.has_html, preview.attachments) == (True, False, [])
     assert "attachments" not in result.meta.request
-    assert not respx_mock.calls
+    assert profile.call_count == 1
 
 
 @pytest.mark.parametrize(
@@ -398,18 +399,16 @@ def test_a_preview_without_files_names_none(respx_mock: respx.MockRouter) -> Non
     ],
     ids=["standard", "url-safe", "unpadded"],
 )
-def test_a_file_s_data_takes_either_alphabet_with_or_without_padding(
-    respx_mock: respx.MockRouter, data: str
-) -> None:
+@pytest.mark.usefixtures("profile")
+def test_a_file_s_data_takes_either_alphabet_with_or_without_padding(data: str) -> None:
     file = {"filename": "f.bin", "mime_type": "application/octet-stream", "data": data}
     preview = W.create_draft(DEMO, to=[OWN], subject="s", body="b", attachments=[file]).data
     assert isinstance(preview, ComposePreview)
     assert preview.attachments[0].size == len(b"\xfb\xff hello")
-    assert not respx_mock.calls
 
 
 @pytest.mark.anyio
-async def test_a_preview_over_mcp_names_the_files(respx_mock: respx.MockRouter) -> None:
+async def test_a_preview_over_mcp_names_the_files(profile: respx.Route) -> None:
     payload = await mcp_call(
         write_server,
         "google_mail_send_message",
@@ -425,7 +424,7 @@ async def test_a_preview_over_mcp_names_the_files(respx_mock: respx.MockRouter) 
     data = payload["data"]
     assert data["attachments"] == [{"filename": "note.txt", "mime_type": "text/plain", "size": 9}]
     assert (data["has_text"], data["has_html"]) == (True, True)
-    assert not respx_mock.calls
+    assert profile.call_count == 1, "the sender's read alone"
 
 
 def _send(**given: Any) -> Callable[[], Any]:
@@ -524,6 +523,7 @@ def test_a_domain_outside_ascii_goes_out_in_its_idna_form(
 ) -> None:
     """The row's proof: a recipient on ``bücher.example`` is sent as ``xn--bcher-kva.example``."""
     replay_fixture("oauth2_token", "write")
+    replay_fixture("get_profile", "ok")
     route = replay_fixture("send_message", "ok")
     to = ["Jürgen <j@Bücher.example>", "j@faß.example"]
     preview = tasks_write.send_message(DEMO, to=to, subject="s", body="b").data
@@ -564,6 +564,7 @@ def test_500_recipients_are_taken_and_501_refused_before_any_request(
 ) -> None:
     replay_fixture("oauth2_token", "write")
     replay_fixture("get_draft", "ok")
+    replay_fixture("get_profile", "ok")
     draft = json.loads(load_fixture(fixture_path(FIXTURES, "get_draft", "ok")).response.body)
     task: Any = getattr(tasks_write, name)
     by_id = (draft["id"],) if name == "update_draft" else ()

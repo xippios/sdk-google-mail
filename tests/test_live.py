@@ -1,12 +1,11 @@
 """Live smoke tests, skipped unless XIPPIOS_LIVE_TESTS=1 (conventions §10).
 
-One test per read task but the reads of a draft, an attachment and a label, and the ten write
-tasks with those reads in three sequences, so every task is called once at least; the reads pass
-``page_token`` (the inbox's next page, where Gmail names one), ``include_html``, ``start``
-and ``limit``. After a run, xippios-core's testing plugin
-prints the requests they sent in one line, ``requests sent by the live run: <n>``: in the log
-of ``live.yml``, that line is the count a release cites (``/release-prep``), so this header
-states none.
+One test per read task but the reads of a draft, an attachment and a label, and the eleven
+write tasks with those reads in three sequences, so every task is called once at least; the
+reads pass ``page_token`` (the inbox's next page, where Gmail names one), ``include_html``,
+``start`` and ``limit``. After a run, xippios-core's testing plugin prints the requests they
+sent in one line, ``requests sent by the live run: <n>``: in the log of ``live.yml``, that line
+is the count a release cites (``/release-prep``), so this header states none.
 
 Every live test takes the ``demo_account`` fixture: live runs reach the demo account only,
 a throwaway gmail.com mailbox, with ``GOOGLE_DEMO_REFRESH_TOKEN`` and the OAuth client pair
@@ -31,7 +30,9 @@ it back with ``get_draft``, finds it with ``list_drafts``, previews and confirms
 and previews and confirms its deletion; the message sequence sends one message and reads it
 back with ``get_message``, previews and creates a reply draft to it, previews and sends that
 draft, reads the reply as the thread's second message with ``start`` and ``limit``, stars
-and unstars the first message with two modifies and trashes both. The message it sends
+and unstars the first message with two modifies, trashes both, previews and takes the first
+out of the trash and trashes it again. A composing preview shows demo's own address as the
+sender, and a message's preview the message as a search shows it. The message it sends
 carries an HTML part and one small text file, which ``get_message`` reads back with
 ``include_html`` and ``get_attachment`` reads as the text that was sent.
 
@@ -336,8 +337,11 @@ def test_a_draft_to_demo_itself_is_created_read_back_and_deleted(
         previewed = tasks_write.update_draft(
             demo_account, draft.id, to=to, subject=changed_subject, body=CHANGED
         ).data
-        update_reads = as_kind(previewed, ComposePreview, "the update's preview").reads
-        assert update_reads == ["gmail.users.drafts.get"]
+        update_preview = as_kind(previewed, ComposePreview, "the update's preview")
+        update_reads = update_preview.reads
+        assert update_reads == ["gmail.users.drafts.get", "gmail.users.getProfile"]
+        from_self = (update_preview.from_ or "").lower() == own_address.lower()
+        assert from_self, "the preview shows demo's own address as the sender"
         self_addressed(own_address, to=to, subject=changed_subject)
         updated = tasks_write.update_draft(
             demo_account, draft.id, to=to, subject=changed_subject, body=CHANGED, confirm=True
@@ -409,6 +413,8 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
             ComposePreview,
             "the reply's preview",
         )
+        reply_reads = reply.reads
+        assert reply_reads == ["gmail.users.messages.get", "gmail.users.getProfile"]
         shown = {header.name: header.value for header in reply.headers}
         reply_subject = shown.get("Subject")
         assert reply_subject == f"Re: {subject}"
@@ -467,6 +473,23 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
         moved = tasks_write.trash_message(demo_account, sent.id, confirm=True).data
         trashed_labels = as_kind(moved, Message, "the trash's answer").label_ids
         assert "TRASH" in trashed_labels
+        trashed = True
+        restoring = as_kind(
+            tasks_write.untrash_message(demo_account, sent.id).data,
+            ActionPreview,
+            "the untrash's preview",
+        )
+        shown_row = as_kind(restoring.message, SearchRow, "the message the preview read")
+        shown_subject, shown_labels = shown_row.subject, shown_row.label_ids
+        assert shown_subject == subject
+        assert "TRASH" in shown_labels, "the preview shows the message in the trash"
+        restored = tasks_write.untrash_message(demo_account, sent.id, confirm=True).data
+        restored_labels = as_kind(restored, Message, "the untrash's answer").label_ids
+        trashed = "TRASH" in restored_labels
+        assert not trashed, "untrash takes TRASH away"
+        again = tasks_write.trash_message(demo_account, sent.id, confirm=True).data
+        again_labels = as_kind(again, Message, "the second trash's answer").label_ids
+        assert "TRASH" in again_labels
         trashed = True
     finally:
         if reply_draft is not None:

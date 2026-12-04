@@ -12,9 +12,13 @@ after ``oauth2_token/write``, the refresh under the write grant. A recorded requ
 ``REDACTED`` in the place of its ``raw``, so what a confirmed call sent is read from the
 route and decoded, and compared with what the task was given.
 
-The composer's, the previews' and the refusals' tests need no fixture: a preview sends
-nothing, which ``respx`` shows by answering nothing; a message built in memory tests the
-composer, not a fixture, and is an input of its test. A test that serves an answer that was
+A preview reads what it shows, and its tests replay those reads: the account's address
+(``get_profile/ok``), a message as a search shows it and the mailbox's labels
+(``search_messages/trashed_2``, of 2026-12-04, the message of ``send_message/attached`` in the
+trash, and ``list_labels/ok``); ``respx`` answers no other request, so a preview that wrote
+would fail. The composer's and the refusals' tests need no fixture: a refusal sends nothing,
+which ``respx`` shows by answering nothing; a message built in memory tests the composer, not
+a fixture, and is an input of its test. A test that serves an answer that was
 not recorded for its request says which one and names its kind (conventions §10).
 """
 
@@ -37,7 +41,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from xippios.core import AuthError, InvalidRequestError, Result, UpstreamError
+from xippios.core import AuthError, InvalidRequestError, NotFoundError, Result, UpstreamError
 from xippios.core.mcp import tool_name
 from xippios.core.testing import (
     REDACTED,
@@ -78,6 +82,7 @@ from xippios.google.mail.models import (
     LabelDeleted,
     LabelPreview,
     Message,
+    SearchRow,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -174,14 +179,19 @@ def test_every_write_task_names_the_read_that_shows_whether_it_was_applied(
     ), text
 
 
-@pytest.mark.parametrize("name", ["create_draft", "send_message"])
-def test_a_composing_task_states_the_most_a_reply_sends(name: str) -> None:
-    """A reply's preview reads the original, at the client's attempts; confirmed, the write
-    follows, which is sent once (conventions §6, §8)."""
+@pytest.mark.parametrize(
+    ("name", "reads"), [("create_draft", 1), ("send_message", 1), ("update_draft", 2)]
+)
+def test_a_composing_task_states_the_most_it_sends(name: str, reads: int) -> None:
+    """A preview's reads, the sender's and ``update_draft``'s draft, and a reply's original,
+    each at the client's attempts; confirmed, a reply's read and the write, which is sent once
+    (conventions §6, §8)."""
     attempts = client_for(DEMO).config.retry.max_attempts
+    requests = "1 request" if reads == 1 else f"{reads} requests"
     assert (
-        f"its preview sends 1 request in {attempts} attempts, retries counted, and the "
-        f"confirmed call 2 in {attempts + 1}"
+        f"The preview sends {requests} in {reads * attempts} attempts, retries counted, "
+        f"{reads + 1} in {(reads + 1) * attempts} for a reply, and the confirmed call 1, 2 in "
+        f"{attempts + 1} for a reply"
     ) in description(WRITE_TASKS[name])
 
 
@@ -347,7 +357,27 @@ def test_a_non_ascii_display_name_with_an_ascii_domain_is_accepted() -> None:
     assert (address.display_name, address.domain) == ("Jürgen", "muenchen.example")
 
 
-# Previews: nothing sent --------------------------------------------------------------
+# Previews: their reads alone, no write -----------------------------------------------
+
+MESSAGE = str(answer("search_messages", "trashed_2")["id"])
+"""The message that ``search_messages/trashed_2`` read as a search shows it, in the trash."""
+PROFILE_READ = "gmail.users.getProfile"
+MESSAGE_READ = "gmail.users.messages.get"
+LABELS_READ = "gmail.users.labels.list"
+
+
+@pytest.fixture
+def previews_read(replay_fixture: ReplayFixture, profile: respx.Route) -> None:
+    """What the previews of this file read, mounted after ``profile``, the sender's read.
+
+    ``search_messages/trashed_2``, the ``messages.get`` of ``MESSAGE`` with ``format=metadata``
+    that a search sent, the very request that a message's preview sends, and ``list_labels/ok``,
+    the mailbox's labels that a modify's preview checks. ``respx`` answers no other request, so
+    a preview that wrote would fail.
+    """
+    replay_fixture("search_messages", "trashed_2")
+    replay_fixture("list_labels", "ok")
+
 
 PREVIEWS: dict[str, tuple[Callable[..., Any], tuple[Any, ...], dict[str, Any]]] = {
     "create_draft": (
@@ -362,28 +392,45 @@ PREVIEWS: dict[str, tuple[Callable[..., Any], tuple[Any, ...], dict[str, Any]]] 
     ),
     "modify_message": (
         tasks_write.modify_message,
-        (DEMO, "19a0b0c0d0e0f001"),
+        (DEMO, MESSAGE),
         {"add_label_ids": ["STARRED"], "remove_label_ids": ["UNREAD"]},
     ),
-    "trash_message": (tasks_write.trash_message, (DEMO, "19a0b0c0d0e0f001"), {}),
-    "untrash_message": (tasks_write.untrash_message, (DEMO, "19a0b0c0d0e0f001"), {}),
+    "trash_message": (tasks_write.trash_message, (DEMO, MESSAGE), {}),
+    "untrash_message": (tasks_write.untrash_message, (DEMO, MESSAGE), {}),
     "create_label": (tasks_write.create_label, (DEMO,), {"name": f"{MARK} label"}),
 }
+PREVIEW_READS = {
+    "create_draft": [PROFILE_READ],
+    "send_message": [PROFILE_READ],
+    "modify_message": [MESSAGE_READ, LABELS_READ],
+    "trash_message": [MESSAGE_READ],
+    "untrash_message": [MESSAGE_READ],
+    "create_label": [],
+}
+"""What each preview of ``PREVIEWS`` reads, in the order it reads them (sdk-core ADR-0050)."""
 
 
 @pytest.mark.parametrize("name", PREVIEWS)
 @pytest.mark.parametrize("confirm", [False, "true", 1], ids=["default", "the-text", "one"])
-def test_a_preview_sends_nothing(respx_mock: respx.MockRouter, name: str, confirm: Any) -> None:
-    """Without ``confirm=True`` (from Python anything else previews) no request goes out; the
-    previews that read a draft are held in ``tests/test_tasks_drafts.py``."""
+@pytest.mark.usefixtures("previews_read")
+def test_a_preview_sends_its_reads_alone(
+    respx_mock: respx.MockRouter, name: str, confirm: Any
+) -> None:
+    """Without ``confirm=True`` (from Python anything else previews) no write goes out: the
+    preview sends one request for each read that its ``reads`` names, and ``create_label``'s
+    none, not even the token request. The previews that read a draft or a label are held in
+    ``tests/test_tasks_drafts.py`` and ``tests/test_tasks_labels.py``."""
     task, args, kwargs = PREVIEWS[name]
     result = task(*args, **kwargs) if confirm is False else task(*args, **kwargs, confirm=confirm)
     assert result.data.performed is False
     assert isinstance(result.data, ComposePreview | ActionPreview | LabelPreview)
     assert result.meta.endpoint == result.data.endpoint == f"gmail.users.{_operation(name)}"
     assert result.meta.tenant == DEMO
-    assert result.data.reads == [], "it read nothing"
-    assert not respx_mock.calls, "nothing sent, not even the token request"
+    assert result.data.reads == PREVIEW_READS[name]
+    sent = [call.request for call in respx_mock.calls if str(call.request.url) != TOKEN_URL]
+    assert [request.method for request in sent] == ["GET"] * len(PREVIEW_READS[name])
+    if not PREVIEW_READS[name]:
+        assert not respx_mock.calls, "nothing sent, not even the token request"
 
 
 def is_read(request: httpx.Request) -> bool:
@@ -404,17 +451,19 @@ def stored_draft(replay_fixture: ReplayFixture) -> str:
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("previews_read")
 async def test_every_preview_names_in_reads_what_it_sent(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
     """Core's dry run of each write tool, a reply's preview too (conventions §8; sdk-core
-    ADR-0050): no request but the original's read, and ``reads`` empty without one."""
-    replay_fixture("oauth2_token", "write")
+    ADR-0050): no request but a read, the sender's, a message's, the labels', a draft's, a
+    label's or a reply's original, and ``reads`` empty for ``create_label`` alone, which reads
+    nothing."""
     replay_fixture("create_draft", "reply")
     draft = stored_draft(replay_fixture)
     composed = {"account": DEMO, "to": [OWN], "subject": f"{MARK} dry run", "body": BODY}
     reply = composed | {"in_reply_to_message_id": answer("create_draft", "reply")["id"]}
-    by_id = {"account": DEMO, "id": "19a0b0c0d0e0f001"}
+    by_id = {"account": DEMO, "id": MESSAGE}
     draft_id = {"account": DEMO, "id": draft}
     label_id = {"account": DEMO, "id": stored_label(replay_fixture)}
     await assert_write_tools(
@@ -442,28 +491,48 @@ DRAFT_TASKS = ("update_draft", "send_draft", "delete_draft")
 """The write tasks that take a draft's ``id``, whose previews read the draft first."""
 LABEL_TASKS = ("update_label", "delete_label")
 """The write tasks that take a label's ``id``, whose previews read the label first."""
+MESSAGE_TASKS = ("modify_message", "trash_message", "untrash_message")
+"""The write tasks that take a message's ``id``, whose previews read the message first."""
+COMPOSING_TASKS = ("create_draft", "update_draft", "send_message")
+"""The write tasks that compose a message, whose previews read the account's address."""
 
 
 @pytest.mark.parametrize("task", WRITE_TASKS.values(), ids=WRITE_TASKS.keys())
 def test_every_write_task_says_what_its_preview_reads(task: Callable[..., Any]) -> None:
+    """sdk-core ADR-0050, decision 2: a preview reads what it shows as the read tool that
+    shows it does, and the description names that read and what it costs."""
     text = description(task)
-    if task.__name__ in DRAFT_TASKS:
+    name = task.__name__
+    if name in DRAFT_TASKS:
         assert (
             "The preview reads the draft first, as ``google_mail_get_draft`` does, 60 units, "
             "and refuses an id that names no draft"
         ) in text
-        assert "the preview's ``reads`` names" in text
-    elif task.__name__ in LABEL_TASKS:
+    if name in LABEL_TASKS:
         assert (
             "The preview reads the label first, as ``google_mail_get_label`` does, 1 unit, "
             "and refuses an id that names no label"
         ) in text
-        assert "the preview's ``reads`` names that read" in text
-    elif "in_reply_to_message_id" in inspect.signature(task).parameters:
-        assert "A reply reads the original first" in text
-        assert "the preview's ``reads`` names that read, else it is empty." in text
-    else:
+    if name in MESSAGE_TASKS:
+        assert (
+            "The preview reads the message first, as ``google_mail_search_messages`` shows "
+            "one, 20 units, and refuses an id that names no message"
+        ) in text
+    if name == "modify_message":
+        assert (
+            "then the labels, as ``google_mail_list_labels`` does, 1 unit, and refuses a "
+            "label id that no label has"
+        ) in text
+    if name in COMPOSING_TASKS:
+        assert (
+            "the account's address, as ``google_mail_get_profile`` does, 1 unit, and shows "
+            "it as ``from_``"
+        ) in text
+        assert "a reply reads the original" in text
+    if name == "create_label":
         assert "The preview sends no request, and its ``reads`` is empty." in text
+    else:
+        assert "the preview's ``reads`` names" in text
 
 
 def _operation(name: str) -> str:
@@ -480,9 +549,11 @@ def _operation(name: str) -> str:
     }[name]
 
 
-def test_a_message_s_preview_shows_its_headers_and_first_lines(
-    respx_mock: respx.MockRouter,
+def test_a_message_s_preview_shows_its_sender_headers_and_first_lines(
+    profile: respx.Route,
 ) -> None:
+    """The sender is the account's address as ``get_profile/ok`` read it, the From that Gmail
+    sets (https://github.com/xippios/sdk-google-mail/issues/39)."""
     body = "\n".join(f"line {n}" for n in range(1, 13))
     result = tasks_write.send_message(
         DEMO,
@@ -494,6 +565,7 @@ def test_a_message_s_preview_shows_its_headers_and_first_lines(
     )
     preview = result.data
     assert isinstance(preview, ComposePreview)
+    assert preview.from_ == answer("get_profile", "ok")["emailAddress"] == OWN
     assert [(h.name, h.value) for h in preview.headers] == [
         ("To", "Jürgen <juergen@example.com>"),
         ("Cc", "carol@example.com"),
@@ -503,6 +575,7 @@ def test_a_message_s_preview_shows_its_headers_and_first_lines(
     assert preview.body_lines == [f"line {n}" for n in range(1, PREVIEW_LINES + 1)]
     assert preview.body_line_count == 12
     assert preview.thread_id is None
+    assert preview.reads == [PROFILE_READ]
     assert preview.action == (
         "send this message from account demo to its To, Cc and Bcc recipients; "
         "once sent it cannot be called back"
@@ -517,11 +590,12 @@ def test_a_message_s_preview_shows_its_headers_and_first_lines(
             "subject": f"Grüße {MARK}",
         },
     )
-    assert not respx_mock.calls
+    assert profile.call_count == 1
 
 
 @pytest.mark.parametrize("name", ["create_draft", "send_message"])
-def test_meta_request_never_holds_the_body(respx_mock: respx.MockRouter, name: str) -> None:
+@pytest.mark.usefixtures("profile")
+def test_meta_request_never_holds_the_body(name: str) -> None:
     """sdk-core ADR-0017; conventions §4: the message's text goes to upstream inside raw alone."""
     task, args, kwargs = PREVIEWS[name]
     result = task(*args, **kwargs)
@@ -530,56 +604,191 @@ def test_meta_request_never_holds_the_body(respx_mock: respx.MockRouter, name: s
     assert set(result.meta.request) == {"account", "to", "subject"}
 
 
-def test_an_action_preview_names_the_message_and_the_labels(respx_mock: respx.MockRouter) -> None:
+def searched(replay_fixture: ReplayFixture) -> SearchRow:
+    """``MESSAGE`` as ``search_messages`` shows it, from the search of ``search_messages/trashed``
+    that read it."""
+    replay_fixture("search_messages", "trashed")
+    page = tasks.search_messages(
+        DEMO, f'in:trash subject:"{MARK}"', max_results=1, include_spam_trash=True
+    ).data
+    (row,) = page.messages
+    return row
+
+
+@pytest.mark.usefixtures("previews_read")
+def test_an_action_preview_shows_the_message_as_a_search_shows_it(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/39: the previews of a change to a
+    message read it as ``search_messages`` reads one, and show its sender, subject and labels;
+    the action names it by its subject."""
+    row = searched(replay_fixture)
+    assert (row.id, row.subject, row.from_) == (MESSAGE, f"{MARK} attached", f"User <{OWN}>")
+    assert row.label_ids == ["UNREAD", "TRASH", "SENT"]
+    named = f'the message "{MARK} attached" ({MESSAGE})'
     result = tasks_write.modify_message(
-        DEMO, "19a0b0c0d0e0f001", add_label_ids=["STARRED"], remove_label_ids=["UNREAD"]
+        DEMO, MESSAGE, add_label_ids=["STARRED"], remove_label_ids=["UNREAD"]
     )
     assert result.data == ActionPreview(
         endpoint="gmail.users.messages.modify",
         action=(
-            "add the labels STARRED to and remove the labels UNREAD from the message "
-            "19a0b0c0d0e0f001 of account demo"
+            f"add the labels STARRED to and remove the labels UNREAD from {named} of account demo"
         ),
-        id="19a0b0c0d0e0f001",
-        reads=[],
+        id=MESSAGE,
+        reads=[MESSAGE_READ, LABELS_READ],
+        message=row,
         add_label_ids=["STARRED"],
         remove_label_ids=["UNREAD"],
     )
     assert_meta(
         result,
         "gmail.users.messages.modify",
-        {"id": "19a0b0c0d0e0f001", "addLabelIds": ["STARRED"], "removeLabelIds": ["UNREAD"]},
+        {"id": MESSAGE, "addLabelIds": ["STARRED"], "removeLabelIds": ["UNREAD"]},
     )
-    only_remove = tasks_write.modify_message(DEMO, "m1", remove_label_ids=["UNREAD"])
+    only_remove = tasks_write.modify_message(DEMO, MESSAGE, remove_label_ids=["UNREAD"])
     assert isinstance(only_remove.data, ActionPreview)
-    assert only_remove.data.action == "remove the labels UNREAD from the message m1 of account demo"
-    assert only_remove.meta.request == {"account": DEMO, "id": "m1", "removeLabelIds": ["UNREAD"]}
-    trashed = tasks_write.trash_message(DEMO, "m1").data
+    assert only_remove.data.action == f"remove the labels UNREAD from {named} of account demo"
+    assert only_remove.meta.request == {
+        "account": DEMO,
+        "id": MESSAGE,
+        "removeLabelIds": ["UNREAD"],
+    }
+    trashed = tasks_write.trash_message(DEMO, MESSAGE).data
     assert isinstance(trashed, ActionPreview)
-    assert trashed.action == "move the message m1 of account demo to the trash"
-    restored = tasks_write.untrash_message(DEMO, "m1").data
+    assert trashed.action == f"move {named} of account demo to the trash"
+    assert (trashed.reads, trashed.message) == ([MESSAGE_READ], row)
+    restored = tasks_write.untrash_message(DEMO, MESSAGE).data
     assert isinstance(restored, ActionPreview)
-    assert restored.action == "take the message m1 of account demo out of the trash"
-    assert not respx_mock.calls
+    assert restored.action == f"take {named} of account demo out of the trash"
+    assert (restored.reads, restored.message) == ([MESSAGE_READ], row)
+
+
+def test_a_message_without_a_subject_is_named_by_its_id(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """NOT RECORDED: ``search_messages/trashed_2`` served with its Subject header removed, a
+    form Gmail was not seen to send for this message (conventions §10, kind 4)."""
+    replay_fixture("oauth2_token", "write")
+    message = answer("search_messages", "trashed_2")
+    headers = message["payload"]["headers"]
+    message["payload"]["headers"] = [h for h in headers if h["name"] != "Subject"]
+    respx_mock.get(url__startswith=f"{BASE}/messages/{MESSAGE}?").respond(200, json=message)
+    preview = tasks_write.trash_message(DEMO, MESSAGE).data
+    assert isinstance(preview, ActionPreview)
+    assert preview.message is not None
+    assert preview.message.subject is None
+    assert preview.action == f"move the message {MESSAGE} of account demo to the trash"
 
 
 @pytest.mark.anyio
-async def test_a_preview_over_mcp_sends_nothing(respx_mock: respx.MockRouter) -> None:
+@pytest.mark.usefixtures("previews_read")
+async def test_a_preview_over_mcp_shows_what_it_read_and_writes_nothing(
+    respx_mock: respx.MockRouter,
+) -> None:
     payload = await mcp_call(
         write_server,
         "google_mail_send_message",
         {"account": DEMO, "to": [OWN], "subject": f"{MARK} send", "body": BODY},
     )
     assert payload["data"]["performed"] is False
+    assert payload["data"]["from_"] == OWN
     assert payload["data"]["body_lines"] == BODY.splitlines()
     assert payload["meta"]["request"] == {"account": DEMO, "to": [OWN], "subject": f"{MARK} send"}
     off = await mcp_call(
         write_server,
         "google_mail_trash_message",
-        {"account": DEMO, "id": "m1", "confirm": "false"},
+        {"account": DEMO, "id": MESSAGE, "confirm": "false"},
     )
     assert off["data"]["performed"] is False
-    assert not respx_mock.calls
+    assert off["data"]["message"]["subject"] == f"{MARK} attached"
+    assert off["data"]["message"]["label_ids"] == ["UNREAD", "TRASH", "SENT"]
+    assert all(is_read(call.request) for call in respx_mock.calls), "reads alone"
+
+
+UNKNOWN_MESSAGE = "1000000000000000"
+"""The message id of ``get_message/missing``, which names no message of the mailbox."""
+
+
+def gmail_calls(respx_mock: respx.MockRouter) -> list[str]:
+    """What went to Gmail, by method and path; the token request left out."""
+    return [
+        f"{call.request.method} {call.request.url.path.removeprefix('/gmail/v1/users/me/')}"
+        for call in respx_mock.calls
+        if call.request.url.host == "gmail.googleapis.com"
+    ]
+
+
+@pytest.mark.parametrize("name", ["modify_message", "trash_message", "untrash_message"])
+def test_a_preview_refuses_an_unknown_message_by_gmail_s_404(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, name: str
+) -> None:
+    """The preview's read of the message is refused, and nothing more is sent: no write, and
+    for a modify no read of the labels.
+
+    NOT RECORDED as such: ``get_message/missing``, Gmail's 404 of a ``messages.get`` with
+    ``format=full``, answers the preview's ``messages.get`` with ``format=metadata``, which
+    Gmail answers alike for an id that names no message, whatever the format asked (conventions
+    §10, kind 3, within one operation).
+    """
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("get_message", "missing")
+    task, _, kwargs = PREVIEWS[name]
+    with pytest.raises(
+        NotFoundError, match=rf"^404 from GET /gmail/v1/users/me/messages/{UNKNOWN_MESSAGE}"
+    ):
+        task(DEMO, UNKNOWN_MESSAGE, **kwargs)
+    assert gmail_calls(respx_mock) == [f"GET messages/{UNKNOWN_MESSAGE}"]
+
+
+@pytest.mark.parametrize(
+    ("given", "named"),
+    [
+        ({"add_label_ids": ["STARRED", "Label_404"]}, "add_label_ids holds Label_404"),
+        ({"remove_label_ids": ["Label_404", "Label_405"]}, "remove_label_ids holds Label_404, "),
+    ],
+    ids=["added", "removed"],
+)
+@pytest.mark.usefixtures("previews_read")
+def test_a_modify_s_preview_refuses_a_label_id_the_mailbox_lacks(
+    respx_mock: respx.MockRouter, given: dict[str, Any], named: str
+) -> None:
+    """``list_labels/ok`` holds the system labels alone, so ``Label_404`` names none; the
+    refusal says what was read, and nothing was changed."""
+    held = {label["id"] for label in answer("list_labels", "ok")["labels"]}
+    assert "STARRED" in held
+    assert "Label_404" not in held
+    with pytest.raises(InvalidRequestError) as info:
+        tasks_write.modify_message(DEMO, MESSAGE, **given)
+    message = info.value.message
+    assert message.startswith(named), message
+    assert "which no label of account demo has; list_labels" in message
+    assert message.endswith(
+        "The message and the mailbox's labels were read, a messages.get of 20 quota units "
+        "and a labels.list of 1, and nothing was changed."
+    )
+    assert gmail_calls(respx_mock) == [f"GET messages/{MESSAGE}", "GET labels"]
+
+
+@pytest.mark.parametrize(
+    ("name", "wrapper"),
+    [
+        ("send_message", "get_profile"),
+        ("modify_message", "labels_list"),
+        ("trash_message", "messages_get"),
+    ],
+)
+@pytest.mark.usefixtures("previews_read")
+def test_a_preview_states_when_its_oldest_read_was_answered(
+    dated: Callable[..., None], name: str, wrapper: str
+) -> None:
+    """Conventions §4: ``retrieved_at`` is the oldest answer the preview read, here the one
+    of ``wrapper``, dated a minute before the others; each time is an input of the test."""
+    oldest = datetime(2026, 12, 4, 9, 0, 0, tzinfo=UTC)
+    later = datetime(2026, 12, 4, 9, 1, 0, tzinfo=UTC)
+    for each in ("get_profile", "labels_list", "messages_get"):
+        dated(each, oldest if each == wrapper else later)
+    task, args, kwargs = PREVIEWS[name]
+    assert task(*args, **kwargs).meta.retrieved_at == oldest
 
 
 # Refusals before any request ---------------------------------------------------------
@@ -1003,8 +1212,9 @@ def original_headers() -> dict[str, str]:
     return {header["name"].lower(): header["value"] for header in message["payload"]["headers"]}
 
 
-def test_a_reply_s_preview_reads_the_original_once(replay_fixture: ReplayFixture) -> None:
-    replay_fixture("oauth2_token", "write")
+def test_a_reply_s_preview_reads_the_original_once(
+    replay_fixture: ReplayFixture, profile: respx.Route
+) -> None:
     route = replay_fixture("create_draft", "reply")
     original = answer("create_draft", "reply")
     headers = original_headers()
@@ -1013,14 +1223,14 @@ def test_a_reply_s_preview_reads_the_original_once(replay_fixture: ReplayFixture
     )
     preview = result.data
     assert isinstance(preview, ComposePreview)
-    assert preview.reads == ["gmail.users.messages.get"], "the original's read, named"
+    assert preview.reads == [MESSAGE_READ, PROFILE_READ], "the original's read, then the sender's"
     assert preview.thread_id == original["threadId"]
     shown = {h.name: h.value for h in preview.headers}
     assert shown["Subject"] == f"Re: {headers['subject']}"
     assert shown["In-Reply-To"] == headers["message-id"]
     references = " ".join(filter(None, [headers.get("references"), headers["message-id"]]))
     assert shown["References"] == references
-    assert route.call_count == 1
+    assert (route.call_count, profile.call_count) == (1, 1)
     query = httpx.URL(sent_urls(route)[-1]).params
     assert query.get_list("format") == ["metadata"]
     assert query.get_list("metadataHeaders") == REPLY_HEADERS
@@ -1041,7 +1251,8 @@ def test_a_reply_states_when_its_original_was_read(
     replay_fixture: ReplayFixture, dated: Callable[..., None], confirm: bool
 ) -> None:
     """The oldest answer of the call (conventions §4): the original's, which the headers and
-    the thread of the reply come from, confirmed too.
+    the thread of the reply come from, here older than the preview's read of the sender;
+    confirmed too, where the original's is the one read.
 
     NOT RECORDED as such: ``create_draft/ok``, the recorded new draft, answers the confirmed
     reply's ``drafts.create``, and the test asserts the time of the read before it alone
@@ -1050,8 +1261,10 @@ def test_a_reply_states_when_its_original_was_read(
     replay_fixture("oauth2_token", "write")
     replay_fixture("create_draft", "reply")
     replay_fixture("create_draft", "ok")
+    replay_fixture("get_profile", "ok")
     read_at = datetime(2026, 12, 2, 9, 0, 0, tzinfo=UTC)
     dated("messages_get", read_at)
+    dated("get_profile", datetime(2026, 12, 2, 9, 0, 1, tzinfo=UTC))
     result = tasks_write.create_draft(
         DEMO,
         to=[OWN],
