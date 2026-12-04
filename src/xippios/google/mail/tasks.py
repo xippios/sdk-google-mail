@@ -84,6 +84,23 @@ MCP_CAPS: Mapping[str, ResultCap] = {
             "reads alone with google_mail_get_message"
         )
     ),
+    # A search's page returns whole, since a cut by its rows would keep the next_page_token
+    # of its last row, past the rows cut: a byte bound of its own, the row bound unchanged
+    # (sdk-core ADR-0038, decision 4; conventions §8). 160 KiB holds 23 rows of 7,123 bytes
+    # each: a recorded row is 475 bytes as compact JSON, which leaves about 6,600 bytes for
+    # To and Cc, some 165 named addresses of 40 bytes as JSON writes them. Gmail bounds a
+    # message it sends at 500 recipients (docs/upstream/pages/quota.md) and states no bound on
+    # a header it receives, so a page past the bound is cut, and the note says to ask for
+    # fewer. No offset pages the cut answer, since a second run reads Gmail again (sdk-core
+    # ADR-0061, decision 9).
+    "search_messages": ResultCap(
+        max_bytes=160 * 1024,
+        note=(
+            "the page's next_page_token follows its last row, not the last row shown: call "
+            "again with a smaller max_results, q and page_token unchanged, to see each row "
+            "before you page on"
+        ),
+    ),
 }
 """Per-tool result caps, keyed by the task function's name (conventions §8, sdk-core ADR-0038)."""
 
@@ -120,7 +137,6 @@ def _meta(
     params: Mapping[str, Any],
     *,
     retrieved_at: datetime | None,
-    notes: list[str] | None = None,
 ) -> ResultMeta:
     """``meta`` of a task's result: ``account`` as the tenant and first in ``request``.
 
@@ -135,7 +151,6 @@ def _meta(
         endpoint=endpoint,
         request={"account": account, **params},
         tenant=account,
-        notes=notes or [],
         **when,
     )
 
