@@ -26,6 +26,10 @@ With ``R`` for ``direnv exec . uv run scripts/record_fixture.py``::
     R list_messages bad_token page_token=not-a-page-token
     R list_messages unknown_label label_ids=Label_0000000000
     R list_messages updates q=category:updates max_results=1
+    R list_drafts ok q=subject:xippios-live
+    R get_draft ok id=<the id create_draft/source.json answered>
+    R get_draft missing id=r1000000000000000000
+    R get_thread two id=<the threadId send_draft/reply.json answered>
 
 and, under demo's write grant (``gmail.modify``), in this order::
 
@@ -38,6 +42,16 @@ and, under demo's write grant (``gmail.modify``), in this order::
     R trash_message ok id=<that id> confirm=true
     R modify_message ok id=<that id> add_label_ids=STARRED remove_label_ids=UNREAD
       confirm=true
+    R create_draft source subject="xippios-live draft" body=<text> confirm=true
+    R update_draft ok id=<the id create_draft/source.json answered> subject="xippios-live
+      draft updated" body=<text> confirm=true
+    R send_draft ok id=<that id> confirm=true
+    R create_draft thread subject="Re: xippios-live draft updated" body=<text>
+      in_reply_to_message_id=<the id send_draft/ok.json answered> confirm=true
+    R send_draft reply id=<the id create_draft/thread_2.json answered> confirm=true
+
+the reads of the drafts, the sent draft and its reply's thread among the writes, as each
+needs the one before it.
 
 ``<operation>`` names the wrapper the fixture belongs to, the directory of conventions
 §10: the fixture lands at ``tests/fixtures/<operation>/<case>.json``. A read task's name
@@ -68,14 +82,18 @@ write safety rule (``CLAUDE.md``, Gmail specifics): demo writes to itself only, 
 message it writes carries ``MARK``, ``xippios-live``, in its Subject.
 
 - ``to``, ``cc`` and ``bcc`` are no parameters of a recording, refused before any
-  request: a composing task (``create_draft``, ``send_message``) is sent to demo's own
-  address alone, which the recorder reads from ``users.getProfile`` at the moment it
+  request: a composing task (``create_draft``, ``update_draft``, ``send_message``) is sent
+  to demo's own address alone, which the recorder reads from ``users.getProfile`` at the moment it
   records (1 unit, not recorded), never from a file or a variable; ``self_only`` then
   refuses, before the task runs, a To, Cc or Bcc that is not that address.
 - A composing task's ``subject`` carries ``MARK``, or the recording is refused before any
   request. ``modify_message`` and ``trash_message`` read the message's Subject first
-  (``format=metadata``, 20 units, not recorded) and refuse one without the marker;
-  ``delete_draft`` deletes the draft ``create_draft`` recorded, by its id.
+  (``format=metadata``, 20 units, not recorded) and refuse one without the marker.
+- ``update_draft``, ``send_draft`` and ``delete_draft`` read the draft's headers first
+  (``drafts.get`` with ``format=metadata``, 20 units, not recorded) and refuse a draft whose
+  Subject carries no marker. ``send_draft`` then reads demo's address from
+  ``users.getProfile`` and refuses a draft whose To is empty or whose To, Cc or Bcc holds
+  any other address, so a draft is sent to demo alone.
 - ``confirm=true`` makes the write; without it the task previews, and a preview that
   reads (a reply's, the original's metadata) records that read.
 
@@ -280,11 +298,15 @@ TASKS: dict[str, Callable[..., Awaitable[Any]]] = {
     "search_messages": tasks.search_messages_async,
     "get_message": tasks.get_message_async,
     "get_thread": tasks.get_thread_async,
+    "list_drafts": tasks.list_drafts_async,
+    "get_draft": tasks.get_draft_async,
 }
 """The read tasks recorded through themselves, by name (fixture directory); module doc."""
 
 WRITE_TASKS: dict[str, Callable[..., Awaitable[Any]]] = {
     "create_draft": tasks_write.create_draft_async,
+    "update_draft": tasks_write.update_draft_async,
+    "send_draft": tasks_write.send_draft_async,
     "delete_draft": tasks_write.delete_draft_async,
     "send_message": tasks_write.send_message_async,
     "trash_message": tasks_write.trash_message_async,
@@ -294,10 +316,12 @@ WRITE_TASKS: dict[str, Callable[..., Awaitable[Any]]] = {
 RECORDED_TASKS = TASKS | WRITE_TASKS
 MARK = "xippios-live"
 """The marker every message demo writes carries in its Subject."""
-COMPOSING = frozenset({"create_draft", "send_message"})
+COMPOSING = frozenset({"create_draft", "update_draft", "send_message"})
 """The write tasks that build a message: sent to demo's own address alone."""
 MARKED_MESSAGES = frozenset({"modify_message", "trash_message"})
 """The write tasks that change a message: only one whose Subject carries ``MARK``."""
+MARKED_DRAFTS = frozenset({"update_draft", "send_draft", "delete_draft"})
+"""The write tasks on a stored draft: only one whose Subject carries ``MARK``."""
 RECIPIENTS = ("to", "cc", "bcc")
 """The address parameters, which the recorder fills and the command line never names."""
 
@@ -306,9 +330,11 @@ def units_of(url: str, method: str = "GET") -> int | None:
     """The quota units of a Gmail call at ``url`` (``quota.md``); ``None`` for another one.
 
     ``messages.get`` costs 20, 60 with ``format`` ``full`` (its default) or ``raw``;
-    ``threads.get`` 40, 120 with ``format`` ``full`` (its default); the writes
-    ``drafts.create`` 10, ``drafts.delete`` 10, ``messages.send`` 100,
-    ``messages.modify`` 5 and ``messages.trash`` 20.
+    ``threads.get`` 40, 120 with ``format`` ``full`` (its default); ``drafts.list`` 5,
+    ``drafts.get`` 20, 60 with ``format`` ``full`` (its default), ``raw`` or ``html``; the
+    writes ``drafts.create`` 10, ``drafts.update`` 15, ``drafts.send`` 100,
+    ``drafts.delete`` 10, ``messages.send`` 100, ``messages.modify`` 5 and
+    ``messages.trash`` 20.
     """
     parsed = httpx.URL(url)
     base = httpx.URL(BASE_URL).path + "/"
@@ -320,20 +346,24 @@ def units_of(url: str, method: str = "GET") -> int | None:
         match segments:
             case ["drafts"]:
                 return 10
-            case ["messages", "send"]:
+            case ["drafts", "send"] | ["messages", "send"]:
                 return 100
             case ["messages", _, "modify"]:
                 return 5
             case ["messages", _, "trash"]:
                 return 20
         return None
+    if method == "PUT":
+        return 15 if len(segments) == 2 and segments[0] == "drafts" else None
     if method == "DELETE":
         return 10 if len(segments) == 2 and segments[0] == "drafts" else None
     match segments:
         case ["profile"] | ["labels"]:
             return 1
-        case ["messages"]:
+        case ["messages"] | ["drafts"]:
             return 5
+        case ["drafts", _]:
+            return 60 if form in ("full", "raw", "html") else 20
         case ["messages", _]:
             return 60 if form in ("full", "raw") else 20
         case ["threads", _]:
@@ -761,6 +791,21 @@ async def demo_address_async() -> str:
     return answer.payload.email_address
 
 
+async def draft_headers_async(draft_id: str) -> dict[str, list[str]]:
+    """The headers of a draft's message, by lower-case name (``format=metadata``, 20 units).
+
+    ``drafts.get`` takes no ``metadataHeaders``, so every header comes; the caller reads the
+    Subject, To, Cc and Bcc.
+    """
+    answer = await api.drafts_get(client_for(DEMO), draft_id, format="metadata")
+    message = answer.payload.message
+    payload = message.payload if message is not None else None
+    found: dict[str, list[str]] = {}
+    for header in payload.headers if payload is not None else []:
+        found.setdefault(header.name.lower(), []).append(header.value)
+    return found
+
+
 async def is_marked_async(message_id: str) -> bool:
     """Whether the message's Subject carries ``MARK`` (``format=metadata``, 20 units)."""
     answer = await api.messages_get(
@@ -774,12 +819,26 @@ async def is_marked_async(message_id: str) -> bool:
 def prepare_write(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """A write task's arguments under the write safety rule, checked before it runs.
 
-    A composing task is addressed to demo's own address alone (``to``), which
-    ``self_only`` checks; a message to modify or trash must carry ``MARK``.
+    A draft to change, send or delete must carry ``MARK``, read first; a composing task is
+    addressed to demo's own address alone (``to``), which ``self_only`` checks, and so is a
+    draft to send, by the To, Cc and Bcc that it holds; a message to modify or trash must
+    carry ``MARK``.
 
     Raises:
         ValueError: The rule refuses the recording; the message names why, never a value.
     """
+    if name in MARKED_DRAFTS:
+        headers = sync(draft_headers_async)(arguments["id"])
+        print("checked: GET the draft's headers (20 quota units)")  # noqa: T201
+        if not any(MARK in value for value in headers.get("subject", [])):
+            raise ValueError(f"the draft's subject carries no {MARK}")
+        if name == "send_draft":
+            own = sync(demo_address_async)()
+            print("checked: GET profile (1 quota unit)")  # noqa: T201
+            try:
+                self_only({key: headers.get(key, []) for key in RECIPIENTS}, own)
+            except ValueError as refused:
+                raise ValueError(f"the draft's {refused}") from None
     if name in COMPOSING:
         own = sync(demo_address_async)()
         print("checked: GET profile (1 quota unit)")  # noqa: T201
