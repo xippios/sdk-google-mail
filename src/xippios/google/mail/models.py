@@ -17,17 +17,18 @@ Three kinds of model live here. The models of the endpoint wrappers are faithful
 (sdk-core ADR-0028): ``Label``, ``ListLabelsResponse``, ``MessageRef``, ``ListMessagesResponse``,
 ``MessagePartHeader``, ``MessagePartBody``, ``MessagePart``, ``Message`` and ``Thread``,
 the MIME tree of a message whole under ``Message.payload``; ``Draft``, the answer of
-``drafts.create``; and ``ModifyMessageRequest``, the body ``messages.modify`` takes. The
-models the read tasks return beside them are projections: ``DecodedMessage`` with its
-``Attachment`` items, the decoded view of sdk-core ADR-0025 that ``_decode.decode_message`` builds
-from a ``Message`` by the parts' MIME roles (conventions §3), and ``SearchPage``, a page of
-``SearchRow`` items, each a message's five metadata headers beside its ids, labels, time,
-size and snippet, with the list's cursor and estimate. The write tasks
-(``tasks_write``) return upstream's answer when confirmed and, without ``confirm``, a
-preview of the package's own: ``ComposePreview`` for a message to send or store as a
-draft, ``ActionPreview`` for a draft to delete or a message to change or trash; a
-draft's deletion, which upstream answers without a body, is acknowledged by
-``DraftDeleted``.
+``drafts.get``, ``drafts.create`` and ``drafts.update``, and ``ListDraftsResponse``;
+and ``ModifyMessageRequest``, the body ``messages.modify`` takes. The models the read tasks
+return beside them are projections: ``DecodedMessage`` with its ``Attachment`` items, the
+decoded view of sdk-core ADR-0025 that ``_decode.decode_message`` builds from a ``Message``
+by the parts' MIME roles (conventions §3), ``DecodedDraft``, a draft's id beside its
+message's decoded view, and ``SearchPage``, a page of ``SearchRow`` items, each a message's
+five metadata headers beside its ids, labels, time, size and snippet, with the list's cursor
+and estimate. The write tasks (``tasks_write``) return upstream's answer when confirmed and,
+without ``confirm``, a preview of the package's own: ``ComposePreview`` for a message to
+send, store as a draft or put in a draft's place, or a stored draft to send,
+``ActionPreview`` for a draft to delete or a message to change or trash; a draft's
+deletion, which upstream answers without a body, is acknowledged by ``DraftDeleted``.
 """
 
 import re
@@ -42,6 +43,7 @@ __all__ = [
     "ActionPreview",
     "Attachment",
     "ComposePreview",
+    "DecodedDraft",
     "DecodedMessage",
     "Draft",
     "DraftDeleted",
@@ -50,6 +52,7 @@ __all__ = [
     "LabelColor",
     "LabelListVisibility",
     "LabelType",
+    "ListDraftsResponse",
     "ListLabelsResponse",
     "ListMessagesResponse",
     "Message",
@@ -360,21 +363,41 @@ class Thread(UpstreamModel):
 
 
 class Draft(UpstreamModel):
-    """``schemas.Draft``: "A draft email in the user's mailbox.", ``drafts.create``'s answer.
+    """``schemas.Draft``: "A draft email in the user's mailbox.".
 
-    ``drafts.create`` takes a ``Draft`` whose ``message`` carries the RFC 2822 text in
-    ``raw`` and answers with the draft stored: its ``id`` and its ``message``, of which
-    the answer sends the ids and labels (``id``, ``threadId``, ``labelIds`` with
-    ``DRAFT``); ``messages.get`` reads the rest by the message's ``id``.
+    ``drafts.create`` and ``drafts.update`` take a ``Draft`` whose ``message`` carries the
+    RFC 2822 text in ``raw`` and answer with the draft stored: its ``id`` and its
+    ``message``, of which the answer sends the ids and labels (``id``, ``threadId``,
+    ``labelIds`` with ``DRAFT``). ``drafts.get`` answers the message in the format asked
+    for, the whole MIME tree with ``full``, and ``drafts.list`` each draft's ``id`` with its
+    message's ``id`` and ``threadId`` alone.
 
     Attributes:
-        id: "The immutable ID of the draft.", what ``drafts.delete`` takes; not the id of
-            its message.
+        id: "The immutable ID of the draft.", what ``drafts.get``, ``drafts.update``,
+            ``drafts.send`` and ``drafts.delete`` take; not the id of its message.
         message: "The message content of the draft."
     """
 
     id: str
     message: Message | None = None
+
+
+class ListDraftsResponse(UpstreamModel):
+    """``schemas.ListDraftsResponse``, the answer of ``users.drafts.list``.
+
+    Attributes:
+        drafts: "List of drafts. Note that the ``Message`` property in each ``Draft``
+            resource only contains an ``id`` and a ``threadId``."; upstream leaves the field
+            out when nothing matches, which reads as ``[]``.
+        next_page_token: ``nextPageToken``, "Token to retrieve the next page of results in
+            the list."; ``None`` on the last page.
+        result_size_estimate: ``resultSizeEstimate``, "Estimated total number of results.",
+            upstream's estimate, not a count.
+    """
+
+    drafts: list[Draft] = Field(default_factory=list)
+    next_page_token: str | None = Field(default=None, validation_alias="nextPageToken")
+    result_size_estimate: int | None = Field(default=None, validation_alias="resultSizeEstimate")
 
 
 class ModifyMessageRequest(UpstreamModel):
@@ -396,24 +419,30 @@ class ModifyMessageRequest(UpstreamModel):
 
 
 class ComposePreview(UpstreamModel):
-    """What ``create_draft`` or ``send_message`` would send; nothing was sent or stored.
+    """What ``create_draft``, ``send_message``, ``update_draft`` or ``send_draft`` would send.
 
-    Returned while ``confirm`` is false. The headers are those of the message the task
-    built (``_compose``), as the standard library renders them, decoded: a header with
-    characters outside ASCII goes out RFC 2047 encoded. ``From`` is not among them: Gmail
-    sets it from the account.
+    Returned while ``confirm`` is false; nothing was sent or stored. For the three tasks that
+    compose, the headers are those of the message the task built (``_compose``), as the
+    standard library renders them, decoded: a header with characters outside ASCII goes out
+    RFC 2047 encoded. For ``send_draft`` they are those of the draft's message as Gmail
+    stores it, read with ``drafts.get``, and the lines its text's, as ``get_draft`` decodes
+    it. ``From`` is not among them: Gmail sets it from the account.
 
     Attributes:
         performed: ``False``: nothing was sent. The tag that tells a preview from
             upstream's answer, which a confirmed call returns.
-        endpoint: The operation the confirmed call sends, ``gmail.users.drafts.create``
-            or ``gmail.users.messages.send``.
+        endpoint: The operation the confirmed call sends, ``gmail.users.drafts.create``,
+            ``gmail.users.messages.send``, ``gmail.users.drafts.update`` or
+            ``gmail.users.drafts.send``.
         action: What the confirmed call does, in one sentence.
-        reads: The operations the preview read (sdk-core ADR-0050):
-            ``["gmail.users.messages.get"]`` for a reply, whose headers and thread are the
-            original's; ``[]`` for a new conversation, whose preview sends no request.
+        reads: The operations the preview read, in the order it read them (sdk-core
+            ADR-0050): ``gmail.users.drafts.get`` for a stored draft, which
+            ``update_draft`` replaces and ``send_draft`` sends, and
+            ``gmail.users.messages.get`` for a reply, whose headers and thread are the
+            original's; ``[]`` for a new message, whose preview sends no request.
         thread_id: The ``threadId`` the confirmed call sends, the original's for a
-            reply; ``None`` for a new conversation.
+            reply; for ``send_draft`` the draft's message's, as Gmail stores it; ``None``
+            for a new conversation.
         headers: The message's To, Cc, Bcc, Subject, In-Reply-To and References, each
             only when set, in that order.
         body_lines: The body's first lines, ``PREVIEW_LINES`` (10) at most.
@@ -433,7 +462,9 @@ class ComposePreview(UpstreamModel):
 class ActionPreview(UpstreamModel):
     """What ``delete_draft``, ``modify_message`` or ``trash_message`` would do; nothing was.
 
-    Returned while ``confirm`` is false; the preview sends no request.
+    Returned while ``confirm`` is false. The preview of ``delete_draft`` reads the draft,
+    as ``get_draft`` does, and shows its message's headers; those of ``modify_message`` and
+    ``trash_message`` send no request.
 
     Attributes:
         performed: ``False``: nothing was changed. The tag that tells a preview from
@@ -442,8 +473,12 @@ class ActionPreview(UpstreamModel):
             ``gmail.users.messages.trash``.
         action: What the confirmed call does, in one sentence.
         id: The draft's id (``delete_draft``) or the message's (the others).
-        reads: The operations the preview read, ``[]``: it shows what the call was given and
-            not the record (sdk-core ADR-0050).
+        reads: The operations the preview read (sdk-core ADR-0050):
+            ``["gmail.users.drafts.get"]`` for ``delete_draft``; ``[]`` for a preview that
+            shows what the call was given and not the record.
+        headers: The To, Cc, Bcc, Subject, In-Reply-To and References of the record read,
+            each only when set, in that order and as Gmail gives them: a draft's message's
+            for ``delete_draft``; ``[]`` for a preview that read nothing.
         add_label_ids: The label ids ``modify_message`` would add; ``[]`` otherwise.
         remove_label_ids: The label ids ``modify_message`` would remove; ``[]``
             otherwise.
@@ -454,6 +489,7 @@ class ActionPreview(UpstreamModel):
     action: str
     id: str
     reads: list[str]
+    headers: list[MessagePartHeader] = Field(default_factory=list)
     add_label_ids: list[str] = Field(default_factory=list)
     remove_label_ids: list[str] = Field(default_factory=list)
 
@@ -528,6 +564,24 @@ class DecodedMessage(UpstreamModel):
     text: str | None
     html: str | None
     attachments: list[Attachment]
+
+
+class DecodedDraft(UpstreamModel):
+    """A draft read by ``get_draft``: its id and its message's decoded view.
+
+    ``id`` is the draft's own, which ``update_draft``, ``send_draft`` and ``delete_draft``
+    take; ``message`` the view that ``get_message`` gives of a message, its HTML left out
+    (this package's ADR-0001, decision 3), built by ``_decode.decode_message`` from the
+    draft's ``message`` as ``drafts.get`` answers it with ``format=full``.
+
+    Attributes:
+        id: The draft's ``id``, e.g. ``r-1234567890123456789``; not its message's.
+        message: The decoded view of the draft's message: its ids, labels (``DRAFT``
+            among them), time, size, snippet, headers, text and attachments' metadata.
+    """
+
+    id: str
+    message: DecodedMessage
 
 
 class SearchRow(UpstreamModel):

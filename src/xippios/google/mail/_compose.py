@@ -55,6 +55,7 @@ __all__ = [
     "compose",
     "encode_raw",
     "preview_headers",
+    "stored_headers",
 ]
 
 POLICY = email.policy.SMTP.clone(cte_type="7bit")
@@ -218,3 +219,14 @@ def preview_headers(message: EmailMessage) -> list[MessagePartHeader]:
         for name in PREVIEW_HEADERS
         if message[name] is not None
     ]
+
+
+def stored_headers(headers: list[MessagePartHeader]) -> list[MessagePartHeader]:
+    """The headers of ``PREVIEW_HEADERS`` among a stored message's, as Gmail gives them.
+
+    The headers of a draft read with ``drafts.get``, e.g. its decoded view's: the first
+    of each name, compared without regard to case, in ``PREVIEW_HEADERS``' order, under
+    that name.
+    """
+    found = ((name, header_value(headers, name)) for name in PREVIEW_HEADERS)
+    return [MessagePartHeader(name=name, value=value) for name, value in found if value is not None]
