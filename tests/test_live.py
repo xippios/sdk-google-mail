@@ -1,7 +1,7 @@
 """Live smoke tests, skipped unless XIPPIOS_LIVE_TESTS=1 (conventions §10).
 
-One test per read task but the draft reads, and the seven write tasks with ``get_draft`` and
-``list_drafts`` in two sequences, so every task is called once at least; the reads pass
+One test per read task but the reads of a draft, an attachment and a label, and the ten write
+tasks with those reads in three sequences, so every task is called once at least; the reads pass
 ``page_token`` (the inbox's next page, where Gmail names one), ``include_html``, ``start``
 and ``limit``. After a run, xippios-core's testing plugin
 prints the requests they sent in one line, ``requests sent by the live run: <n>``: in the log
@@ -34,6 +34,12 @@ draft, reads the reply as the thread's second message with ``start`` and ``limit
 and unstars the first message with two modifies and trashes both. The message it sends
 carries an HTML part and one small text file, which ``get_message`` reads back with
 ``include_html`` and ``get_attachment`` reads as the text that was sent.
+
+The label sequence holds to the same rule for labels: every label it makes carries ``MARK`` in
+its name. It sweeps first, deleting the user labels whose name carries ``MARK`` that an earlier
+run left (``sweep_labels``), and no other label; then it previews and makes one marked label,
+reads it back with ``get_label``, previews and confirms a new name, which carries ``MARK`` too,
+and previews and confirms its deletion, in a ``finally`` through the wrapper.
 """
 
 import base64
@@ -56,6 +62,10 @@ from xippios.google.mail.models import (
     Draft,
     DraftDeleted,
     Label,
+    LabelColor,
+    LabelDeleted,
+    LabelPreview,
+    LabelType,
     ListDraftsResponse,
     ListMessagesResponse,
     Message,
@@ -79,6 +89,8 @@ ATTACHED = OutgoingAttachment(
 )
 SWEPT_DRAFTS = 10
 """The most marked drafts one sweep deletes; the next sweep takes the rest."""
+COLOR = LabelColor(text_color="#ffffff", background_color="#16a766")
+"""A text and a background colour of the palette that ``schemas.LabelColor`` lists."""
 
 pytestmark = pytest.mark.live
 
@@ -461,3 +473,61 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
         for message_id in (reply_id, None if trashed else sent.id):
             if message_id is not None:
                 sync(api.messages_trash)(client_for(demo_account), message_id)
+
+
+def sweep_labels(account: str) -> int:
+    """Delete the user labels whose name carries ``MARK`` that earlier runs left; how many.
+
+    One ``labels.list`` (1 unit) names every label of the mailbox with its type; a label is
+    deleted (5 units) only when it is a user label and its name carries ``MARK``, so no system
+    label and no label that a live test did not make.
+    """
+    labels = tasks.list_labels(account).data
+    left = [label.id for label in labels if label.type == LabelType.USER and MARK in label.name]
+    delete = sync(api.labels_delete)
+    for label_id in left:
+        delete(client_for(account), label_id)
+    return len(left)
+
+
+def test_a_marked_label_is_made_read_back_renamed_and_deleted(demo_account: str) -> None:
+    """Seven requests and 19 units, beside the sweep's one and 5 for each label it deletes.
+
+    ``labels.create``, ``labels.get``, the change's preview read and ``labels.patch``, the
+    deletion's preview read and ``labels.delete``; the creation's preview sends nothing.
+    """
+    sweep_labels(demo_account)
+    name, renamed_name = f"{MARK} label", f"{MARK} label renamed"
+    preview = tasks_write.create_label(demo_account, name=name, color=COLOR).data
+    as_kind(preview, LabelPreview, "the answer without confirm")
+    created = tasks_write.create_label(demo_account, name=name, color=COLOR, confirm=True).data
+    made = as_kind(created, Label, "the confirmed answer")
+    deleted = False
+    try:
+        got = as_kind(tasks.get_label(demo_account, made.id).data, Label, "the read-back")
+        same_label = got.id == made.id and got.name == name
+        assert same_label, "the read-back is the label made"
+        colour_kept = got.color == COLOR
+        assert colour_kept, "the label carries the colour it was made with"
+        counts = (got.messages_total, got.threads_total)
+        assert counts == (0, 0), "a new label is on no message"
+        previewed = tasks_write.update_label(demo_account, made.id, name=renamed_name).data
+        change_reads = as_kind(previewed, LabelPreview, "the change's preview").reads
+        assert change_reads == ["gmail.users.labels.get"]
+        changed = tasks_write.update_label(
+            demo_account, made.id, name=renamed_name, confirm=True
+        ).data
+        renamed = as_kind(changed, Label, "the change's answer")
+        renamed_alone = renamed.name == renamed_name and renamed.color == COLOR
+        assert renamed_alone, "the name changes and the colour stays"
+        deletion = tasks_write.delete_label(demo_account, made.id).data
+        shown = as_kind(deletion, LabelPreview, "the deletion's preview").label
+        shown_name = shown.name if shown is not None else None
+        assert shown_name == renamed_name, "the deletion's preview shows the new name"
+        acknowledgement = tasks_write.delete_label(demo_account, made.id, confirm=True).data
+        acknowledged = acknowledgement == LabelDeleted(id=made.id)
+        assert acknowledged, "the deletion is acknowledged with the label's id"
+        deleted = True
+    finally:
+        if not deleted:
+            sync(api.labels_delete)(client_for(demo_account), made.id)
