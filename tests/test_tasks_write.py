@@ -150,6 +150,7 @@ CHECKING_READS = {
     "send_message": ("google_mail_search_messages", 'q="in:sent"'),
     "modify_message": ("google_mail_get_message", "label_ids"),
     "trash_message": ("google_mail_get_message", "label_ids"),
+    "untrash_message": ("google_mail_get_message", "label_ids"),
     "create_label": ("google_mail_list_labels", "name"),
     "update_label": ("google_mail_get_label", "id"),
     "delete_label": ("google_mail_get_label", "id"),
@@ -208,7 +209,7 @@ async def test_the_write_server_serves_the_write_tasks_only() -> None:
     tool of the read server or a route of the HTTP router (sdk-core ADR-0026: read and write
     never mix).
     """
-    assert len(WRITE_TASKS) == 10
+    assert len(WRITE_TASKS) == 11
     await assert_write_tools(
         mcp_write.build(), list(WRITE_TASKS.values()), read_server=read_server, router=router
     )
@@ -365,6 +366,7 @@ PREVIEWS: dict[str, tuple[Callable[..., Any], tuple[Any, ...], dict[str, Any]]] 
         {"add_label_ids": ["STARRED"], "remove_label_ids": ["UNREAD"]},
     ),
     "trash_message": (tasks_write.trash_message, (DEMO, "19a0b0c0d0e0f001"), {}),
+    "untrash_message": (tasks_write.untrash_message, (DEMO, "19a0b0c0d0e0f001"), {}),
     "create_label": (tasks_write.create_label, (DEMO,), {"name": f"{MARK} label"}),
 }
 
@@ -426,6 +428,7 @@ async def test_every_preview_names_in_reads_what_it_sent(
             "delete_draft": draft_id,
             "modify_message": by_id | {"add_label_ids": ["STARRED"]},
             "trash_message": by_id,
+            "untrash_message": by_id,
             "create_label": {"account": DEMO, "name": f"{MARK} dry run"},
             "update_label": label_id | {"name": f"{MARK} dry run"},
             "delete_label": label_id,
@@ -472,6 +475,7 @@ def _operation(name: str) -> str:
         "delete_draft": "drafts.delete",
         "modify_message": "messages.modify",
         "trash_message": "messages.trash",
+        "untrash_message": "messages.untrash",
         "create_label": "labels.create",
     }[name]
 
@@ -553,6 +557,9 @@ def test_an_action_preview_names_the_message_and_the_labels(respx_mock: respx.Mo
     trashed = tasks_write.trash_message(DEMO, "m1").data
     assert isinstance(trashed, ActionPreview)
     assert trashed.action == "move the message m1 of account demo to the trash"
+    restored = tasks_write.untrash_message(DEMO, "m1").data
+    assert isinstance(restored, ActionPreview)
+    assert restored.action == "take the message m1 of account demo out of the trash"
     assert not respx_mock.calls
 
 
@@ -625,6 +632,7 @@ W: Any = tasks_write
             r"^remove_label_ids holds 101 labels; upstream takes 100 at most",
         ),
         (lambda: W.trash_message(DEMO, " "), r"^id is a message's id, e\.g\. "),
+        (lambda: W.untrash_message(DEMO, "."), r"^id is a message's id, e\.g\. "),
         (lambda: W.delete_draft(DEMO, "", confirm=True), r"^id is a draft's id, e\.g\. "),
     ],
 )
@@ -665,6 +673,7 @@ def test_every_task_that_takes_a_record_s_id_is_held() -> None:
         ("send_draft", "id"),
         ("send_message", "in_reply_to_message_id"),
         ("trash_message", "id"),
+        ("untrash_message", "id"),
         ("update_draft", "id"),
         ("update_draft", "in_reply_to_message_id"),
         ("update_label", "id"),
@@ -821,6 +830,33 @@ def test_trash_message_moves_it_to_the_trash(replay_fixture: ReplayFixture) -> N
     assert "TRASH" in result.data.label_ids
     assert sent_bodies(route)[-1] is None, "trash takes no body"
     assert_meta(result, "gmail.users.messages.trash", {"id": expected["id"]})
+
+
+def test_trash_message_names_the_task_that_undoes_it() -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/24: a trash is undone by a tool of
+    the same server."""
+    assert "``google_mail_untrash_message`` takes it out again" in description(
+        tasks_write.trash_message
+    )
+
+
+def test_untrash_message_takes_it_out_of_the_trash(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The confirmed call sends ``messages.untrash`` once, with no body, and returns the message.
+
+    NOT RECORDED: the answer is the discovery document's ``Message``, the method's response,
+    with made-up ids and labels in the shape of ``trash_message/ok`` (conventions §10, kind 2).
+    """
+    replay_fixture("oauth2_token", "write")
+    message = {"id": "m1", "threadId": "m1", "labelIds": ["INBOX", "UNREAD"]}
+    route = respx_mock.post(f"{BASE}/messages/m1/untrash").respond(200, json=message)
+    result = tasks_write.untrash_message(DEMO, "m1", confirm=True)
+    assert isinstance(result.data, Message)
+    assert (result.data.id, result.data.label_ids) == ("m1", ["INBOX", "UNREAD"])
+    assert route.call_count == 1
+    assert sent_bodies(route)[-1] is None, "untrash takes no body"
+    assert_meta(result, "gmail.users.messages.untrash", {"id": "m1"})
 
 
 @pytest.mark.anyio
