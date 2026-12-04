@@ -33,6 +33,7 @@ With ``R`` for ``direnv exec . uv run scripts/record_fixture.py``::
     R get_message attached id=<the id send_message/attached.json answered> include_html=true
     R get_attachment text message_id=<that id> id=<its text file's attachment id>
     R get_attachment pdf message_id=<that id> id=<its PDF's attachment id>
+    R get_label ok id=<the id create_label/ok.json answered>
 
 and, under demo's write grant (``gmail.modify``), in this order::
 
@@ -54,19 +55,26 @@ and, under demo's write grant (``gmail.modify``), in this order::
     R send_draft reply id=<the id create_draft/thread_2.json answered> confirm=true
     R send_message attached subject="xippios-live attached" body=<text> html=<HTML>
       attachments=<a text file> attachments=<a PDF> confirm=true
+    R create_label ok name="xippios-live label" color='{"textColor": "#ffffff",
+      "backgroundColor": "#16a766"}' confirm=true
+    R update_label ok id=<the id create_label/ok.json answered> name="xippios-live label
+      renamed" confirm=true
+    R delete_label ok id=<that id> confirm=true
 
-the reads of the drafts, the sent draft and its reply's thread, and those of the attached
-message and its two files, among the writes, as each needs the one before it. A recording
-keeps ``att-<n>`` in the place of an attachment's id, and the recorder prints none, so the id
-that ``get_attachment`` takes comes from Gmail's answer to the ``get_message`` before it, read
-in the process that records that answer, before the scrub; no other read is sent for it.
+the reads of the drafts, the sent draft and its reply's thread, those of the attached
+message and its two files, and the read of the label between its making and its change,
+among the writes, as each needs the one before it. A recording keeps ``att-<n>`` in the place
+of an attachment's id, and the recorder prints none, so the id that ``get_attachment`` takes
+comes from Gmail's answer to the ``get_message`` before it, read in the process that records
+that answer, before the scrub; no other read is sent for it.
 
 ``<operation>`` names the wrapper the fixture belongs to, the directory of conventions
 §10: the fixture lands at ``tests/fixtures/<operation>/<case>.json``. A read task's name
 in its place (``TASKS``) records through the task itself: ``key=value`` arguments are the
 task's own parameters (``q``, ``max_results``, ``id``; a list parameter such as
-``label_ids`` repeated, a flag ``true`` or ``false``, and a file to attach by its path,
-``attachments=<path>``, one for each file), the account is demo, and every
+``label_ids`` repeated, a flag ``true`` or ``false``, a file to attach by its path,
+``attachments=<path>``, one for each file, and a model such as a label's ``color`` a JSON
+object), the account is demo, and every
 Gmail exchange the task makes is written under the task's name (conventions §10: a
 fixture recorded through a task lives under the task's name), the first as
 ``<task>/<case>.json`` and the k-th, from the second on, as ``<task>/<case>_<k>.json``:
@@ -103,8 +111,12 @@ message it writes carries ``MARK``, ``xippios-live``, in its Subject.
   Subject carries no marker. ``send_draft`` then reads demo's address from
   ``users.getProfile`` and refuses a draft whose To is empty or whose To, Cc or Bcc holds
   any other address, so a draft is sent to demo alone.
+- A label that ``create_label`` makes, or that ``update_label`` names anew, carries ``MARK``
+  in its ``name``, or the recording is refused before any request. ``update_label`` and
+  ``delete_label`` read the label first (``labels.get``, 1 unit, not recorded) and refuse one
+  whose name carries no marker, a system label's among them.
 - ``confirm=true`` makes the write; without it the task previews, and a preview that
-  reads (a reply's, the original's metadata) records that read.
+  reads (a reply's, the original's metadata, a label's) records that read.
 
 A read task that Gmail refuses with a 400 or a 404 is recorded all the same, its answer
 written as the task's fixture, so that a replay holds the error's class (``missing`` and
@@ -113,7 +125,8 @@ printed as ``sent: <method> <status> (<units>)``, those before an error of the t
 with ``, id <id>`` where a write's answer names the draft or the message it made: so a write
 that the recorder sent and did not record is named. Where no answer names it and the task's
 error leaves the outcome unknown, after a 5xx or a failure in transit, the recorder says that
-the write may have been applied and that the search for ``MARK`` in the subject finds it.
+the write may have been applied and that the search for ``MARK`` in the subject finds it, or
+for a label that ``list_labels`` names it.
 
 The request a write records holds its JSON body; ``MessageScrub`` reads it as it reads an
 answer and scrubs every string, but its ``raw``, the whole message with demo's address and
@@ -229,6 +242,7 @@ from typing import Any, TypeGuard
 from urllib.parse import parse_qsl, quote_plus, unquote_plus, urlencode
 
 import httpx
+from pydantic import BaseModel
 from xippios.core import (
     AsyncClient,
     InvalidRequestError,
@@ -312,6 +326,7 @@ TASKS: dict[str, Callable[..., Awaitable[Any]]] = {
     "list_drafts": tasks.list_drafts_async,
     "get_draft": tasks.get_draft_async,
     "get_attachment": tasks.get_attachment_async,
+    "get_label": tasks.get_label_async,
 }
 """The read tasks recorded through themselves, by name (fixture directory); module doc."""
 
@@ -323,17 +338,24 @@ WRITE_TASKS: dict[str, Callable[..., Awaitable[Any]]] = {
     "send_message": tasks_write.send_message_async,
     "trash_message": tasks_write.trash_message_async,
     "modify_message": tasks_write.modify_message_async,
+    "create_label": tasks_write.create_label_async,
+    "update_label": tasks_write.update_label_async,
+    "delete_label": tasks_write.delete_label_async,
 }
 """The write tasks recorded through themselves, under the write safety rule (module doc)."""
 RECORDED_TASKS = TASKS | WRITE_TASKS
 MARK = "xippios-live"
-"""The marker every message demo writes carries in its Subject."""
+"""The marker every message demo writes carries in its Subject, and every label in its name."""
 COMPOSING = frozenset({"create_draft", "update_draft", "send_message"})
 """The write tasks that build a message: sent to demo's own address alone."""
 MARKED_MESSAGES = frozenset({"modify_message", "trash_message"})
 """The write tasks that change a message: only one whose Subject carries ``MARK``."""
 MARKED_DRAFTS = frozenset({"update_draft", "send_draft", "delete_draft"})
 """The write tasks on a stored draft: only one whose Subject carries ``MARK``."""
+NAMING_LABELS = frozenset({"create_label", "update_label"})
+"""The write tasks that name a label: a ``name`` given carries ``MARK``."""
+MARKED_LABELS = frozenset({"update_label", "delete_label"})
+"""The write tasks on a stored label: only one whose name carries ``MARK``."""
 RECIPIENTS = ("to", "cc", "bcc")
 """The address parameters, which the recorder fills and the command line never names."""
 
@@ -343,10 +365,11 @@ def units_of(url: str, method: str = "GET") -> int | None:
 
     ``messages.get`` costs 20, 60 with ``format`` ``full`` (its default) or ``raw``;
     ``threads.get`` 40, 120 with ``format`` ``full`` (its default); ``drafts.list`` 5,
-    ``drafts.get`` 20, 60 with ``format`` ``full`` (its default), ``raw`` or ``html``; the
-    writes ``drafts.create`` 10, ``drafts.update`` 15, ``drafts.send`` 100,
-    ``drafts.delete`` 10, ``messages.send`` 100, ``messages.modify`` 5 and
-    ``messages.trash`` 20.
+    ``drafts.get`` 20, 60 with ``format`` ``full`` (its default), ``raw`` or ``html``;
+    ``labels.get`` 1; the writes ``drafts.create`` 10, ``drafts.update`` 15, ``drafts.send``
+    100, ``drafts.delete`` 10, ``messages.send`` 100, ``messages.modify`` 5,
+    ``messages.trash`` 20, ``labels.create`` 5, ``labels.delete`` 5 and ``labels.patch`` 5,
+    which the page does not list: those of ``labels.update``, the same change.
     """
     parsed = httpx.URL(url)
     base = httpx.URL(BASE_URL).path + "/"
@@ -358,6 +381,8 @@ def units_of(url: str, method: str = "GET") -> int | None:
         match segments:
             case ["drafts"]:
                 return 10
+            case ["labels"]:
+                return 5
             case ["drafts", "send"] | ["messages", "send"]:
                 return 100
             case ["messages", _, "modify"]:
@@ -367,10 +392,17 @@ def units_of(url: str, method: str = "GET") -> int | None:
         return None
     if method == "PUT":
         return 15 if len(segments) == 2 and segments[0] == "drafts" else None
+    if method == "PATCH":
+        return 5 if len(segments) == 2 and segments[0] == "labels" else None
     if method == "DELETE":
-        return 10 if len(segments) == 2 and segments[0] == "drafts" else None
+        match segments:
+            case ["drafts", _]:
+                return 10
+            case ["labels", _]:
+                return 5
+        return None
     match segments:
-        case ["profile"] | ["labels"]:
+        case ["profile"] | ["labels"] | ["labels", _]:
             return 1
         case ["messages"] | ["drafts"]:
             return 5
@@ -416,7 +448,8 @@ def task_arguments(name: str, pairs: Sequence[tuple[str, str]]) -> dict[str, Any
     """The keyword arguments of task ``name`` from ``key=value`` pairs, typed by its signature.
 
     A ``list`` parameter collects its repeated pairs, ``attachments`` the files at their
-    paths (``attached_file``), a ``bool`` takes ``true`` or ``false``, an ``int`` digits;
+    paths (``attached_file``), a ``bool`` takes ``true`` or ``false``, an ``int`` digits, a
+    model, such as a label's ``LabelColor``, a JSON object;
     ``account`` is never one, the recorder's account is demo, and neither are a composing
     task's ``to``, ``cc`` and ``bcc``, which it fills.
 
@@ -449,6 +482,11 @@ def task_arguments(name: str, pairs: Sequence[tuple[str, str]]) -> dict[str, Any
             if not raw.isdigit():
                 raise ValueError(f"{key} is a whole number")
             values[key] = int(raw)
+        elif inspect.isclass(kind) and issubclass(kind, BaseModel):
+            try:
+                values[key] = kind.model_validate_json(raw)
+            except ValueError:
+                raise ValueError(f"{key} is a JSON object of {kind.__name__}") from None
         else:
             values[key] = raw
     missing = [
@@ -785,6 +823,9 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             parser.error(str(refused))
         if args.operation in COMPOSING and MARK not in args.task_arguments["subject"]:
             parser.error(f"every message demo writes carries {MARK} in its subject")
+        named = args.task_arguments.get("name")
+        if args.operation in NAMING_LABELS and named is not None and MARK not in named:
+            parser.error(f"every label demo makes or names carries {MARK} in its name")
         return args
     if args.operation == TOKEN and (args.garbage_bearer or args.params):
         parser.error(f"{TOKEN} takes no parameters and no --garbage-bearer")
@@ -851,13 +892,19 @@ async def is_marked_async(message_id: str) -> bool:
     return any(h.name.lower() == "subject" and MARK in h.value for h in headers)
 
 
+async def label_name_async(label_id: str) -> str:
+    """The name of a label of demo's mailbox (``labels.get``, 1 unit), outside any recording."""
+    answer = await api.labels_get(client_for(DEMO), label_id)
+    return answer.payload.name
+
+
 def prepare_write(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """A write task's arguments under the write safety rule, checked before it runs.
 
     A draft to change, send or delete must carry ``MARK``, read first; a composing task is
     addressed to demo's own address alone (``to``), which ``self_only`` checks, and so is a
     draft to send, by the To, Cc and Bcc that it holds; a message to modify or trash must
-    carry ``MARK``.
+    carry ``MARK``, and so must the name of a label to change or delete, read first.
 
     Raises:
         ValueError: The rule refuses the recording; the message names why, never a value.
@@ -884,6 +931,11 @@ def prepare_write(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         print("checked: GET the message's Subject (20 quota units)")  # noqa: T201
         if not marked:
             raise ValueError(f"the message's subject carries no {MARK}")
+    elif name in MARKED_LABELS:
+        label = sync(label_name_async)(arguments["id"])
+        print("checked: GET the label's name (1 quota unit)")  # noqa: T201
+        if MARK not in label:
+            raise ValueError(f"the label's name carries no {MARK}")
     return arguments
 
 
@@ -1296,6 +1348,10 @@ MAY_BE_APPLIED = (
     f'the write may have been applied: the search subject:"{MARK}" finds it, in:drafts for a draft'
 )
 """The recorder's sentence where no answer names the write's id and it may have been applied."""
+LABEL_MAY_BE_APPLIED = (
+    f"the write may have been applied: list_labels names a label whose name carries {MARK}"
+)
+"""The same sentence for a write on a label, which no search of messages finds."""
 REFUSED_READ = frozenset({400, 404})
 """The statuses of a read task's answer that the recorder writes as the task's fixture."""
 
@@ -1341,7 +1397,8 @@ def record_task(args: argparse.Namespace) -> int:
         if not is_refused_read(args.operation, error, responses):
             print(f"nothing written: {raised_line}")  # noqa: T201
             if args.operation in WRITE_TASKS and OUTCOME_UNKNOWN in str(error):
-                print(MAY_BE_APPLIED)  # noqa: T201
+                labelled = args.operation in NAMING_LABELS | MARKED_LABELS
+                print(LABEL_MAY_BE_APPLIED if labelled else MAY_BE_APPLIED)  # noqa: T201
             return 1
         print(f"{raised_line}; its answer is recorded")  # noqa: T201
     if not responses:
