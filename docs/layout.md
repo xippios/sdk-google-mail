@@ -48,8 +48,8 @@ tests/
                    scaffold
   test_tasks_messages.py  the read tasks on labels, messages and threads: replays, MCP
                    calls, the search's bound, its pages and its default page against the
-                   discovery document, the thread's slice and cut note, and the decoder's
-                   rules on messages built in memory
+                   discovery document, the thread's slice, its end and its cut note, and the
+                   decoder's rules on messages built in memory
   test_tasks_write.py  the write tasks: previews that send nothing, the refusals before
                    any request, those of an id for the read tasks too, the composer, replays
                    and MCP calls of the confirmed tools, the write server (core's

@@ -33,7 +33,7 @@ from typing import Any
 from xippios.core import Result, ResultCap, ResultMeta, list_task, sync
 
 from xippios.google.mail import api
-from xippios.google.mail._client import SOURCE, TENANTS, client_for, refused
+from xippios.google.mail._client import SOURCE, TENANTS, client_for, refused, refused_after
 from xippios.google.mail._decode import decode_message, header_value
 from xippios.google.mail.api.get_profile import ENDPOINT as GET_PROFILE
 from xippios.google.mail.api.labels_list import ENDPOINT as LABELS_LIST
@@ -398,8 +398,9 @@ async def get_thread_async(
 
     Each message as ``google_mail_get_message`` shows it, its HTML version left out:
     headers, text and attachments' names. ``start`` and ``limit`` read a long thread in
-    parts; a cut answer says where to resume. One call, 120 quota units, whatever part
-    is shown.
+    parts; a cut answer says where to resume, and a ``start`` past the last message is
+    refused, naming how many the thread holds. One call, 120 quota units, whatever part is
+    shown.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -413,7 +414,8 @@ async def get_thread_async(
 
     Raises:
         InvalidRequestError: ``id`` is empty, ``.`` or ``..``, ``start`` is below 0 or
-            ``limit`` below 1, before any request.
+            ``limit`` below 1, before any request; or ``start`` is at or past the number of
+            the thread's messages, after the one request, naming that number.
     """
     _check_id("id", id, THREAD_ID)
     if start < 0:
@@ -421,6 +423,15 @@ async def get_thread_async(
     if limit is not None and limit < 1:
         raise refused(f"limit is {limit}; show at least 1 message, or omit it")
     answer = await api.threads_get(client_for(account), id, format="full")
+    count = len(answer.payload.messages)
+    if start >= count:
+        raise refused_after(
+            f"start is {start}; thread {id} holds {count} "
+            f"{'message' if count == 1 else 'messages'}, counted from 0, so start is below "
+            f"{count}",
+            "The thread was read, one threads.get request of 120 quota units, and none of it "
+            "is shown.",
+        )
     end = None if limit is None else start + limit
     views = [
         decode_message(message, endpoint=THREADS_GET)
