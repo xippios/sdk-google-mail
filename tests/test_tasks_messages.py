@@ -609,10 +609,31 @@ def test_get_thread_shows_the_slice_start_and_limit_name(replay_fixture: ReplayF
     first = tasks.get_thread(DEMO, thread["id"], start=0, limit=1)
     assert [view.id for view in first.data] == [thread["messages"][0]["id"]]
     assert (first.meta.request["start"], first.meta.request["limit"]) == (0, 1)
-    past = tasks.get_thread(DEMO, thread["id"], start=count)
-    assert past.data == []
-    assert past.meta.request["start"] == count
-    assert "limit" not in past.meta.request, "an omitted limit is not recorded"
+    last = tasks.get_thread(DEMO, thread["id"], start=count - 1)
+    assert [view.id for view in last.data] == [thread["messages"][-1]["id"]]
+    assert "limit" not in last.meta.request, "an omitted limit is not recorded"
+
+
+@pytest.mark.parametrize("past", [0, 1])
+def test_a_start_at_or_past_the_thread_s_end_is_refused_after_its_read(
+    replay_fixture: ReplayFixture, past: int
+) -> None:
+    """The task learns the thread's length from its one request, so the refusal comes after
+    it, names the length and says what was sent, where 0.3.0 answered ``[]``."""
+    replay_fixture("oauth2_token", "ok")
+    route = replay_fixture("get_thread", "ok")
+    thread = answer("get_thread", "ok")
+    count = len(thread["messages"])
+    start = count + past
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_thread(DEMO, thread["id"], start=start)
+    shown = "message" if count == 1 else "messages"
+    assert info.value.message == (
+        f"start is {start}; thread {thread['id']} holds {count} {shown}, counted from 0, so "
+        f"start is below {count}. The thread was read, one threads.get request of 120 quota "
+        "units, and none of it is shown."
+    )
+    assert route.call_count == 1, "the one request, which found the length"
 
 
 @pytest.mark.parametrize(("start", "limit"), [(-1, None), (0, 0), (2, -3)])
