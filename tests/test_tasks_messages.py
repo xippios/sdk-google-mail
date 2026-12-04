@@ -713,27 +713,36 @@ def test_get_thread_returns_each_message_s_view_as_text(replay_fixture: ReplayFi
 
 
 def test_get_thread_shows_the_slice_start_and_limit_name(replay_fixture: ReplayFixture) -> None:
+    """``get_thread/two``: a message and the reply to it, in the order Gmail answered them."""
     replay_fixture("oauth2_token", "ok")
-    replay_fixture("get_thread", "ok")
-    thread = answer("get_thread", "ok")
-    count = len(thread["messages"])
-    first = tasks.get_thread(DEMO, thread["id"], start=0, limit=1)
-    assert [view.id for view in first.data] == [thread["messages"][0]["id"]]
-    assert (first.meta.request["start"], first.meta.request["limit"]) == (0, 1)
-    last = tasks.get_thread(DEMO, thread["id"], start=count - 1)
-    assert [view.id for view in last.data] == [thread["messages"][-1]["id"]]
-    assert "limit" not in last.meta.request, "an omitted limit is not recorded"
+    route = replay_fixture("get_thread", "two")
+    thread = answer("get_thread", "two")
+    first, reply = thread["messages"]
+    whole = tasks.get_thread(DEMO, thread["id"])
+    assert [view.id for view in whole.data] == [first["id"], reply["id"]]
+    head = tasks.get_thread(DEMO, thread["id"], start=0, limit=1)
+    assert [view.id for view in head.data] == [first["id"]]
+    assert (head.meta.request["start"], head.meta.request["limit"]) == (0, 1)
+    tail = tasks.get_thread(DEMO, thread["id"], start=1)
+    assert [view.id for view in tail.data] == [reply["id"]]
+    assert "limit" not in tail.meta.request, "an omitted limit is not recorded"
+    assert tail.meta.request["start"] == 1
+    replied = {h.name.lower(): h.value for h in tail.data[0].headers}
+    opened = {h.name.lower(): h.value for h in head.data[0].headers}
+    assert replied["in-reply-to"] == opened["message-id"], "the second answers the first"
+    assert route.call_count == 3, "each slice is one request of the whole thread"
 
 
+@pytest.mark.parametrize("case", ["ok", "two"])
 @pytest.mark.parametrize("past", [0, 1])
 def test_a_start_at_or_past_the_thread_s_end_is_refused_after_its_read(
-    replay_fixture: ReplayFixture, past: int
+    replay_fixture: ReplayFixture, past: int, case: str
 ) -> None:
     """The task learns the thread's length from its one request, so the refusal comes after
     it, names the length and says what was sent, where 0.3.0 answered ``[]``."""
     replay_fixture("oauth2_token", "ok")
-    route = replay_fixture("get_thread", "ok")
-    thread = answer("get_thread", "ok")
+    route = replay_fixture("get_thread", case)
+    thread = answer("get_thread", case)
     count = len(thread["messages"])
     start = count + past
     with pytest.raises(InvalidRequestError) as info:
@@ -758,46 +767,33 @@ def test_get_thread_refuses_a_bad_slice_before_any_request(
     assert not respx_mock.calls
 
 
-@pytest.mark.parametrize(("start", "resume"), [(0, 2), (4, 6)])
-def test_a_cut_thread_says_where_to_resume(
-    replay_fixture: ReplayFixture, start: int, resume: int
-) -> None:
-    """Core's cap reads the integer ``start`` of ``meta.request`` (conventions §8).
-
-    The recorded thread holds one message, so the result is made three times as long in
-    memory and cut at two rows; the note is the tool's own, from ``MCP_CAPS``.
-    """
+def test_a_cut_thread_says_where_to_resume(replay_fixture: ReplayFixture) -> None:
+    """Core's cap reads the integer ``start`` of ``meta.request`` (conventions §8): the
+    recorded thread of two, as the task returns it, cut at one row; the note is the tool's
+    own, from ``MCP_CAPS``."""
     replay_fixture("oauth2_token", "ok")
-    replay_fixture("get_thread", "ok")
-    thread = answer("get_thread", "ok")
+    replay_fixture("get_thread", "two")
+    thread = answer("get_thread", "two")
     result = tasks.get_thread(DEMO, thread["id"])
-    long = result.model_copy(
-        update={
-            "data": result.data * 3,
-            "meta": result.meta.model_copy(
-                update={"request": {**result.meta.request, "start": start}}
-            ),
-        }
-    )
     note = tasks.MCP_CAPS["get_thread"].note
-    capped = json.loads(cap_result(long, ResultCap(max_rows=2, note=note)))
-    assert len(capped["data"]) == 2
+    capped = json.loads(cap_result(result, ResultCap(max_rows=1, note=note)))
+    assert [view["id"] for view in capped["data"]] == [thread["messages"][0]["id"]]
     assert capped["note"] == (
-        f"showing 2 of 3 rows (cap: 2 rows or 65536 bytes); {note}; resume with start={resume}"
+        f"showing 1 of 2 rows (cap: 1 rows or 65536 bytes); {note}; resume with start=1"
     )
 
 
 @pytest.mark.anyio
 async def test_get_thread_over_mcp(replay_fixture: ReplayFixture) -> None:
     replay_fixture("oauth2_token", "ok")
-    replay_fixture("get_thread", "ok")
-    thread = answer("get_thread", "ok")
+    replay_fixture("get_thread", "two")
+    thread = answer("get_thread", "two")
     payload = await mcp_call(
-        server, "google_mail_get_thread", {"account": DEMO, "id": thread["id"]}
+        server, "google_mail_get_thread", {"account": DEMO, "id": thread["id"], "start": 1}
     )
-    assert [view["id"] for view in payload["data"]] == [m["id"] for m in thread["messages"]]
-    assert payload["meta"]["request"]["start"] == 0
-    assert "note" not in payload, "one message fits the cap"
+    assert [view["id"] for view in payload["data"]] == [thread["messages"][1]["id"]]
+    assert payload["meta"]["request"]["start"] == 1
+    assert "note" not in payload, "the reply fits the cap"
 
 
 def test_mcp_caps_name_four_tools_and_the_search_alone_passes_the_default_bytes() -> None:

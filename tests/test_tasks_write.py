@@ -369,16 +369,10 @@ def is_read(request: httpx.Request) -> bool:
     return request.method == "GET" or str(request.url) == TOKEN_URL
 
 
-def stored_draft(respx_mock: respx.MockRouter) -> str:
-    """The id of ``create_draft/ok``'s draft, whose ``drafts.get`` is routed.
-
-    NOT RECORDED as such: ``create_draft/ok``'s answer, the draft stored, is served for that
-    draft's ``drafts.get``, in a test that asserts only what was sent (conventions §10,
-    kind 3).
-    """
-    stored = answer("create_draft", "ok")
-    respx_mock.get(f"{BASE}/drafts/{stored['id']}").respond(200, json=stored)
-    return str(stored["id"])
+def stored_draft(replay_fixture: ReplayFixture) -> str:
+    """The id of ``get_draft/ok``'s draft, whose ``drafts.get`` replays."""
+    replay_fixture("get_draft", "ok")
+    return str(answer("get_draft", "ok")["id"])
 
 
 @pytest.mark.anyio
@@ -389,7 +383,7 @@ async def test_every_preview_names_in_reads_what_it_sent(
     ADR-0050): no request but the original's read, and ``reads`` empty without one."""
     replay_fixture("oauth2_token", "write")
     replay_fixture("create_draft", "reply")
-    draft = stored_draft(respx_mock)
+    draft = stored_draft(replay_fixture)
     composed = {"account": DEMO, "to": [OWN], "subject": f"{MARK} dry run", "body": BODY}
     reply = composed | {"in_reply_to_message_id": answer("create_draft", "reply")["id"]}
     by_id = {"account": DEMO, "id": "19a0b0c0d0e0f001"}
@@ -981,17 +975,14 @@ def test_a_reply_states_when_its_original_was_read(
 
 
 def test_a_confirmed_reply_joins_the_thread(replay_fixture: ReplayFixture) -> None:
-    """The recorded draft answers the stored reply; what counts is what was sent.
-
-    NOT RECORDED as such: ``create_draft/ok``, the recorded new draft, answers the reply's
-    ``drafts.create``, in a test that asserts only what was sent (conventions §10, kind 3).
-    """
+    """``create_draft/thread``: the sent message's read, then the reply draft stored in its
+    thread, as Gmail answered it."""
     replay_fixture("oauth2_token", "write")
-    replay_fixture("create_draft", "reply")
-    created = replay_fixture("create_draft", "ok")
-    original = answer("create_draft", "reply")
-    headers = original_headers()
-    tasks_write.create_draft(
+    read = replay_fixture("create_draft", "thread")
+    created = replay_fixture("create_draft", "thread_2")
+    original = answer("create_draft", "thread")
+    headers = {h["name"].lower(): h["value"] for h in original["payload"]["headers"]}
+    result = tasks_write.create_draft(
         DEMO,
         to=[OWN],
         subject="",
@@ -999,6 +990,11 @@ def test_a_confirmed_reply_joins_the_thread(replay_fixture: ReplayFixture) -> No
         in_reply_to_message_id=original["id"],
         confirm=True,
     )
+    assert isinstance(result.data, Draft)
+    assert result.data.id == answer("create_draft", "thread_2")["id"]
+    assert result.data.message is not None
+    assert result.data.message.thread_id == original["threadId"], "Gmail kept it in the thread"
+    assert (read.call_count, created.call_count) == (1, 1)
     sent = sent_bodies(created)[-1]
     assert sent["message"]["threadId"] == original["threadId"]
     message = decoded(sent["message"]["raw"])
