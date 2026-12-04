@@ -1479,3 +1479,195 @@ def test_the_units_of_a_write_follow_the_quota_page(
     recorder: ModuleType, method: str, path: str, units: int | None
 ) -> None:
     assert recorder.units_of(f"{GMAIL}/{path}", method) == units
+
+
+# Labels: made, changed and deleted only with the marker -------------------------------
+
+LABEL_COLOR = '{"textColor": "#ffffff", "backgroundColor": "#16a766"}'
+"""A colour of the palette that ``schemas.LabelColor`` lists, as the command line takes it."""
+
+
+def made_up_label(name: str) -> dict[str, Any]:
+    """A user label as ``labels.get`` answers it: the discovery document's ``Label`` in the
+    shape of ``list_labels/ok``'s items, named ``name``, made up (conventions §10, kind 2)."""
+    return {"id": "Label_7", "name": name, "type": "user", "messagesTotal": 0}
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["create_label", "ok", "name=Invoices", "confirm=true"],
+        ["create_label", "ok", "confirm=true"],
+        ["create_label", "ok", "name=xippios-live label", "color=green"],
+        ["create_label", "ok", "name=xippios-live label", 'color={"textColor": 1}x'],
+        ["update_label", "ok", "id=Label_7", "name=Invoices", "confirm=true"],
+        ["delete_label", "ok", "confirm=true"],
+        ["get_label", "ok"],
+    ],
+    ids=[
+        "unmarked",
+        "nameless",
+        "colour-no-json",
+        "colour-bad-json",
+        "renamed-unmarked",
+        "no-id",
+        "get-no-id",
+    ],
+)
+def test_a_label_recording_refuses_before_any_request(
+    recorder: ModuleType, respx_mock: respx.MockRouter, argv: list[str]
+) -> None:
+    """A label that demo makes, or names anew, carries the marker in its name."""
+    with pytest.raises(SystemExit) as info:
+        recorder.main(argv)
+    assert info.value.code == 2
+    assert not respx_mock.calls
+
+
+def test_a_colour_is_given_as_a_json_object(recorder: ModuleType) -> None:
+    args = recorder.parse_args(
+        ["create_label", "ok", "name=xippios-live label", f"color={LABEL_COLOR}", "confirm=true"]
+    )
+    color = args.task_arguments["color"]
+    assert (color.text_color, color.background_color) == ("#ffffff", "#16a766")
+    assert args.task_arguments["name"] == "xippios-live label"
+    assert args.task_arguments["confirm"] is True
+    args = recorder.parse_args(
+        ["update_label", "ok", "id=Label_7", "label_list_visibility=labelHide"]
+    )
+    assert args.task_arguments == {"id": "Label_7", "label_list_visibility": "labelHide"}
+
+
+def test_a_marked_label_is_made_without_a_check_and_recorded(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The marker stands in the name given, so nothing is read before the write.
+
+    NOT RECORDED: the answer, ``made_up_label``'s (conventions §10, kind 2).
+    """
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    token = replay_fixture("oauth2_token", "write")
+    write = respx_mock.post(f"{GMAIL}/labels").respond(
+        200, json=made_up_label("xippios-live label")
+    )
+    argv = ["create_label", "ok", "name=xippios-live label", f"color={LABEL_COLOR}", "confirm=true"]
+    assert recorder.main(argv) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "sent: POST 200 (5 quota units), id Label_7"
+    assert (token.call_count, write.call_count) == (1, 1), "no check before the write"
+    assert sent_bodies(write) == [{"name": "xippios-live label", "color": json.loads(LABEL_COLOR)}]
+    written = load_fixture(tmp_path / "fixtures" / "create_label" / "ok.json")
+    assert json.loads(written.request.body or "") == sent_bodies(write)[0]
+
+
+# NOT RECORDED: the answers to the writes, the discovery document's Label and labels.delete's
+# empty answer, made up (conventions §10, kind 2).
+LABEL_WRITES = [
+    (
+        "update_label",
+        ["name=xippios-live label renamed"],
+        "PATCH",
+        httpx.Response(200, json=made_up_label("xippios-live label renamed")),
+    ),
+    ("delete_label", [], "DELETE", httpx.Response(204)),
+]
+"""Each write on a stored label: its task, its own arguments beside ``id=Label_7
+confirm=true``, its method and Gmail's answer."""
+
+
+@pytest.mark.parametrize(("name", "status"), [("Invoices", 1), ("xippios-live label", 0)])
+@pytest.mark.parametrize(
+    ("task", "arguments", "method", "answer"), LABEL_WRITES, ids=[w[0] for w in LABEL_WRITES]
+)
+def test_only_a_marked_label_is_changed_or_deleted(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    task: str,
+    arguments: list[str],
+    method: str,
+    answer: httpx.Response,
+    name: str,
+    status: int,
+) -> None:
+    """The label's name is read first (``labels.get``, 1 unit, not recorded), and one without
+    the marker stops the write, a system label's among them.
+
+    NOT RECORDED: the label, ``made_up_label``'s (conventions §10, kind 2).
+    """
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "write")
+    read = respx_mock.get(f"{GMAIL}/labels/Label_7").respond(200, json=made_up_label(name))
+    write = respx_mock.route(method=method, url=f"{GMAIL}/labels/Label_7").mock(return_value=answer)
+    assert recorder.main([task, "ok", "id=Label_7", *arguments, "confirm=true"]) == status
+    lines = capsys.readouterr().out.splitlines()
+    assert read.call_count == 1
+    assert lines[0] == "checked: GET the label's name (1 quota unit)"
+    assert write.call_count == (1 if status == 0 else 0)
+    assert (tmp_path / "fixtures" / task).exists() == (status == 0)
+    if status == 1:
+        assert lines[1:] == [
+            f"nothing written: {task} refused: the label's name carries no xippios-live"
+        ]
+    else:
+        files = [path.name for path in (tmp_path / "fixtures" / task).iterdir()]
+        assert files == ["ok.json"], "the check is not recorded"
+    if status == 0 and task == "update_label":
+        assert sent_bodies(write) == [{"name": "xippios-live label renamed"}]
+
+
+def test_a_label_whose_write_met_a_503_may_have_been_made(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No answer names an id, so the recorder says what finds the label.
+
+    NOT RECORDED: the ``backendError`` sample of ``docs/upstream/pages/handle-errors.md`` as a
+    503, one of the statuses the page lists beside it (conventions §10, kind 2).
+    """
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "write")
+    error = {"domain": "global", "reason": "backendError", "message": "Backend Error"}
+    body = {"error": {"errors": [error], "code": 503, "message": "Backend Error"}}
+    write = respx_mock.post(f"{GMAIL}/labels").respond(503, json=body)
+    assert recorder.main(["create_label", "ok", "name=xippios-live label", "confirm=true"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert write.call_count == 1, "sent once"
+    assert lines[0] == "sent: POST 503 (5 quota units)"
+    assert lines[1].endswith("The request was sent once and its outcome is unknown.")
+    assert lines[2:] == [
+        "the write may have been applied: list_labels names a label whose name carries xippios-live"
+    ]
+    assert not (tmp_path / "fixtures").exists()
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "units"),
+    [
+        ("GET", "labels/Label_7", 1),
+        ("POST", "labels", 5),
+        ("PATCH", "labels/Label_7", 5),
+        ("DELETE", "labels/Label_7", 5),
+        ("PUT", "labels/Label_7", None),
+    ],
+)
+def test_the_units_of_a_label_s_call_follow_the_quota_page(
+    recorder: ModuleType, method: str, path: str, units: int | None
+) -> None:
+    """``labels.patch`` has no row of its own: ``labels.update``'s 5, the same change; the
+    recorder sends no ``labels.update``."""
+    assert recorder.units_of(f"{GMAIL}/{path}", method) == units
