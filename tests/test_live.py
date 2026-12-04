@@ -364,6 +364,16 @@ def test_a_draft_to_demo_itself_is_created_read_back_and_deleted(
 def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
     demo_account: str, own_address: str
 ) -> None:
+    """Seventeen requests and 606 units, beside ``own_address``'s one and the sweep's.
+
+    ``messages.send``, ``messages.get`` with ``format=full``, ``messages.attachments.get``,
+    the reply's preview reads of the original and the profile, the reply's read of the
+    original and ``drafts.create``, the sent draft's preview read and ``drafts.send``,
+    ``threads.get``, the reply's ``messages.trash``, two ``messages.modify``, the first
+    message's ``messages.trash``, the untrash's preview read and ``messages.untrash``, and
+    ``messages.trash`` once more (``docs/upstream/pages/quota.md``); each read is tried four
+    times at most, each write once.
+    """
     sweep(demo_account)
     to, subject = [own_address], f"{MARK} send"
     self_addressed(own_address, to=to, subject=subject)
