@@ -9,6 +9,7 @@ unless called with ``confirm=True``.
 
 from xippios.google.mail._version import __version__
 from xippios.google.mail.tasks import (
+    get_attachment,
     get_draft,
     get_message,
     get_profile,
@@ -33,6 +34,7 @@ __all__ = [
     "__version__",
     "create_draft",
     "delete_draft",
+    "get_attachment",
     "get_draft",
     "get_message",
     "get_profile",

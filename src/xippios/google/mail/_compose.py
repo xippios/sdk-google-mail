@@ -5,10 +5,15 @@ message in an RFC 2822 formatted and base64url encoded string" (``schemas.Messag
 ``docs/upstream/discovery.json``). ``compose`` builds it with
 ``email.message.EmailMessage`` under ``email.policy.SMTP`` held to seven bits
 (``cte_type="7bit"``), so the text is the US-ASCII RFC 2822 describes: lines end in CRLF,
-a header with characters outside ASCII goes out RFC 2047 encoded, and the body, one
+a header with characters outside ASCII goes out RFC 2047 encoded, and the body, a
 ``text/plain`` part in UTF-8, goes out as it is when it is ASCII and quoted-printable or
-base64 otherwise, as the library chooses. ``encode_raw`` encodes the bytes base64url
-(RFC 4648 §5) without padding.
+base64 otherwise, as the library chooses. An ``html`` part makes the text and it a
+``multipart/alternative``, the text first, and attachments make the whole a
+``multipart/mixed``, the text or the alternative first and then each file, base64 encoded,
+with its ``filename`` (RFC 2183; RFC 2231 for one outside ASCII). ``encode_raw`` encodes the
+bytes base64url (RFC 4648 §5) without padding. The package sets no bound of its own on the
+size: Gmail's refusal of a message too large for ``raw`` is classified as it comes, and the
+upload that a larger message takes stays out (https://github.com/xippios/sdk-google-mail/issues/95).
 
 The message carries To, Cc, Bcc, Subject and, for a reply, In-Reply-To and References;
 ``From`` is left out, and so are ``Date`` and ``Message-ID``: Gmail sets them for the
@@ -16,13 +21,17 @@ account whose bearer sends (``docs/upstream/OBSERVED.md``).
 ``Bcc`` stays in the text: ``messages.send`` "Sends the specified message to the
 recipients in the ``To``, ``Cc``, and ``Bcc`` headers".
 
-Every value is checked before anything is sent (``addresses``, ``check_subject``): an
-address list is a list, each item one address with a domain, display name allowed
-(``Alice <alice@example.com>``), and no header value holds a line break, which would
-start a header of its own. A domain outside ASCII is refused too: the library would write
-it as an RFC 2047 encoded word inside the addr-spec, which RFC 2047 forbids, and the
-package applies no IDNA encoding (https://github.com/xippios/sdk-google-mail/issues/7). A
-display name may hold any character; it goes out encoded.
+Every value is checked before anything is sent (``addresses``, ``check_recipients``,
+``check_subject``, ``check_attachments``, ``check_html``): an address list is a list, each item one
+address with a domain, display name allowed (``Alice <alice@example.com>``), and no header
+value holds a line break, which would start a header of its own. To, Cc and Bcc hold
+``MAX_RECIPIENTS`` (500) addresses together at most, Gmail's limit "per email message"
+(``docs/upstream/pages/quota.md``). A domain outside ASCII goes out in its IDNA form, its
+labels mapped by UTS #46 and encoded by IDNA 2008 (the ``idna`` package, which the standard
+library's IDNA 2003 codec is not), so ``j@bücher.example`` is sent as
+``j@xn--bcher-kva.example``: the library would write the domain as an RFC 2047 encoded word
+inside the addr-spec, which RFC 2047 forbids. A display name may hold any character; it goes
+out encoded.
 
 A reply (``Reply``, from the original's ``format=metadata`` read) follows the discovery
 document's rule for adding a message or draft to a thread (``schemas.Message.threadId``):
@@ -34,23 +43,38 @@ caller gives none, ``Re: `` and the original's, unless that starts with ``Re:`` 
 """
 
 import base64
+import binascii
 import email.policy
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from email.headerregistry import Address, HeaderRegistry
 from email.message import EmailMessage
 
+import idna
+import pydantic
+
 from xippios.google.mail._client import refused
 from xippios.google.mail._decode import header_value
-from xippios.google.mail.models import Message, MessagePartHeader
+from xippios.google.mail.models import (
+    AttachedFile,
+    Message,
+    MessagePartHeader,
+    OutgoingAttachment,
+)
 
 __all__ = [
+    "MAX_RECIPIENTS",
     "POLICY",
     "PREVIEW_HEADERS",
     "PREVIEW_LINES",
     "REPLY_HEADERS",
+    "File",
     "Reply",
     "addresses",
+    "check_attachments",
+    "check_html",
+    "check_recipients",
     "check_subject",
     "compose",
     "encode_raw",
@@ -66,7 +90,28 @@ PREVIEW_LINES = 10
 """How many of the body's lines a preview shows."""
 REPLY_HEADERS = ["Message-ID", "References", "Subject"]
 """The ``metadataHeaders`` a reply reads from the original (``messages.get``, 20 units)."""
+MAX_RECIPIENTS = 500
+"""Gmail's limit: "there's also a limit of 500 recipients per email message"
+(``docs/upstream/pages/quota.md``), To, Cc and Bcc together."""
 _REGISTRY = HeaderRegistry()
+_MEDIA_TYPE = re.compile(
+    r"(?P<main>[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*)/(?P<sub>[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*)"
+)
+"""A media type without parameters, ``type/subtype``, each a restricted name (RFC 6838, 4.2)."""
+_CONTAINERS = frozenset({"multipart", "message"})
+"""The top-level types whose body takes no base64 (RFC 2045, 6.4; RFC 2046, 5.2.1)."""
+_BASE64 = re.compile(r"[A-Za-z0-9+/_-]*={0,2}")
+"""Base64 text of the standard or the URL-safe alphabet, its padding optional."""
+
+
+def _ascii_domain(name: str, domain: str) -> str:
+    """``domain`` in its IDNA form, its labels mapped by UTS #46; the refusal names ``name``."""
+    try:
+        return idna.encode(domain, uts46=True).decode("ascii")
+    except idna.IDNAError:
+        raise refused(
+            f"{name}: the domain of an address is not a valid internationalized domain name"
+        ) from None
 
 
 def _one_address(name: str, value: object) -> Address:
@@ -78,15 +123,17 @@ def _one_address(name: str, value: object) -> Address:
     header = _REGISTRY("To", value)
     # An AddressHeader, which typeshed cannot type as the registry's dynamic class.
     found: tuple[Address, ...] = getattr(header, "addresses", ())
-    if len(found) == 1 and not found[0].domain.isascii():
-        # RFC 2047 forbids an encoded word inside an addr-spec, where the library puts one.
-        raise refused(f"{name}: the domain must be ASCII; the package applies no IDNA encoding")
     if header.defects or len(found) != 1 or not found[0].username or not found[0].domain:
         raise refused(
             f"{name}: each item is one address with a domain, e.g. 'alice@example.com' or "
             "'Alice <alice@example.com>'; several addresses are several items"
         )
-    return found[0]
+    (address,) = found
+    if address.domain.isascii():
+        return address
+    # RFC 2047 forbids an encoded word inside an addr-spec, where the library puts one.
+    domain = _ascii_domain(name, address.domain)
+    return Address(display_name=address.display_name, username=address.username, domain=domain)
 
 
 def addresses(name: str, values: object, *, required: bool) -> list[Address]:
@@ -98,10 +145,14 @@ def addresses(name: str, values: object, *, required: bool) -> list[Address]:
             or ``None``.
         required: At least one address must be given (``to``).
 
+    Returns:
+        The addresses, a domain outside ASCII in its IDNA form, e.g. ``j@bücher.example`` as
+        ``j@xn--bcher-kva.example``.
+
     Raises:
         InvalidRequestError: ``values`` is not a list, holds an item that is not one
-            address with a domain, whose domain is not ASCII or that holds a line break,
-            or is empty while ``required``.
+            address with a domain, whose domain is no valid internationalized domain name or
+            that holds a line break, or is empty while ``required``.
     """
     if values is None:
         values = []
@@ -113,6 +164,126 @@ def addresses(name: str, values: object, *, required: bool) -> list[Address]:
     if required and not values:
         raise refused(f"{name} takes one address at least, e.g. ['alice@example.com']")
     return [_one_address(name, value) for value in values]
+
+
+def check_recipients(*lists: Sequence[Address]) -> None:
+    """Refuse To, Cc and Bcc that hold more than ``MAX_RECIPIENTS`` addresses together.
+
+    Raises:
+        InvalidRequestError: The lists hold more than 500 addresses, naming the count and
+            the limit.
+    """
+    count = sum(len(each) for each in lists)
+    if count > MAX_RECIPIENTS:
+        raise refused(
+            f"to, cc and bcc hold {count} recipients together; Gmail takes {MAX_RECIPIENTS} "
+            "a message at most, so send several messages"
+        )
+
+
+def check_html(html: object) -> str | None:
+    """``html`` when it is text or ``None``.
+
+    Raises:
+        InvalidRequestError: ``html`` is neither.
+    """
+    if html is not None and not isinstance(html, str):
+        raise refused(f"html is the message's HTML part as text, not {type(html).__name__}")
+    return html
+
+
+@dataclass(frozen=True, slots=True)
+class File:
+    """An attachment checked, its content decoded: what ``compose`` attaches.
+
+    Attributes:
+        filename: The file's name.
+        maintype: Its media type's top-level type, e.g. ``application``.
+        subtype: Its subtype, e.g. ``pdf``.
+        content: Its bytes.
+    """
+
+    filename: str
+    maintype: str
+    subtype: str
+    content: bytes
+
+    def named(self) -> AttachedFile:
+        """The file as a preview names it: its name, its media type and its size."""
+        mime_type = f"{self.maintype}/{self.subtype}"
+        return AttachedFile(filename=self.filename, mime_type=mime_type, size=len(self.content))
+
+
+def _attachment(where: str, item: object) -> OutgoingAttachment:
+    """One ``attachments`` item as an ``OutgoingAttachment``; refused by its first error."""
+    if isinstance(item, Mapping):
+        try:
+            item = OutgoingAttachment.model_validate(dict(item))
+        except pydantic.ValidationError as error:
+            detail = error.errors()[0]
+            field = ".".join(str(part) for part in detail["loc"])
+            raise refused(f"{where}.{field}: {detail['msg']}") from None
+    if not isinstance(item, OutgoingAttachment):
+        raise refused(
+            f"{where} is a file with filename, mime_type and data, not {type(item).__name__}"
+        )
+    return item
+
+
+def _file(where: str, item: OutgoingAttachment) -> File:
+    """The checked file of ``item``, its ``data`` decoded."""
+    filename, mime_type, data = item.filename, item.mime_type, item.data
+    if not isinstance(filename, str) or not filename.strip():
+        raise refused(f"{where}.filename is the file's name, e.g. 'invoice.pdf'")
+    if "\r" in filename or "\n" in filename:
+        raise refused(f"{where}.filename holds no line break")
+    found = _MEDIA_TYPE.fullmatch(mime_type) if isinstance(mime_type, str) else None
+    if found is None:
+        raise refused(
+            f"{where}.mime_type is a media type, type/subtype without parameters, e.g. "
+            "'application/pdf' or 'text/plain'"
+        )
+    if found["main"].lower() in _CONTAINERS:
+        raise refused(
+            f"{where}.mime_type is {mime_type!r}, a MIME container, which a file's base64 body "
+            "cannot carry; send the file as 'application/octet-stream'"
+        )
+    if not isinstance(data, str) or not _BASE64.fullmatch(data):
+        raise refused(f"{where}.data is the file's content in base64, e.g. 'aGVsbG8=' for hello")
+    standard = data.replace("-", "+").replace("_", "/")
+    try:
+        content = base64.b64decode(standard + "=" * (-len(standard) % 4), validate=True)
+    except binascii.Error:
+        raise refused(
+            f"{where}.data is the file's content in base64, e.g. 'aGVsbG8=' for hello"
+        ) from None
+    return File(filename, found["main"], found["sub"], content)
+
+
+def check_attachments(values: object) -> list[File]:
+    """The files of ``attachments``, checked and decoded before any request.
+
+    Args:
+        values: A list of files, each an ``OutgoingAttachment`` or a mapping of its
+            ``filename``, ``mime_type`` and ``data``, e.g. ``[{"filename": "note.txt",
+            "mime_type": "text/plain", "data": "aGVsbG8="}]``, or ``None``.
+
+    Raises:
+        InvalidRequestError: ``values`` is not a list, or an item is no such file, its
+            name empty or with a line break, its media type no ``type/subtype`` or a MIME
+            container, or its data no base64; the refusal names the item's place.
+    """
+    if values is None:
+        return []
+    if isinstance(values, str | bytes | Mapping) or not isinstance(values, Sequence):
+        raise refused(
+            "attachments takes a list of files, e.g. [{'filename': 'note.txt', "
+            f"'mime_type': 'text/plain', 'data': 'aGVsbG8='}}], not {type(values).__name__}"
+        )
+    return [
+        _file(f"attachments[{index}]", _attachment(f"attachments[{index}]", item))
+        for index, item in enumerate(values)
+    ]
 
 
 def check_subject(subject: object) -> str:
@@ -180,8 +351,13 @@ def compose(
     cc: Sequence[Address] = (),
     bcc: Sequence[Address] = (),
     reply: Reply | None = None,
+    html: str | None = None,
+    files: Sequence[File] = (),
 ) -> EmailMessage:
-    """The message: its headers and one ``text/plain`` part in UTF-8, no ``From``.
+    """The message: its headers, its ``text/plain`` part in UTF-8, no ``From``.
+
+    An ``html`` part goes beside the text in a ``multipart/alternative``, and the files after
+    them in a ``multipart/mixed`` (the module docstring).
 
     Args:
         to: The To addresses, from ``addresses``.
@@ -190,6 +366,9 @@ def compose(
         cc: The Cc addresses.
         bcc: The Bcc addresses.
         reply: The original's part, for a reply.
+        html: The HTML part, e.g. ``"<p>Thanks, see you on <b>Friday</b>.</p>"``; ``None``
+            for none.
+        files: The attachments, from ``check_attachments``.
     """
     message = EmailMessage(policy=POLICY)
     message["To"] = ", ".join(str(address) for address in to)
@@ -204,6 +383,12 @@ def compose(
         message["In-Reply-To"] = reply.message_id
         message["References"] = reply.references_header() or reply.message_id
     message.set_content(body, charset="utf-8")
+    if html is not None:
+        message.add_alternative(html, subtype="html", charset="utf-8")
+    for file in files:
+        message.add_attachment(
+            file.content, maintype=file.maintype, subtype=file.subtype, filename=file.filename
+        )
     return message
 
 

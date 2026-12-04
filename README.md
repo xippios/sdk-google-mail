@@ -13,9 +13,7 @@ names here are what stands in it after `gmail.users.`. The package wraps 15 of t
 eight that read, `getProfile`, `labels.list`, `messages.list`, `messages.get`,
 `messages.attachments.get`, `threads.get`, `drafts.list` and `drafts.get`, and seven that
 write, `drafts.create`, `drafts.update`, `drafts.send`, `drafts.delete`, `messages.send`,
-`messages.modify` and `messages.trash`. The table under Status below gives the task of each
-but `messages.attachments.get`, a wrapper of `xippios.google.mail.api` that has no task yet
-(https://github.com/xippios/sdk-google-mail/issues/7).
+`messages.modify` and `messages.trash`. The table under Status below gives the task of each.
 
 The package leaves out these methods:
 
@@ -45,10 +43,11 @@ A documented choice that a caller of a task cannot make stands here with its iss
   and `get_thread` read a message whole and show thirteen of its headers
   (https://github.com/xippios/sdk-google-mail/issues/76), and no task returns a message as its
   RFC 2822 text, `format=raw` (https://github.com/xippios/sdk-google-mail/issues/27).
-- Attachments and an HTML part in a composed message and the upload that a larger one takes
-  (https://github.com/xippios/sdk-google-mail/issues/23), a recipient whose domain is not ASCII
-  (https://github.com/xippios/sdk-google-mail/issues/7) and an alias as its sender
-  (https://github.com/xippios/sdk-google-mail/issues/45).
+- The media upload that Gmail offers beside the JSON field `raw` for a message sent or a draft
+  written, of 36,700,160 bytes at most, for a message too large for `raw`
+  (https://github.com/xippios/sdk-google-mail/issues/95): the package sets no size bound of its
+  own, and Gmail's refusal of a message too large is raised as it comes. An alias as a
+  message's sender (https://github.com/xippios/sdk-google-mail/issues/45).
 - The scopes of a grant: `xippios-google-mail-auth` asks for `gmail.readonly` or for
   `gmail.modify`, and for none of the narrower scopes that the discovery document names
   (https://github.com/xippios/sdk-google-mail/issues/86).
@@ -99,13 +98,18 @@ found = tasks.search_messages("work", "from:alice@example.com newer_than:7d", ma
 found.data.next_page_token  # page_token= takes it for the next page; None on the last
 message = tasks.get_message("work", found.data.messages[0].id).data
 message.headers, message.text, message.attachments  # the decoded view; html on request
+attached = tasks.get_attachment("work", message.id, message.attachments[0].attachment_id).data
+attached.form, attached.text, attached.content  # "pdf": its text; content: the bytes whole
 ```
 
 `q` is Gmail's own search syntax, sent as given. `get_message` returns a decoded view of
 the message: its From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To, References,
 Reply-To, Sender, List-Id and List-Unsubscribe headers, the first plain-text part decoded, the first HTML part with `include_html=True`,
 and its attachments' names, types and sizes, never their content. `get_thread` returns
-the same view of each message in a thread, as text.
+the same view of each message in a thread, as text. `get_attachment` reads one attachment by
+its `attachment_id`: a text file as text, a PDF as the text that pypdf extracts from its pages,
+and anything else as Gmail's base64, in `form`, `text` and `data`, and from Python the bytes
+whole in `content`, which no JSON answer carries.
 
 The write tasks, in `xippios.google.mail.tasks_write` (re-exported from
 `xippios.google.mail`), need an account consented with `--scopes write`, and each
@@ -113,11 +117,16 @@ previews unless called with `confirm=True`:
 
 ```python
 from xippios.google.mail import tasks_write
+from xippios.google.mail.models import OutgoingAttachment
 
 preview = tasks_write.send_message(
     "work", to=["alice@example.com"], subject="Lunch on Friday", body="See you!"
 )
 preview.data.headers, preview.data.body_lines, preview.data.reads  # nothing was sent: []
+note = OutgoingAttachment(filename="note.txt", mime_type="text/plain", data="U2VlIHlvdSE=")
+tasks_write.send_message(
+    "work", to=["alice@example.com"], subject="Lunch", body="See you!", attachments=[note]
+).data.attachments  # the preview names the file: note.txt, text/plain, 8 bytes
 sent = tasks_write.send_message(
     "work", to=["alice@example.com"], subject="Lunch on Friday", body="See you!", confirm=True
 )
@@ -166,6 +175,9 @@ cap, which `google_mail_get_message` reads, and a `start` past the thread's last
 refused, naming how many the thread holds.
 `google_mail_get_message` returns a message over the cap as its first 64 KB with a note:
 `include_html=False` leaves the HTML out, and the rest is read in a mail client.
+`google_mail_get_attachment` reads one attachment that `google_mail_get_message` lists, by its
+`attachment_id`: a text file as text, a PDF as its pages' text and anything else as base64,
+`form` naming which, and over the cap its first 64 KB with a note.
 The server serves every declared account, and every tool but `google_mail_list_accounts`
 takes `account`. `--account <name>` binds the server to one account: every tool acts on it,
 takes no `account` and refuses a call that names one, and the server stops at startup
@@ -211,9 +223,15 @@ that names no draft before any write; the read server's `google_mail_list_drafts
 drafts' ids. Confirmed, a tool sends its write once and returns Gmail's answer: the draft,
 or the message with its labels; `google_mail_delete_draft`, which Gmail answers without a body,
 returns the package's acknowledgement, `{"performed": true, "id": "<the draft's id>"}`.
-A message is plain text in UTF-8, and Gmail sets From to the
-account's address; a reply (`in_reply_to_message_id`) joins the original's conversation
-and reads the original's headers first, its preview too. The write tools are no HTTP
+A message is plain text in UTF-8, with an HTML version beside it in `html` and files in
+`attachments`, each a `filename`, a `mime_type` and its `data` in base64, which the preview
+names with its type and size; the preview of `google_mail_send_draft` names a stored draft's
+files too and says whether the draft has a plain text and an HTML part. To, Cc and Bcc hold
+500 recipients together at most, more are refused before any request, and a recipient's
+domain outside ASCII is sent in its IDNA form (`xn--bcher-kva.example` for
+`bücher.example`). Gmail sets From to the account's address; a reply
+(`in_reply_to_message_id`) joins the original's conversation and reads the original's
+headers first, its preview too. The write tools are no HTTP
 routes.
 
 ## Status
@@ -232,14 +250,15 @@ exactly tasks.__all__ and tasks_write.__all__. -->
 | `GET gmail/v1/users/{userId}/messages` (`users.messages.list`) | `list_messages(account, *, q=None, label_ids=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_messages` | available; ids only, one page; `q` in Gmail's search syntax, verbatim; `result_size_estimate` upstream's estimate, `meta.total` `None` |
 | `users.messages.list`, then `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=metadata`) per id | `search_messages(account, q, *, label_ids=None, max_results=20, page_token=None, include_spam_trash=False)` | `google_mail_search_messages` | available; one page: From, To, Cc, Subject, Date, labels, time, size and snippet per message, and `next_page_token`; `max_results` from 1 to 23 (5 quota units for the list, 20 a message) |
 | `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=full`) | `get_message(account, id, *, include_html=False)` | `google_mail_get_message` | available; the decoded view: thirteen headers, the plain text, the HTML on request, the attachments' metadata (no content) |
+| `GET gmail/v1/users/{userId}/messages/{messageId}/attachments/{id}` (`users.messages.attachments.get`) | `get_attachment(account, message_id, id)` | `google_mail_get_attachment` | available; one attachment's content: a text file's text, a PDF's text by pypdf, else Gmail's base64; the bytes whole in Python (`content`) |
 | `GET gmail/v1/users/{userId}/threads/{id}` (`users.threads.get`, `format=full`) | `get_thread(account, id, *, start=0, limit=None)` | `google_mail_get_thread` | available; each message's decoded view, text only; `start` and `limit` read a long thread in parts, a `start` past its end refused |
 | `GET gmail/v1/users/{userId}/drafts` (`users.drafts.list`) | `list_drafts(account, *, q=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_drafts` | available; ids only, one page, and `next_page_token`; `q` in Gmail's search syntax, verbatim |
 | `GET gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.get`, `format=full`) | `get_draft(account, id)` | `google_mail_get_draft` | available; the draft's id and its message's decoded view, text only |
-| `POST gmail/v1/users/{userId}/drafts` (`users.drafts.create`) | `create_draft(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, confirm=False)` | `google_mail_create_draft` (write server) | available; a preview unless `confirm=True`; a reply reads the original's headers (`users.messages.get`, `format=metadata`) |
-| `PUT gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.update`) | `update_draft(account, id, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, confirm=False)` | `google_mail_update_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and refuses an unknown id; a reply reads the original's headers |
-| `POST gmail/v1/users/{userId}/drafts/send` (`users.drafts.send`) | `send_draft(account, id, *, confirm=False)` | `google_mail_send_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`), shows its headers and first lines and refuses an unknown id |
+| `POST gmail/v1/users/{userId}/drafts` (`users.drafts.create`) | `create_draft(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_create_draft` (write server) | available; a preview unless `confirm=True`; an HTML part and attachments on request, 500 recipients at most; a reply reads the original's headers (`users.messages.get`, `format=metadata`) |
+| `PUT gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.update`) | `update_draft(account, id, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_update_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and refuses an unknown id; an HTML part and attachments on request; a reply reads the original's headers |
+| `POST gmail/v1/users/{userId}/drafts/send` (`users.drafts.send`) | `send_draft(account, id, *, confirm=False)` | `google_mail_send_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`), shows its headers, first lines and attachments and refuses an unknown id |
 | `DELETE gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.delete`) | `delete_draft(account, id, *, confirm=False)` | `google_mail_delete_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and refuses an unknown id; deleted permanently, not trashed |
-| `POST gmail/v1/users/{userId}/messages/send` (`users.messages.send`) | `send_message(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, confirm=False)` | `google_mail_send_message` (write server) | available; a preview unless `confirm=True`; plain text in UTF-8, From set by Gmail |
+| `POST gmail/v1/users/{userId}/messages/send` (`users.messages.send`) | `send_message(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_send_message` (write server) | available; a preview unless `confirm=True`; plain text in UTF-8, an HTML part and attachments on request, 500 recipients at most, From set by Gmail |
 | `POST gmail/v1/users/{userId}/messages/{id}/modify` (`users.messages.modify`) | `modify_message(account, id, *, add_label_ids=None, remove_label_ids=None, confirm=False)` | `google_mail_modify_message` (write server) | available; a preview unless `confirm=True`; label ids only, 100 each at most |
 | `POST gmail/v1/users/{userId}/messages/{id}/trash` (`users.messages.trash`) | `trash_message(account, id, *, confirm=False)` | `google_mail_trash_message` (write server) | available; a preview unless `confirm=True` |
 

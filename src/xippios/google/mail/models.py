@@ -24,11 +24,14 @@ decoded view of sdk-core ADR-0025 that ``_decode.decode_message`` builds from a 
 by the parts' MIME roles (conventions §3), ``DecodedDraft``, a draft's id beside its
 message's decoded view, and ``SearchPage``, a page of ``SearchRow`` items, each a message's
 five metadata headers beside its ids, labels, time, size and snippet, with the list's cursor
-and estimate. The write tasks (``tasks_write``) return upstream's answer when confirmed and,
+and estimate; ``AttachmentContent``, one attachment's content as ``get_attachment`` reads it
+from a ``MessagePartBody``. The write tasks (``tasks_write``) take ``OutgoingAttachment``
+items, the files a composed message carries, and return upstream's answer when confirmed and,
 without ``confirm``, a preview of the package's own: ``ComposePreview`` for a message to
-send, store as a draft or put in a draft's place, or a stored draft to send,
-``ActionPreview`` for a draft to delete or a message to change or trash; a draft's
-deletion, which upstream answers without a body, is acknowledged by ``DraftDeleted``.
+send, store as a draft or put in a draft's place, or a stored draft to send, each attachment
+named by an ``AttachedFile``, ``ActionPreview`` for a draft to delete or a message to change
+or trash; a draft's deletion, which upstream answers without a body, is acknowledged by
+``DraftDeleted``.
 """
 
 import re
@@ -36,12 +39,15 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BeforeValidator, Field
+from pydantic import AwareDatetime, BeforeValidator, ConfigDict, Field
 from xippios.core import UpstreamModel
 
 __all__ = [
     "ActionPreview",
+    "AttachedFile",
     "Attachment",
+    "AttachmentContent",
+    "AttachmentForm",
     "ComposePreview",
     "DecodedDraft",
     "DecodedMessage",
@@ -62,6 +68,7 @@ __all__ = [
     "MessagePartHeader",
     "MessageRef",
     "ModifyMessageRequest",
+    "OutgoingAttachment",
     "Profile",
     "SearchPage",
     "SearchRow",
@@ -418,6 +425,22 @@ class ModifyMessageRequest(UpstreamModel):
     remove_label_ids: list[str] = Field(default_factory=list, validation_alias="removeLabelIds")
 
 
+class AttachedFile(UpstreamModel):
+    """A file a message carries, as a ``ComposePreview`` names it: never its content.
+
+    Attributes:
+        filename: The file's name, e.g. ``invoice.pdf``; ``None`` for a stored part that
+            Gmail lists without one.
+        mime_type: Its media type, e.g. ``application/pdf``.
+        size: Its size in bytes: the decoded content's for a file given to a composing task,
+            Gmail's ``body.size`` for a stored draft's.
+    """
+
+    filename: str | None
+    mime_type: str | None
+    size: int | None
+
+
 class ComposePreview(UpstreamModel):
     """What ``create_draft``, ``send_message``, ``update_draft`` or ``send_draft`` would send.
 
@@ -426,7 +449,8 @@ class ComposePreview(UpstreamModel):
     standard library renders them, decoded: a header with characters outside ASCII goes out
     RFC 2047 encoded. For ``send_draft`` they are those of the draft's message as Gmail
     stores it, read with ``drafts.get``, and the lines its text's, as ``get_draft`` decodes
-    it. ``From`` is not among them: Gmail sets it from the account.
+    it. ``From`` is not among them: Gmail sets it from the account. An HTML part is named, not
+    shown, and each attachment by its name, type and size, never its content.
 
     Attributes:
         performed: ``False``: nothing was sent. The tag that tells a preview from
@@ -445,8 +469,15 @@ class ComposePreview(UpstreamModel):
             for a new conversation.
         headers: The message's To, Cc, Bcc, Subject, In-Reply-To and References, each
             only when set, in that order.
-        body_lines: The body's first lines, ``PREVIEW_LINES`` (10) at most.
-        body_line_count: How many lines the body has, so a cut preview says so.
+        body_lines: The plain text's first lines, ``PREVIEW_LINES`` (10) at most; ``[]``
+            for a message without a plain-text part.
+        body_line_count: How many lines the plain text has, so a cut preview says so.
+        has_text: Whether the message carries a plain-text part; ``False`` for a stored
+            draft of HTML alone, whose lines the preview cannot show.
+        has_html: Whether the message carries an HTML part, which the preview does not show:
+            the composing tasks' ``html``, or a stored draft's.
+        attachments: Each file the message carries, its name, media type and size, in the
+            message's order; ``[]`` for none.
     """
 
     performed: Literal[False] = False
@@ -457,6 +488,9 @@ class ComposePreview(UpstreamModel):
     headers: list[MessagePartHeader]
     body_lines: list[str]
     body_line_count: int
+    has_text: bool
+    has_html: bool
+    attachments: list[AttachedFile]
 
 
 class ActionPreview(UpstreamModel):
@@ -506,12 +540,70 @@ class DraftDeleted(UpstreamModel):
     id: str
 
 
+class OutgoingAttachment(UpstreamModel):
+    """A file that ``create_draft``, ``send_message`` or ``update_draft`` attaches.
+
+    The composing tasks take each item as this model or as a mapping of its three fields, and
+    refuse another field, before any request. The content is given in base64, the one form
+    that JSON and an MCP tool's schema carry, and goes out as the part's base64 body.
+
+    Attributes:
+        filename: The file's name as the recipient sees it, e.g. ``invoice.pdf``; any
+            characters but a line break, those outside ASCII sent RFC 2231 encoded.
+        mime_type: Its media type, ``type/subtype``, e.g. ``application/pdf`` or
+            ``text/plain``; not ``multipart/*`` or ``message/*``, the MIME containers.
+        data: Its content in base64, the standard or the URL-safe alphabet, padding
+            optional, e.g. ``"aGVsbG8="`` for ``hello``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str
+    mime_type: str
+    data: str
+
+
+AttachmentForm = Literal["pdf", "text", "base64"]
+"""How ``AttachmentContent`` gives an attachment's content to a reader of JSON, a value set of
+the package's own: ``pdf``, a PDF that pypdf reads, its pages' text in ``text``; ``text``,
+content that is UTF-8 and holds no NUL byte, decoded into ``text``; ``base64``, anything else,
+Gmail's base64url as it came in ``data``."""
+
+
+class AttachmentContent(UpstreamModel):
+    r"""One attachment's content, as ``get_attachment`` reads it.
+
+    The form is the maintainer's decision of 2026-12-04 (this package's ADR-0001, decision
+    3, as amended). ``messages.attachments.get`` answers a ``MessagePartBody`` with the
+    content in ``data``, base64url, and no media type, so the form follows the content: text
+    where it is text, the text of a PDF by pypdf, and Gmail's base64 for the rest
+    (``AttachmentForm``). ``content`` holds the bytes whole for a Python caller and is never
+    serialised, so an MCP tool and an HTTP route answer ``size``, ``form``, ``text`` and
+    ``data`` alone.
+
+    Attributes:
+        size: Gmail's ``size``, the attachment's bytes, decoded.
+        form: ``pdf``, ``text`` or ``base64``.
+        text: The content decoded as UTF-8 (``text``), or the PDF's pages' text in order,
+            each page's after a form feed (``\f``) but the first's (``pdf``); ``None`` for
+            ``base64``. A PDF without a text layer, a scan, gives ``""``.
+        data: Gmail's ``data``, base64url as it came, for ``base64``; ``None`` otherwise.
+        content: The attachment's bytes, whole; Python alone, never in JSON.
+    """
+
+    size: int | None
+    form: AttachmentForm
+    text: str | None
+    data: str | None
+    content: bytes = Field(exclude=True, repr=False)
+
+
 class Attachment(UpstreamModel):
     """An attachment of a ``DecodedMessage``, its metadata only and never its content.
 
     A part of the MIME tree that carries a ``filename`` or whose body is held as an
-    attachment (``body.attachmentId``). ``messages.attachments.get`` answers its content,
-    which no task returns (https://github.com/xippios/sdk-google-mail/issues/7).
+    attachment (``body.attachmentId``). ``get_attachment`` reads its content by
+    ``attachment_id`` (this package's ADR-0001, decision 3).
 
     Attributes:
         part_id: The part's ``partId``.
