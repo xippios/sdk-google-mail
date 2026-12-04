@@ -16,7 +16,8 @@ repository holds (https://github.com/xippios/sdk-google-mail/issues/35), and no 
 sent to write them. Those of 2026-12-04 come from the recordings of that day, whose requests
 were sent to settle them (https://github.com/xippios/sdk-google-mail/issues/96,
 https://github.com/xippios/sdk-google-mail/issues/21,
-https://github.com/xippios/sdk-google-mail/issues/7).
+https://github.com/xippios/sdk-google-mail/issues/7,
+https://github.com/xippios/sdk-google-mail/issues/22).
 
 ## Refusals
 
@@ -159,3 +160,32 @@ Probe: 2026-12-04, `gmail.users.drafts.send` on the draft that `gmail.users.draf
 had changed, and on a reply draft in its thread; samples `tests/fixtures/update_draft/ok.json`,
 `tests/fixtures/send_draft/ok.json`, `tests/fixtures/create_draft/thread_2.json` and
 `tests/fixtures/send_draft/reply.json`.
+
+## Labels
+
+### `labels.create` makes a label without the visibilities that it marks required
+
+`discovery.json` marks `name`, `messageListVisibility` and `labelListVisibility` of
+`schemas.Label` "required" for `labels.create`. Gmail made a label from a `name` and a `color`
+alone and answered the two visibilities as `show` and `labelShow`. Its answer had no `type`
+and no counts, which `labels.get` answered for the same label: `user`, and 0 messages and
+threads.
+
+So `create_label` sends only the fields that it is given, and its preview shows them.
+
+Probe: 2026-12-04, `gmail.users.labels.create` with a `name` and a `color`, then
+`gmail.users.labels.get` of the label made; samples `tests/fixtures/create_label/ok.json` and
+`tests/fixtures/get_label/ok.json`.
+
+### `labels.patch` changes the fields that it is sent and keeps the rest
+
+`discovery.json` says of `labels.patch` "Patch the specified label." and nothing of the fields
+that the body leaves out. Gmail changed the `name` that it was sent alone, kept the label's
+`color` and both visibilities, and answered the whole label, with its `type` and counts.
+
+So `update_label` sends only the fields that it is given, and its preview says that the label
+keeps every other field.
+
+Probe: 2026-12-04, `gmail.users.labels.patch` with a `name` alone, on the label that
+`gmail.users.labels.create` had made just before; sample
+`tests/fixtures/update_label/ok.json`.

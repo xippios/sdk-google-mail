@@ -3,8 +3,9 @@
 Reference: ``docs/upstream/discovery.json``, ``resources.users.resources.labels.methods.create``:
 "Creates a label."; the path's ``userId`` is ``me``, which ``BASE_URL`` fixes. The request body
 is ``schemas.Label``: its ``name``, ``messageListVisibility``, ``labelListVisibility`` and
-``color``; the document marks the first three "required" for ``labels.create``. The answer is
-``schemas.Label``, the label made, with the ``id`` Gmail gave it. Five quota units
+``color``; the document marks the first three "required" for ``labels.create``, and Gmail
+made a label from a ``name`` and a ``color`` alone (``docs/upstream/OBSERVED.md``). The answer
+is ``schemas.Label``, the label made, with the ``id`` Gmail gave it. Five quota units
 (``docs/upstream/pages/quota.md``).
 """
 
