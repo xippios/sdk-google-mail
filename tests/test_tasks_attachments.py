@@ -22,6 +22,7 @@ its kind (conventions §10); a message built in memory is an input of its test.
 import base64
 import email
 import email.policy
+import importlib.metadata
 import io
 import json
 from collections.abc import Callable
@@ -467,6 +468,35 @@ def test_a_bad_file_or_html_is_refused_before_any_request(
         call()
     assert info.value.message.endswith(". Nothing was sent.")
     assert not respx_mock.calls
+
+
+LINE_BREAKS = ["\r", "\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+"""Every character that ``str.splitlines`` splits on, which a header value may not hold."""
+
+
+@pytest.mark.parametrize("brk", LINE_BREAKS, ids=[f"U+{ord(each):04X}" for each in LINE_BREAKS])
+def test_a_file_name_with_any_line_break_is_refused_before_any_request(
+    respx_mock: respx.MockRouter, brk: str
+) -> None:
+    """The standard library refuses each in a header, so the check refuses it before the
+    composer and, for a reply, before the read of the original."""
+    file = NOTE | {"filename": f"a{brk}b.txt"}
+    for reply in ({}, {"in_reply_to_message_id": MESSAGE}):
+        with pytest.raises(InvalidRequestError, match=r"^attachments\[0\]\.filename holds no line"):
+            W.send_message(DEMO, to=[OWN], subject="s", body="b", attachments=[file], **reply)
+    assert not respx_mock.calls
+
+
+def test_the_pdf_reader_brings_its_aes_backend_in_every_install() -> None:
+    """pypdf decrypts AES with ``cryptography`` alone, which its extra ``crypto`` installs; a
+    runtime requirement, not one of an extra, so the form of a file never depends on the
+    extras installed."""
+    required = [
+        each.replace(" ", "")
+        for each in importlib.metadata.requires("xippios-google-mail") or []
+        if "extra==" not in each.replace(" ", "")
+    ]
+    assert any(each.startswith("pypdf[crypto]>=") for each in required), required
 
 
 # A domain outside ASCII --------------------------------------------------------------

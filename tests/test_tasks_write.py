@@ -305,6 +305,8 @@ def test_a_reply_takes_the_original_s_thread_ids_and_subject() -> None:
         (["alice"], r"^to: each item is one address with a domain"),
         (["alice@example.com, bob@example.com"], r"^to: each item is one address"),
         (["alice@example.com\r\nBcc: eve@example.com"], r"^to: an address holds no line break"),
+        (["Eve\u2028Bcc <eve@example.com>"], r"^to: an address holds no line break"),
+        (["Eve\x85 <eve@example.com>"], r"^to: an address holds no line break"),
         ([""], r"^to: each item is an address"),
         ([3], r"^to: each item is an address"),
         (
@@ -556,6 +558,14 @@ W: Any = tasks_write
         (
             lambda: W.create_draft(DEMO, to=[OWN], subject="a\nBcc: x", body="b"),
             r"^subject holds no",
+        ),
+        (
+            lambda: W.create_draft(DEMO, to=[OWN], subject="a\x0bb", body="b"),
+            r"^subject holds no line break",
+        ),
+        (
+            lambda: W.send_message(DEMO, to=[OWN], subject="a\u2028b", body="b", confirm=True),
+            r"^subject holds no line break",
         ),
         (lambda: W.create_draft(DEMO, to=[OWN], subject=3, body="b"), r"^subject is text, e\.g\. "),
         (lambda: W.create_draft(DEMO, to=[OWN], subject="s", body=3), r"^body is the message's"),
