@@ -161,7 +161,8 @@ Its answer carries `next_page_token`, which `page_token` takes for the next page
 `google_mail_list_messages` pages through the ids alone.
 A page of the search returns whole up to 160 KB, 23 messages whose To and Cc hold some 165
 addresses together; a longer page is cut by its rows, and its note says to ask again with a
-smaller `max_results`, since the token follows the page's last row.
+smaller `max_results` and every other argument unchanged, since the token follows the page's
+last row.
 `google_mail_get_thread` reads a long thread in parts with `start` and `limit`: a cut
 answer ends with where to resume, or says that the message at its start alone passes the
 cap, which `google_mail_get_message` reads, and a `start` past the thread's last message is

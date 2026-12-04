@@ -97,8 +97,8 @@ MCP_CAPS: Mapping[str, ResultCap] = {
         max_bytes=160 * 1024,
         note=(
             "the page's next_page_token follows its last row, not the last row shown: call "
-            "again with a smaller max_results, q and page_token unchanged, to see each row "
-            "before you page on"
+            "again with a smaller max_results and every other argument unchanged, to see each "
+            "row before you page on"
         ),
     ),
 }
