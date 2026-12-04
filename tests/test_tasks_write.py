@@ -1,4 +1,4 @@
-"""The write tasks: previews send nothing, confirmed writes replay, the write server serves them.
+"""The write tasks: previews write nothing, confirmed writes replay, the write server serves them.
 
 The fixtures are recorded through the tasks with ``scripts/record_fixture.py`` under
 demo's write grant (``gmail.modify``), so that everything written was cleaned up again. Four
@@ -7,10 +7,14 @@ are of 2026-12-02, in this order: ``create_draft/ok`` (a draft to demo itself, S
 demo itself, Subject ``xippios-live send``) and ``trash_message/ok`` (that message). Two are
 of 2026-10-29 and still name the message sent and trashed that day, which no other fixture
 holds: ``create_draft/reply`` (a reply's preview, which reads its metadata) and
-``modify_message/ok`` (``STARRED`` added and ``UNREAD`` removed in one call). Each replays
-after ``oauth2_token/write``, the refresh under the write grant. A recorded request holds
-``REDACTED`` in the place of its ``raw``, so what a confirmed call sent is read from the
-route and decoded, and compared with what the task was given.
+``modify_message/ok`` (``STARRED`` added and ``UNREAD`` removed in one call). Four are of
+2026-12-04, in this order: ``search_messages/trashed`` (the marked message in the trash, the
+one that ``send_message/attached`` sent), ``untrash_message/ok`` (that message restored),
+``trash_message/again`` (trashed once more) and ``modify_message/trash_label`` (``TRASH``
+removed, which restored it too, before the recording run trashed it again unrecorded). Each
+write replays after ``oauth2_token/write``, the refresh under the write grant. A recorded
+request holds ``REDACTED`` in the place of its ``raw``, so what a confirmed call sent is read
+from the route and decoded, and compared with what the task was given.
 
 A preview reads what it shows, and its tests replay those reads: the account's address
 (``get_profile/ok``), a message as a search shows it and the mailbox's labels
@@ -18,8 +22,8 @@ A preview reads what it shows, and its tests replay those reads: the account's a
 trash, and ``list_labels/ok``); ``respx`` answers no other request, so a preview that wrote
 would fail. The composer's and the refusals' tests need no fixture: a refusal sends nothing,
 which ``respx`` shows by answering nothing; a message built in memory tests the composer, not
-a fixture, and is an input of its test. A test that serves an answer that was
-not recorded for its request says which one and names its kind (conventions §10).
+a fixture, and is an input of its test. A test that serves an answer that was not recorded for
+its request says which one and names its kind (conventions §10).
 """
 
 import base64
@@ -1049,23 +1053,62 @@ def test_trash_message_names_the_task_that_undoes_it() -> None:
     )
 
 
-def test_untrash_message_takes_it_out_of_the_trash(
-    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
-) -> None:
-    """The confirmed call sends ``messages.untrash`` once, with no body, and returns the message.
-
-    NOT RECORDED: the answer is the discovery document's ``Message``, the method's response,
-    with made-up ids and labels in the shape of ``trash_message/ok`` (conventions §10, kind 2).
-    """
+def test_untrash_message_takes_it_out_of_the_trash(replay_fixture: ReplayFixture) -> None:
+    """``untrash_message/ok``, of 2026-12-04: the message of ``send_message/attached``, in the
+    trash since that day, taken out by one ``messages.untrash`` with no body. Gmail took
+    ``TRASH`` away and put back no label: the message carried ``INBOX`` when it was sent and
+    carries it no more (``docs/upstream/OBSERVED.md``)."""
     replay_fixture("oauth2_token", "write")
-    message = {"id": "m1", "threadId": "m1", "labelIds": ["INBOX", "UNREAD"]}
-    route = respx_mock.post(f"{BASE}/messages/m1/untrash").respond(200, json=message)
-    result = tasks_write.untrash_message(DEMO, "m1", confirm=True)
+    route = replay_fixture("untrash_message", "ok")
+    result = tasks_write.untrash_message(DEMO, MESSAGE, confirm=True)
     assert isinstance(result.data, Message)
-    assert (result.data.id, result.data.label_ids) == ("m1", ["INBOX", "UNREAD"])
+    assert (result.data.id, result.data.label_ids) == (MESSAGE, ["UNREAD", "SENT"])
+    assert answer("send_message", "attached")["labelIds"] == ["UNREAD", "SENT", "INBOX"]
     assert route.call_count == 1
     assert sent_bodies(route)[-1] is None, "untrash takes no body"
-    assert_meta(result, "gmail.users.messages.untrash", {"id": "m1"})
+    assert_meta(result, "gmail.users.messages.untrash", {"id": MESSAGE})
+
+
+@pytest.mark.anyio
+async def test_untrash_message_over_mcp(replay_fixture: ReplayFixture) -> None:
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("untrash_message", "ok")
+    payload = await mcp_call(
+        write_server,
+        "google_mail_untrash_message",
+        {"account": DEMO, "id": MESSAGE, "confirm": True},
+    )
+    assert payload["data"]["label_ids"] == ["UNREAD", "SENT"]
+
+
+def test_a_restored_message_is_trashed_again(replay_fixture: ReplayFixture) -> None:
+    """``trash_message/again``: the message that ``untrash_message/ok`` restored, trashed once
+    more, the restore's undoing; ``TRASH`` is back beside the labels it kept."""
+    replay_fixture("oauth2_token", "write")
+    route = replay_fixture("trash_message", "again")
+    result = tasks_write.trash_message(DEMO, MESSAGE, confirm=True)
+    assert isinstance(result.data, Message)
+    assert result.data.label_ids == ["UNREAD", "TRASH", "SENT"]
+    assert route.call_count == 1
+
+
+def test_removing_the_trash_label_restores_a_message_as_untrash_does(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """``modify_message/trash_label``: ``remove_label_ids=["TRASH"]`` on the message in the
+    trash, which Gmail answered with the labels that ``untrash_message/ok`` left, so the line
+    of ``remove_label_ids`` that says so holds (``docs/upstream/OBSERVED.md``)."""
+    replay_fixture("oauth2_token", "write")
+    route = replay_fixture("modify_message", "trash_label")
+    result = tasks_write.modify_message(DEMO, MESSAGE, remove_label_ids=["TRASH"], confirm=True)
+    assert isinstance(result.data, Message)
+    assert result.data.label_ids == answer("untrash_message", "ok")["labelIds"]
+    assert sent_bodies(route)[-1] == {"removeLabelIds": ["TRASH"]}
+    assert json.loads(recorded("modify_message", "trash_label").request.body or "") == {
+        "removeLabelIds": ["TRASH"]
+    }
+    doc = " ".join((inspect.getdoc(tasks_write.modify_message) or "").split())
+    assert '``["TRASH"]`` takes a message out of the trash, as' in doc
 
 
 @pytest.mark.anyio
