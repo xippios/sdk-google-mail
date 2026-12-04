@@ -507,8 +507,9 @@ class DecodedMessage(UpstreamModel):
         size_estimate: Its ``sizeEstimate``.
         snippet: Its ``snippet``.
         headers: The top-level part's headers named From, To, Cc, Bcc, Date, Subject,
-            Message-ID, In-Reply-To and References, in upstream's order, each name and
-            value as upstream gives them; every other header is left out.
+            Message-ID, In-Reply-To, References, Reply-To, Sender, List-Id and
+            List-Unsubscribe, in upstream's order, each name and value as upstream gives
+            them; every other header is left out.
         text: The first ``text/plain`` part's body, decoded; ``None`` when there is none.
         html: The first ``text/html`` part's body, decoded, when asked for
             (``include_html``); ``None`` otherwise or when there is none.

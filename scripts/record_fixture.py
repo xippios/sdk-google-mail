@@ -116,8 +116,9 @@ Before those text rewrites, ``MessageScrub`` reads a JSON answer as JSON and app
 list to messages and threads (sdk-core ADR-0025), numbering within the one fixture:
 
 - every part's ``headers``, at any depth of the MIME tree, are cut to ``HEADER_ALLOWLIST``
-  (From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To, References, Content-Type,
-  MIME-Version, compared without regard to case), so ``Received``, ``ARC-*``,
+  (From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To, References, Reply-To, Sender,
+  List-Id, List-Unsubscribe, Content-Type, MIME-Version, compared without regard to case),
+  the decoded view's headers and the two that read a part, so ``Received``, ``ARC-*``,
   ``DKIM-Signature`` and ``X-Google-*`` with their hosts, addresses and signatures go;
 - each ``<...>`` of a ``Message-ID``, ``In-Reply-To`` or ``References`` value becomes
   ``<n@example.com>``, the same id the same ``n`` (a reply's ``In-Reply-To`` names the
@@ -126,8 +127,11 @@ list to messages and threads (sdk-core ADR-0025), numbering within the one fixtu
   every part), each ``Name <addr>`` or ``"Name" <addr>`` becomes ``User
   <user@example.com>``, an ``<addr>`` without a name ``<user@example.com>`` and a bare
   ``addr`` ``user@example.com``, the separators kept: a display name identifies its
-  person as the address does (``scrub_display_names``); Reply-To and Sender are not on
-  the allowlist, so they go before the rule reaches them, unless the list grows;
+  person as the address does (``scrub_display_names``);
+- each link of a ``List-Unsubscribe`` value becomes ``<REDACTED>``, and so does the link
+  wherever the message repeats it, in a string or a decoded ``body.data``, an HTML body's
+  ``&amp;`` among its forms, since a link to leave a list names its subscriber
+  (``LIST_UNSUBSCRIBE``); ``List-Id`` stays as given;
 - every ``body.data`` is base64url decoded, its addresses made ``user@example.com``
   (bytes that are not UTF-8 kept as they came) and encoded again in upstream's padding,
   ``size`` left as served;
@@ -151,14 +155,15 @@ written: Google's token shapes (``ya29.``, ``1//``,
 ``user@example.com``, a ``<...@...>`` other than ``<n@example.com>`` and
 ``<user@example.com>``, a profile-picture URL, a token field whose value is not
 ``REDACTED``, a part's header
-outside the allowlist, an ``attachmentId`` that is not ``att-<n>`` and a ``raw`` field, a
-request's that is exactly ``REDACTED`` aside.
+outside the allowlist, a link of ``List-Unsubscribe`` that is not ``<REDACTED>``, an
+``attachmentId`` that is not ``att-<n>`` and a ``raw`` field, a request's that is exactly
+``REDACTED`` aside.
 The step returns every value that it replaced, as it stood: a request's ``raw``, a token,
-an address, a ``Name <addr>``, a Message-ID, an attachment id, a picture's URL and a
-``body.data``, and no header that it left out, which ``check`` refuses by name. Core then
-refuses the exchange where one of them still stands. Any refusal means nothing is written
-and the exit status is 1; it names what, never a value. Only the status, the method, the
-scrubbed URL and the quota units are printed.
+an address, a ``Name <addr>``, a Message-ID, a link to leave a list, an attachment id, a
+picture's URL and a ``body.data``, and no header that it left out, which ``check`` refuses
+by name. Core then refuses the exchange where one of them still stands. Any refusal means
+nothing is written and the exit status is 1; it names what, never a value. Only the status,
+the method, the scrubbed URL and the quota units are printed.
 """
 
 import argparse
@@ -394,15 +399,23 @@ HEADER_ALLOWLIST = (
     "Message-ID",
     "In-Reply-To",
     "References",
+    "Reply-To",
+    "Sender",
+    "List-Id",
+    "List-Unsubscribe",
     "Content-Type",
     "MIME-Version",
 )
-"""The MIME headers a fixture keeps, on every part, compared without regard to case."""
+"""The MIME headers a fixture keeps, on every part, compared without regard to case: those of
+the decoded view (``_decode.HEADERS``) and the two that read a part."""
 _ALLOWED = frozenset(name.lower() for name in HEADER_ALLOWLIST)
 MESSAGE_ID_HEADERS = frozenset({"message-id", "in-reply-to", "references"})
 """The headers whose ids become ``<n@example.com>``, lower-cased."""
 ADDRESS_HEADERS = frozenset({"from", "to", "cc", "bcc", "reply-to", "sender"})
 """The headers whose display names become ``User``, lower-cased."""
+LIST_UNSUBSCRIBE = "list-unsubscribe"
+"""The header whose links become ``<REDACTED>``, lower-cased: RFC 2369 writes each in angle
+brackets, a ``mailto:`` or an ``https:`` link that names the subscriber."""
 _NAMED_ADDRESS = re.compile(
     r'(?P<lead>(?:^|,)\s*)(?P<mailbox>(?P<name>"(?:[^"\\]|\\.)*"|[^,<>"]*?)\s*<[^<>]*>)'
 )
@@ -480,6 +493,7 @@ class MessageScrub:
         self.replaced: list[str] = []
         self._message_ids: dict[str, int] = {}
         self._attachment_ids: dict[str, int] = {}
+        self._links: list[str] = []
 
     def _noted(self, value: str, scrubbed: str) -> str:
         """``scrubbed``, with ``value`` noted as replaced where the two differ."""
@@ -514,8 +528,37 @@ class MessageScrub:
         return self._noted(data, encoded if data.endswith("=") else encoded.rstrip("="))
 
     def text(self, text: str) -> str:
-        """``text`` without an address or a profile picture's id."""
+        """``text`` without a link to leave a list, an address or a profile picture's id."""
+        for link in self._links:
+            for form in (link, link.replace("&", "&amp;")):
+                if form in text:
+                    self.replaced.append(form)
+                    text = text.replace(form, REDACTED)
         return scrub_avatars(scrub_emails(text, self.replaced), self.replaced)
+
+    def unsubscribe(self, value: str) -> str:
+        """A ``List-Unsubscribe`` value with each link ``<REDACTED>``; all of it without one."""
+        links = [match.group(0)[1:-1] for match in _ANGLED.finditer(value)]
+        if not links:
+            return self._noted(value, REDACTED)
+        self.replaced.extend(link for link in links if link != REDACTED)
+        return ", ".join(f"<{REDACTED}>" for _ in links)
+
+    def collect_links(self, decoded: Any) -> None:
+        """Note the links of every ``List-Unsubscribe`` in ``decoded``, before any is scrubbed.
+
+        So ``text`` redacts them wherever the message repeats them.
+        """
+        for item in _objects(decoded):
+            headers = item.get("headers")
+            if not _is_header_list(headers):
+                continue
+            for header in headers:
+                value = header.get("value")
+                if header["name"].lower() == LIST_UNSUBSCRIBE and isinstance(value, str):
+                    found = (match.group(0)[1:-1] for match in _ANGLED.finditer(value))
+                    self._links.extend(link for link in found if link and link != REDACTED)
+        self._links.sort(key=len, reverse=True)  # a longer link first, so none is cut
 
     def url(self, url: str) -> str:
         """``url`` with an ``/attachments/<id>`` segment made ``att-<n>``."""
@@ -557,6 +600,8 @@ class MessageScrub:
         name = str(item["name"]).lower()
         if isinstance(value, str) and name in MESSAGE_ID_HEADERS:
             return {**item, "value": self.header_value(value)}
+        if isinstance(value, str) and name == LIST_UNSUBSCRIBE:
+            return {**item, "value": self.unsubscribe(value)}
         if isinstance(value, str) and name in ADDRESS_HEADERS:
             item = {**item, "value": scrub_display_names(value, self.replaced)}
         return {key: self.node(field) for key, field in item.items()}
@@ -570,6 +615,7 @@ class MessageScrub:
             decoded = json.loads(body)
         except ValueError:
             return body
+        self.collect_links(decoded)
         scrubbed = self.node(decoded, sent=sent)
         if scrubbed == decoded:
             return body
@@ -892,6 +938,18 @@ def _objects(node: Any) -> Iterator[dict[str, Any]]:
             yield from _objects(item)
 
 
+def _unredacted_link(header: dict[str, Any]) -> bool:
+    """Whether ``header`` is a ``List-Unsubscribe`` that holds anything but redacted links."""
+    value = header.get("value")
+    if str(header["name"]).lower() != LIST_UNSUBSCRIBE or not isinstance(value, str):
+        return False
+    if value == REDACTED:
+        return False
+    links = _ANGLED.findall(value)
+    rest = _ANGLED.sub("", value).replace(",", "").strip()
+    return not links or bool(rest) or any(link != f"<{REDACTED}>" for link in links)
+
+
 def _message_leaks(decoded: Any, url: str, *, sent: bool = False) -> tuple[list[str], list[str]]:
     """What breaks the module doc's list in a decoded JSON answer, and its decoded bodies' text.
 
@@ -906,6 +964,8 @@ def _message_leaks(decoded: Any, url: str, *, sent: bool = False) -> tuple[list[
         headers = item.get("headers")
         if _is_header_list(headers):
             outside.update(h["name"] for h in headers if not _allowed(h))
+            if any(_unredacted_link(h) for h in headers):
+                leaks.append(f"a link of List-Unsubscribe that is not <{REDACTED}>")
         data = item.get("data")
         if isinstance(data, str):
             try:

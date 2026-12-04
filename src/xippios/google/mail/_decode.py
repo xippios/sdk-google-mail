@@ -54,8 +54,15 @@ HEADERS = (
     "Message-ID",
     "In-Reply-To",
     "References",
+    "Reply-To",
+    "Sender",
+    "List-Id",
+    "List-Unsubscribe",
 )
-"""The headers a decoded view keeps (sdk-core ADR-0025), compared without regard to case."""
+"""The headers a decoded view keeps, compared without regard to case: the nine of sdk-core
+ADR-0025 and, by ADR-0001, decision 3, as amended, where a reply goes (Reply-To), who sent
+for From (Sender) and the list a message came from and how to leave it (List-Id,
+List-Unsubscribe)."""
 _KEPT = frozenset(name.lower() for name in HEADERS)
 
 

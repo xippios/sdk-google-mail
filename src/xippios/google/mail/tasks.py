@@ -347,11 +347,11 @@ async def get_message_async(
 ) -> Result[DecodedMessage]:
     """Read one message of an account: its headers, its text and its attachments' names.
 
-    ``headers`` holds From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To and
-    References as the message gives them, ``text`` the message's plain text (``None``
-    when it has none), ``attachments`` each attachment's file name, type and size, not
-    its content; ``html`` the HTML version, only when asked for. One call, 60 quota
-    units.
+    ``headers`` holds From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To,
+    References, Reply-To, Sender, List-Id and List-Unsubscribe as the message gives them,
+    ``text`` the message's plain text (``None`` when it has none), ``attachments`` each
+    attachment's file name, type and size, not its content; ``html`` the HTML version,
+    only when asked for. One call, 60 quota units.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
