@@ -1,0 +1,57 @@
+{
+  "recorded_at": "2026-12-04T15:43:05.710823Z",
+  "request": {
+    "body": "{\"name\":\"xippios-live label\",\"color\":{\"textColor\":\"#ffffff\",\"backgroundColor\":\"#16a766\"}}",
+    "body_base64": false,
+    "content_type": "application/json",
+    "method": "POST",
+    "url": "https://gmail.googleapis.com/gmail/v1/users/me/labels"
+  },
+  "response": {
+    "body": "{\n  \"id\": \"Label_1\",\n  \"name\": \"xippios-live label\",\n  \"messageListVisibility\": \"show\",\n  \"labelListVisibility\": \"labelShow\",\n  \"color\": {\n    \"textColor\": \"#ffffff\",\n    \"backgroundColor\": \"#16a766\"\n  }\n}\n",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=UTF-8"
+      ],
+      [
+        "vary",
+        "Origin"
+      ],
+      [
+        "vary",
+        "X-Origin"
+      ],
+      [
+        "vary",
+        "Referer"
+      ],
+      [
+        "date",
+        "Fri, 04 Dec 2026 15:43:07 GMT"
+      ],
+      [
+        "server",
+        "ESF"
+      ],
+      [
+        "x-xss-protection",
+        "0"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "alt-svc",
+        "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"
+      ]
+    ],
+    "status": 200
+  }
+}
