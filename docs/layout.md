@@ -29,9 +29,10 @@ src/xippios/google/mail/api/
                    messages_send, messages_modify and messages_trash
 scripts/
   record_fixture.py  records one exchange of the demo account, sent once by core's send_once,
-                     or every exchange of a task run for demo, a write task under the write
-                     safety rule; core's Scrub takes the credentials in their every form, then
-                     its own step the addresses, names, ids and tokens, inside core's frame
+                     or every exchange of a task run for demo, a read's 400 or 404 among them
+                     and a write task under the write safety rule, naming the id of a write it
+                     sent; core's Scrub takes the credentials in their every form, then its own
+                     step the addresses, names, ids, links and tokens, inside core's frame
 tests/
   fixtures/        recorded responses, never hand-written: <wrapper>/<case>.json, or
                    <task>/<case>.json for an exchange recorded through a task (conventions
@@ -46,10 +47,11 @@ tests/
                    for its server, the read server's hold to loopback among it, what a caller is
                    told, the README's Scope against the discovery document, and no reference
                    scaffold
-  test_tasks_messages.py  the read tasks on labels, messages and threads: replays, MCP
-                   calls, the search's bound, its note and its default page against the
-                   discovery document, the thread's slice and cut note, and the decoder's
-                   rules on messages built in memory
+  test_tasks_messages.py  the read tasks on labels, messages and threads: replays, Gmail's
+                   refusals of an unknown id and a bad page token, MCP calls, the search's
+                   bound, its pages, the cap of a long page and its default page against the
+                   discovery document, the thread's slice, its end and its cut note, and the
+                   decoder's rules on messages built in memory
   test_tasks_write.py  the write tasks: previews that send nothing, the refusals before
                    any request, those of an id for the read tasks too, the composer, replays
                    and MCP calls of the confirmed tools, the write server (core's

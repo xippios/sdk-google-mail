@@ -26,6 +26,7 @@ import respx
 from xippios.core import (
     Answer,
     InvalidRequestError,
+    NotFoundError,
     Result,
     ResultCap,
     ValidationError,
@@ -59,6 +60,7 @@ from xippios.google.mail.models import (
     Message,
     MessagePartBody,
     Profile,
+    SearchPage,
     SearchRow,
     Thread,
 )
@@ -219,6 +221,50 @@ def test_list_messages_returns_upstream_s_page_of_ids(replay_fixture: ReplayFixt
     assert sent_query(route) == {"maxResults": "2"}
 
 
+def test_list_messages_takes_its_next_page_by_the_token_of_the_first(
+    replay_fixture: ReplayFixture,
+) -> None:
+    replay_fixture("oauth2_token", "ok")
+    second = replay_fixture("list_messages", "page", match_params=["pageToken"])
+    replay_fixture("list_messages", "ok", match_params=["maxResults"])
+    first = tasks.list_messages(DEMO, max_results=2)
+    result = tasks.list_messages(DEMO, max_results=2, page_token=first.data.next_page_token)
+    ids = [m.id for m in result.data.messages]
+    assert ids == [m["id"] for m in answer("list_messages", "page")["messages"]]
+    assert not set(ids) & {m.id for m in first.data.messages}
+    assert sent_query(second) == recorded_query(recorded("list_messages", "page"))
+    assert sent_query(second)["pageToken"] == answer("list_messages", "ok")["nextPageToken"]
+
+
+@pytest.mark.parametrize(
+    ("case", "arguments"),
+    [
+        ("unknown_label", {"label_ids": ["Label_0000000000"]}),
+        ("updates", {"q": "category:updates", "max_results": 1}),
+    ],
+)
+def test_an_answer_without_messages_is_an_empty_page(
+    replay_fixture: ReplayFixture, case: str, arguments: dict[str, Any]
+) -> None:
+    """Gmail leaves ``messages`` out where nothing matches, an unknown label id among it,
+    which it does not refuse (``docs/upstream/OBSERVED.md``)."""
+    replay_fixture("oauth2_token", "ok")
+    route = replay_fixture("list_messages", case)
+    result = tasks.list_messages(DEMO, **arguments)
+    assert "messages" not in answer("list_messages", case)
+    assert (result.data.messages, result.data.next_page_token) == ([], None)
+    assert result.data.result_size_estimate == 0
+    assert sent_urls(route) == [recorded("list_messages", case).request.url]
+
+
+def test_a_page_token_that_no_page_gave_is_refused_by_gmail(replay_fixture: ReplayFixture) -> None:
+    replay_fixture("oauth2_token", "ok")
+    route = replay_fixture("list_messages", "bad_token")
+    with pytest.raises(InvalidRequestError, match=r"HTTP 400 invalidArgument: Invalid pageToken"):
+        tasks.list_messages(DEMO, page_token="not-a-page-token")
+    assert sent_urls(route) == [recorded("list_messages", "bad_token").request.url]
+
+
 def test_list_messages_sends_q_verbatim(replay_fixture: ReplayFixture) -> None:
     replay_fixture("oauth2_token", "ok")
     route = replay_fixture("list_messages", "query", match_params=["q"])
@@ -286,22 +332,35 @@ def headers_of(message: dict[str, Any]) -> dict[str, str]:
     return {header["name"]: header["value"] for header in message["payload"]["headers"]}
 
 
+SEARCHED = ["From", "To", "Cc", "Subject", "Date"]
+"""The headers a search asks for, the five a ``SearchRow`` shows."""
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def test_search_messages_shows_each_match_s_headers(replay_fixture: ReplayFixture) -> None:
+    """Each row's ids, labels, time, size, five headers and snippet, as the metadata read
+    answers them."""
     listed, gets = mount_search(replay_fixture)
     result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
     expected = [answer("search_messages", case) for case in ("ok_2", "ok_3")]
-    assert all(isinstance(row, SearchRow) for row in result.data)
-    assert [row.id for row in result.data] == [
+    assert isinstance(result.data, SearchPage)
+    assert all(isinstance(row, SearchRow) for row in result.data.messages)
+    assert [row.id for row in result.data.messages] == [
         m["id"] for m in answer("search_messages", "ok")["messages"]
     ]
-    for row, message in zip(result.data, expected, strict=True):
+    for row, message in zip(result.data.messages, expected, strict=True):
         headers = headers_of(message)
-        assert (row.from_, row.subject, row.date) == (
-            headers["From"],
-            headers["Subject"],
-            headers["Date"],
+        assert (row.from_, row.to, row.cc, row.subject, row.date) == (
+            headers.get("From"),
+            headers.get("To"),
+            headers.get("Cc"),
+            headers.get("Subject"),
+            headers.get("Date"),
         )
         assert (row.thread_id, row.snippet) == (message["threadId"], message["snippet"])
+        assert row.label_ids == message["labelIds"]
+        assert row.internal_date == EPOCH + timedelta(milliseconds=int(message["internalDate"]))
+        assert row.size_estimate == message["sizeEstimate"]
     assert_meta(
         result,
         "gmail.users.messages.list",
@@ -309,31 +368,59 @@ def test_search_messages_shows_each_match_s_headers(replay_fixture: ReplayFixtur
             "q": "newer_than:1y",
             "maxResults": 2,
             "format": "metadata",
-            "metadataHeaders": ["From", "Subject", "Date"],
+            "metadataHeaders": SEARCHED,
         },
     )
     assert sent_query(listed) == {"q": "newer_than:1y", "maxResults": "2"}
     assert sent_query(listed) == recorded_query(recorded("search_messages", "ok"))
     for route, case in zip(gets, ("ok_2", "ok_3"), strict=True):
         assert route.call_count == 1
-        sent = httpx.URL(sent_urls(route)[0]).params
-        assert sent.get_list("format") == ["metadata"]
-        assert sent.get_list("metadataHeaders") == ["From", "Subject", "Date"]
-        assert sent_urls(route) == [recorded(case=case, endpoint="search_messages").request.url]
+        sent = httpx.URL(sent_urls(route)[0])
+        assert sent.params.get_list("format") == ["metadata"]
+        assert sent.params.get_list("metadataHeaders") == SEARCHED
+        assert sent_urls(route) == [recorded("search_messages", case).request.url]
 
 
-def test_a_search_says_when_gmail_names_a_next_page(replay_fixture: ReplayFixture) -> None:
-    """The recorded list names one, so the answer says in one sentence that it is a part."""
+def test_a_search_answers_its_next_page_token_on_the_data(replay_fixture: ReplayFixture) -> None:
+    """The cursor stays on the data under upstream's name, and no note repeats it
+    (conventions §4)."""
     mount_search(replay_fixture)
-    assert answer("search_messages", "ok")["nextPageToken"]
+    listed = answer("search_messages", "ok")
+    assert listed["nextPageToken"]
     result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
-    assert result.meta.notes == [
-        "more messages match than the 2 read here; list_messages (over MCP, the tool "
-        "google_mail_list_messages) pages through the ids of every match"
+    assert result.data.next_page_token == listed["nextPageToken"]
+    assert result.data.result_size_estimate == listed["resultSizeEstimate"]
+    assert result.meta.total is None, "an estimate is no count (sdk-core ADR-0034)"
+    assert result.meta.notes == []
+    assert "notes" not in result.model_dump()["meta"]
+
+
+def test_a_search_takes_its_next_page_by_the_token_of_the_first(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """Two pages of one search, as recorded: the second sent with the first one's
+    ``next_page_token``, its rows other messages."""
+    replay_fixture("oauth2_token", "ok")
+    second = replay_fixture("search_messages", "page", match_params=["q", "pageToken"])
+    replay_fixture("search_messages", "ok", match_params=["q"])
+    for case in ("ok_2", "ok_3", "page_2", "page_3"):
+        replay_fixture("search_messages", case)
+    first = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
+    token = first.data.next_page_token
+    assert token == answer("search_messages", "ok")["nextPageToken"]
+    result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2, page_token=token)
+    shown = [row.id for row in result.data.messages]
+    assert shown == [m["id"] for m in answer("search_messages", "page")["messages"]]
+    assert not set(shown) & {row.id for row in first.data.messages}
+    assert [row.subject for row in result.data.messages] == [
+        headers_of(answer("search_messages", case))["Subject"] for case in ("page_2", "page_3")
     ]
+    assert result.data.next_page_token == answer("search_messages", "page")["nextPageToken"]
+    assert sent_query(second) == recorded_query(recorded("search_messages", "page"))
+    assert (result.meta.request or {})["pageToken"] == token
 
 
-def test_a_search_of_every_match_carries_no_note(replay_fixture: ReplayFixture) -> None:
+def test_the_last_page_of_a_search_names_no_next_page(replay_fixture: ReplayFixture) -> None:
     """NOT RECORDED as such: the recorded list of the search with its ``nextPageToken`` removed
     in memory, a last page of two matches, which upstream was not seen to send (conventions
     §10, kind 4)."""
@@ -342,16 +429,45 @@ def test_a_search_of_every_match_carries_no_note(replay_fixture: ReplayFixture) 
     del page["nextPageToken"]
     listed.respond(json=page)
     result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
-    assert [row.id for row in result.data] == [message["id"] for message in page["messages"]]
-    assert result.meta.notes == []
-    assert "notes" not in result.model_dump()["meta"], "an answer without a note dumps as before"
+    rows = result.data.messages
+    assert [row.id for row in rows] == [message["id"] for message in page["messages"]]
+    assert result.data.next_page_token is None
+
+
+def test_a_search_sends_its_page_token_and_spam_and_trash(replay_fixture: ReplayFixture) -> None:
+    """NOT RECORDED as such: the recorded search answers a call with a page token and
+    ``include_spam_trash``, of which only what was sent is asserted (conventions §10, kind 3)."""
+    listed, _ = mount_search(replay_fixture)
+    result = tasks.search_messages(
+        DEMO, "newer_than:1y", max_results=2, page_token="0123", include_spam_trash=True
+    )
+    assert sent_query(listed) == {
+        "q": "newer_than:1y",
+        "maxResults": "2",
+        "pageToken": "0123",
+        "includeSpamTrash": "true",
+    }
+    assert result.meta.request == {
+        "account": DEMO,
+        "q": "newer_than:1y",
+        "maxResults": 2,
+        "pageToken": "0123",
+        "includeSpamTrash": True,
+        "format": "metadata",
+        "metadataHeaders": SEARCHED,
+    }
+    tasks.search_messages(DEMO, "newer_than:1y", max_results=2, include_spam_trash=False)
+    assert sent_query(listed) == {"q": "newer_than:1y", "maxResults": "2"}
 
 
 @pytest.mark.parametrize("max_results", [0, 24, 500])
 def test_search_messages_shows_at_most_23_messages(
     respx_mock: respx.MockRouter, max_results: int
 ) -> None:
-    refusal = rf"^max_results is {max_results}; search_.*\. Nothing was sent\.$"
+    refusal = (
+        rf"^max_results is {max_results}; search_messages shows 1 to 23 messages a page, .*"
+        r"the next page with page_token, .*\. Nothing was sent\.$"
+    )
     with pytest.raises(InvalidRequestError, match=refusal):
         tasks.search_messages(DEMO, "newer_than:1y", max_results=max_results)
     assert not respx_mock.calls, "refused before any request, the token's included"
@@ -414,12 +530,74 @@ async def test_search_messages_over_mcp(replay_fixture: ReplayFixture) -> None:
         "google_mail_search_messages",
         {"account": DEMO, "q": "newer_than:1y", "max_results": 2},
     )
-    assert [set(row) for row in payload["data"]] == [
-        {"id", "thread_id", "from_", "subject", "date", "snippet"}
-    ] * 2
-    assert payload["data"][0]["from_"] == "Google <user@example.com>"
-    [note] = payload["meta"]["notes"]
-    assert note.startswith("more messages match than the 2 read here")
+    rows = payload["data"]["messages"]
+    assert [set(row) for row in rows] == [set(SearchRow.model_fields)] * 2
+    assert set(SearchRow.model_fields) == {
+        "id",
+        "thread_id",
+        "label_ids",
+        "internal_date",
+        "size_estimate",
+        "from_",
+        "to",
+        "cc",
+        "subject",
+        "date",
+        "snippet",
+    }
+    assert rows[0]["from_"] == headers_of(answer("search_messages", "ok_2"))["From"]
+    listed = answer("search_messages", "ok")
+    assert payload["data"]["next_page_token"] == listed["nextPageToken"]
+    assert "notes" not in payload["meta"]
+
+
+NAMED = '"Person {n:03d}" <person{n:03d}@example.com>'
+"""A named address of 36 bytes, 38 with the comma and space that join it, 40 as JSON writes
+it."""
+
+
+def long_page(replay_fixture: ReplayFixture, recipients: int) -> Result[SearchPage]:
+    """The recorded search's page as 23 rows, each the first row with a To and a Cc of
+    ``recipients`` named addresses: an input of the test, not an answer from Gmail."""
+    mount_search(replay_fixture)
+    result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
+    many = ", ".join(NAMED.format(n=n) for n in range(recipients))
+    row = result.data.messages[0].model_copy(update={"to": many, "cc": many})
+    rows = [row] * tasks.SEARCH_MAX_RESULTS
+    return result.model_copy(update={"data": result.data.model_copy(update={"messages": rows})})
+
+
+def test_a_full_page_with_long_to_and_cc_returns_whole_with_its_cursor(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """23 rows, each with 75 addresses in To and 75 in Cc, fit the search's byte bound, so
+    the ``next_page_token`` follows the last row shown (sdk-core ADR-0038, decision 4)."""
+    page = long_page(replay_fixture, 75)
+    capped = json.loads(cap_result(page, tasks.MCP_CAPS["search_messages"]))
+    assert "note" not in capped
+    assert len(capped["data"]["messages"]) == tasks.SEARCH_MAX_RESULTS
+    assert capped["data"]["next_page_token"] == page.data.next_page_token
+
+
+def test_a_page_past_the_search_s_bound_says_to_ask_for_fewer(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """With 90 addresses in To and 90 in Cc the page passes the bound and is cut by its rows;
+    the note says that the cursor follows the page's last row and names ``max_results``."""
+    page = long_page(replay_fixture, 90)
+    cap = tasks.MCP_CAPS["search_messages"]
+    capped = json.loads(cap_result(page, cap))
+    shown = len(capped["data"]["messages"])
+    assert 0 < shown < tasks.SEARCH_MAX_RESULTS
+    assert capped["note"] == (
+        f"showing {shown} of {tasks.SEARCH_MAX_RESULTS} rows (cap: 200 rows or "
+        f"{cap.max_bytes} bytes); {cap.note}"
+    )
+    assert cap.note == (
+        "the page's next_page_token follows its last row, not the last row shown: call again "
+        "with a smaller max_results and every other argument unchanged, to see each row "
+        "before you page on"
+    )
 
 
 @pytest.mark.anyio
@@ -468,6 +646,20 @@ def test_get_message_returns_the_decoded_view(replay_fixture: ReplayFixture) -> 
     )
     assert sent_query(route) == {"format": "full"}
     assert sent_urls(route) == [recorded("get_message", "ok").request.url]
+
+
+@pytest.mark.parametrize(
+    ("task", "endpoint"), [(tasks.get_message, "get_message"), (tasks.get_thread, "get_thread")]
+)
+def test_an_unknown_id_is_gmail_s_404(
+    replay_fixture: ReplayFixture, task: Callable[..., Result[Any]], endpoint: str
+) -> None:
+    replay_fixture("oauth2_token", "ok")
+    route = replay_fixture(endpoint, "missing")
+    with pytest.raises(NotFoundError, match=r"^404 from GET /gmail/v1/users/me/"):
+        task(DEMO, "1000000000000000")
+    assert sent_urls(route) == [recorded(endpoint, "missing").request.url]
+    assert route.call_count == 1, "a 404 is not sent again"
 
 
 def test_get_message_decodes_the_html_on_request(replay_fixture: ReplayFixture) -> None:
@@ -528,10 +720,31 @@ def test_get_thread_shows_the_slice_start_and_limit_name(replay_fixture: ReplayF
     first = tasks.get_thread(DEMO, thread["id"], start=0, limit=1)
     assert [view.id for view in first.data] == [thread["messages"][0]["id"]]
     assert (first.meta.request["start"], first.meta.request["limit"]) == (0, 1)
-    past = tasks.get_thread(DEMO, thread["id"], start=count)
-    assert past.data == []
-    assert past.meta.request["start"] == count
-    assert "limit" not in past.meta.request, "an omitted limit is not recorded"
+    last = tasks.get_thread(DEMO, thread["id"], start=count - 1)
+    assert [view.id for view in last.data] == [thread["messages"][-1]["id"]]
+    assert "limit" not in last.meta.request, "an omitted limit is not recorded"
+
+
+@pytest.mark.parametrize("past", [0, 1])
+def test_a_start_at_or_past_the_thread_s_end_is_refused_after_its_read(
+    replay_fixture: ReplayFixture, past: int
+) -> None:
+    """The task learns the thread's length from its one request, so the refusal comes after
+    it, names the length and says what was sent, where 0.3.0 answered ``[]``."""
+    replay_fixture("oauth2_token", "ok")
+    route = replay_fixture("get_thread", "ok")
+    thread = answer("get_thread", "ok")
+    count = len(thread["messages"])
+    start = count + past
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_thread(DEMO, thread["id"], start=start)
+    shown = "message" if count == 1 else "messages"
+    assert info.value.message == (
+        f"start is {start}; thread {thread['id']} holds {count} {shown}, counted from 0, so "
+        f"start is below {count}. The thread was read, one threads.get request of 120 quota "
+        "units, and none of it is shown."
+    )
+    assert route.call_count == 1, "the one request, which found the length"
 
 
 @pytest.mark.parametrize(("start", "limit"), [(-1, None), (0, 0), (2, -3)])
@@ -587,11 +800,18 @@ async def test_get_thread_over_mcp(replay_fixture: ReplayFixture) -> None:
     assert "note" not in payload, "one message fits the cap"
 
 
-def test_mcp_caps_name_get_message_and_get_thread_alone() -> None:
-    assert set(tasks.MCP_CAPS) == {"get_message", "get_thread"}
-    for cap in tasks.MCP_CAPS.values():
+def test_mcp_caps_name_three_tools_and_the_search_alone_passes_the_default_bytes() -> None:
+    """The search's page returns whole with its cursor, a byte bound of its own and the row
+    bound unchanged (sdk-core ADR-0038, decision 4); the message and the thread keep the
+    default."""
+    assert set(tasks.MCP_CAPS) == {"get_message", "get_thread", "search_messages"}
+    for name in ("get_message", "get_thread"):
+        cap = tasks.MCP_CAPS[name]
         assert (cap.max_rows, cap.max_bytes) == (ResultCap().max_rows, ResultCap().max_bytes)
     assert "start and limit" in (tasks.MCP_CAPS["get_thread"].note or "")
+    search = tasks.MCP_CAPS["search_messages"]
+    assert (search.max_rows, search.max_bytes) == (ResultCap().max_rows, 160 * 1024)
+    assert not search.paged, "a second run of the search reads Gmail again"
 
 
 def test_a_long_message_comes_back_as_a_preview_and_the_note(
@@ -785,6 +1005,30 @@ def test_the_decoder_walks_the_tree_by_role() -> None:
         ("2", "fwd.eml", "message/rfc822", 99, "att-2"),
     ], "metadata only; an attached message is not descended into"
     assert decode_message(message, endpoint=GET).html is None
+
+
+def test_the_view_keeps_where_a_reply_goes_and_the_list_a_message_came_from() -> None:
+    """Reply-To, Sender, List-Id and List-Unsubscribe beside the nine headers (ADR-0001,
+    decision 3, as amended by https://github.com/xippios/sdk-google-mail/issues/25); every
+    other header still goes. The message is an input of the test, not an answer from Gmail."""
+    headers = [
+        {"name": "From", "value": "Alice <alice@example.com>"},
+        {"name": "Reply-To", "value": "Lunch team <team@example.com>"},
+        {"name": "sender", "value": "lunch-bounces@example.com"},
+        {"name": "List-Id", "value": "Lunch <lunch.example.com>"},
+        {
+            "name": "List-Unsubscribe",
+            "value": "<mailto:leave@example.com>, <https://example.com/leave?list=lunch>",
+        },
+        {"name": "List-Unsubscribe-Post", "value": "List-Unsubscribe=One-Click"},
+        {"name": "X-Mailer", "value": "a mailer"},
+    ]
+    message = made_up({**leaf("", "text/plain", b64url("hi")), "headers": headers})
+    view = decode_message(message, endpoint=GET)
+    assert [(h.name, h.value) for h in view.headers] == [
+        (h["name"], h["value"]) for h in headers[:5]
+    ], "upstream's names, values and order, compared without regard to case"
+    assert HEADERS[-4:] == ("Reply-To", "Sender", "List-Id", "List-Unsubscribe")
 
 
 def test_the_decoder_s_edges() -> None:

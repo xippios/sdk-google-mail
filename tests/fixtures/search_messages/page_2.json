@@ -1,0 +1,57 @@
+{
+  "recorded_at": "2026-12-04T10:37:22.602584Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/1a1fcb03dd4efeea?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject&metadataHeaders=Date"
+  },
+  "response": {
+    "body": "{\n  \"id\": \"1a1fcb03dd4efeea\",\n  \"threadId\": \"1a1fcb03dd4efeea\",\n  \"labelIds\": [\n    \"UNREAD\",\n    \"INBOX\"\n  ],\n  \"snippet\": \"Konto erfolgreich wiederhergestellt user@example.com Willkommen zur\u00fcck in Ihrem Konto Falls Sie bef\u00fcrchten, dass Sie aufgrund von \u00c4nderungen, die von einer anderen Person vorgenommen wurden, aus\",\n  \"payload\": {\n    \"mimeType\": \"multipart/alternative\",\n    \"headers\": [\n      {\n        \"name\": \"Date\",\n        \"value\": \"Sat, 21 Nov 2026 05:59:29 GMT\"\n      },\n      {\n        \"name\": \"Subject\",\n        \"value\": \"Ihr Google-Konto wurde erfolgreich wiederhergestellt\"\n      },\n      {\n        \"name\": \"From\",\n        \"value\": \"User <user@example.com>\"\n      },\n      {\n        \"name\": \"To\",\n        \"value\": \"user@example.com\"\n      }\n    ]\n  },\n  \"sizeEstimate\": 12047,\n  \"historyId\": \"2697\",\n  \"internalDate\": \"1795240769000\"\n}\n",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=UTF-8"
+      ],
+      [
+        "vary",
+        "Origin"
+      ],
+      [
+        "vary",
+        "X-Origin"
+      ],
+      [
+        "vary",
+        "Referer"
+      ],
+      [
+        "date",
+        "Fri, 04 Dec 2026 10:37:23 GMT"
+      ],
+      [
+        "server",
+        "ESF"
+      ],
+      [
+        "x-xss-protection",
+        "0"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "alt-svc",
+        "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"
+      ]
+    ],
+    "status": 200
+  }
+}

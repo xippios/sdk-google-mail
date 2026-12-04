@@ -81,6 +81,7 @@ __all__ = [
     "quota_spent",
     "refresh_auth",
     "refused",
+    "refused_after",
 ]
 
 SOURCE = "google-mail"
@@ -171,6 +172,21 @@ def refused(problem: str) -> InvalidRequestError:
             final stop, e.g. ``"limit is 0; show at least 1 message, or omit it"``.
     """
     return InvalidRequestError(f"{problem}. Nothing was sent.", source=SOURCE)
+
+
+def refused_after(problem: str, sent: str) -> InvalidRequestError:
+    """The package's refusal of a call after a request of it, which says what was sent.
+
+    A task that learns only from its answer that the call cannot be served words what was sent
+    itself (conventions §5), here beside ``refused``, so every refusal stands in this module.
+
+    Args:
+        problem: The problem, naming the argument and what the answer showed, without a final
+            stop, e.g. ``"start is 3; thread t1 holds 3 messages, ..."``.
+        sent: What was sent, a sentence, e.g. ``"The thread was read, one threads.get request
+            of 120 quota units, and none of it is shown."``.
+    """
+    return InvalidRequestError(f"{problem}. {sent}", source=SOURCE)
 
 
 def _error(response: httpx.Response) -> dict[str, Any] | None:

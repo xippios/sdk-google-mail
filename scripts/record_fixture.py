@@ -14,11 +14,18 @@ With ``R`` for ``direnv exec . uv run scripts/record_fixture.py``::
     R messages_modify insufficient_permissions id=<a message id>
     R list_labels ok
     R list_messages ok max_results=2
+    R list_messages page max_results=2 page_token=<ok.json's nextPageToken>
     R list_messages query q=newer_than:1y
     R list_messages label label_ids=INBOX
     R search_messages ok q=newer_than:1y max_results=2
+    R search_messages page q=newer_than:1y max_results=2 page_token=<ok.json's nextPageToken>
     R get_message ok id=<a message id>
     R get_thread ok id=<its thread id>
+    R get_message missing id=1000000000000000
+    R get_thread missing id=1000000000000000
+    R list_messages bad_token page_token=not-a-page-token
+    R list_messages unknown_label label_ids=Label_0000000000
+    R list_messages updates q=category:updates max_results=1
 
 and, under demo's write grant (``gmail.modify``), in this order::
 
@@ -72,6 +79,15 @@ message it writes carries ``MARK``, ``xippios-live``, in its Subject.
 - ``confirm=true`` makes the write; without it the task previews, and a preview that
   reads (a reply's, the original's metadata) records that read.
 
+A read task that Gmail refuses with a 400 or a 404 is recorded all the same, its answer
+written as the task's fixture, so that a replay holds the error's class (``missing`` and
+``bad_token`` above); a 5xx is a failure and writes nothing. Every response that came is
+printed as ``sent: <method> <status> (<units>)``, those before an error of the task too,
+with ``, id <id>`` where a write's answer names the draft or the message it made: so a write
+that the recorder sent and did not record is named. Where no answer names it and the task's
+error leaves the outcome unknown, after a 5xx or a failure in transit, the recorder says that
+the write may have been applied and that the search for ``MARK`` in the subject finds it.
+
 The request a write records holds its JSON body; ``MessageScrub`` reads it as it reads an
 answer and scrubs every string, but its ``raw``, the whole message with demo's address and
 the text, stands as ``REDACTED``: a recorder redacts a field of a request and drops none
@@ -116,8 +132,9 @@ Before those text rewrites, ``MessageScrub`` reads a JSON answer as JSON and app
 list to messages and threads (sdk-core ADR-0025), numbering within the one fixture:
 
 - every part's ``headers``, at any depth of the MIME tree, are cut to ``HEADER_ALLOWLIST``
-  (From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To, References, Content-Type,
-  MIME-Version, compared without regard to case), so ``Received``, ``ARC-*``,
+  (From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To, References, Reply-To, Sender,
+  List-Id, List-Unsubscribe, Content-Type, MIME-Version, compared without regard to case),
+  the decoded view's headers and the two that read a part, so ``Received``, ``ARC-*``,
   ``DKIM-Signature`` and ``X-Google-*`` with their hosts, addresses and signatures go;
 - each ``<...>`` of a ``Message-ID``, ``In-Reply-To`` or ``References`` value becomes
   ``<n@example.com>``, the same id the same ``n`` (a reply's ``In-Reply-To`` names the
@@ -126,8 +143,11 @@ list to messages and threads (sdk-core ADR-0025), numbering within the one fixtu
   every part), each ``Name <addr>`` or ``"Name" <addr>`` becomes ``User
   <user@example.com>``, an ``<addr>`` without a name ``<user@example.com>`` and a bare
   ``addr`` ``user@example.com``, the separators kept: a display name identifies its
-  person as the address does (``scrub_display_names``); Reply-To and Sender are not on
-  the allowlist, so they go before the rule reaches them, unless the list grows;
+  person as the address does (``scrub_display_names``);
+- each link of a ``List-Unsubscribe`` value becomes ``<REDACTED>``, and so does the link
+  wherever the message repeats it, in a string or a decoded ``body.data``, an HTML body's
+  ``&amp;`` among its forms, since a link to leave a list names its subscriber
+  (``LIST_UNSUBSCRIBE``); ``List-Id`` stays as given;
 - every ``body.data`` is base64url decoded, its addresses made ``user@example.com``
   (bytes that are not UTF-8 kept as they came) and encoded again in upstream's padding,
   ``size`` left as served;
@@ -151,14 +171,16 @@ written: Google's token shapes (``ya29.``, ``1//``,
 ``user@example.com``, a ``<...@...>`` other than ``<n@example.com>`` and
 ``<user@example.com>``, a profile-picture URL, a token field whose value is not
 ``REDACTED``, a part's header
-outside the allowlist, an ``attachmentId`` that is not ``att-<n>`` and a ``raw`` field, a
-request's that is exactly ``REDACTED`` aside.
+outside the allowlist, a link of ``List-Unsubscribe`` that is not ``<REDACTED>``, an
+``attachmentId`` that is not ``att-<n>`` and a ``raw`` field, a request's that is exactly
+``REDACTED`` aside.
 The step returns every value that it replaced, as it stood: a request's ``raw``, a token,
-an address, a ``Name <addr>``, a Message-ID, an attachment id, a picture's URL and a
-``body.data``, and no header that it left out, which ``check`` refuses by name. Core then
-refuses the exchange where one of them still stands. Any refusal means nothing is written
-and the exit status is 1; it names what, never a value. Only the status, the method, the
-scrubbed URL and the quota units are printed.
+an address, a ``Name <addr>``, a Message-ID, a link to leave a list, an attachment id, a
+picture's URL and a ``body.data``, and no header that it left out, which ``check`` refuses
+by name. Core then refuses the exchange where one of them still stands. Any refusal means
+nothing is written and the exit status is 1; it names what, never a value. Only the status,
+the method, the scrubbed URL, the quota units and the id that a write's answer names are
+printed.
 """
 
 import argparse
@@ -179,7 +201,15 @@ from typing import Any, TypeGuard
 from urllib.parse import parse_qsl, quote_plus, unquote_plus, urlencode
 
 import httpx
-from xippios.core import AsyncClient, RetryPolicy, XippiosError, sync
+from xippios.core import (
+    AsyncClient,
+    InvalidRequestError,
+    NotFoundError,
+    RetryPolicy,
+    XippiosError,
+    sync,
+)
+from xippios.core.errors import IDEMPOTENT_METHODS
 from xippios.core.testing import (
     REDACTED,
     Fixture,
@@ -394,15 +424,23 @@ HEADER_ALLOWLIST = (
     "Message-ID",
     "In-Reply-To",
     "References",
+    "Reply-To",
+    "Sender",
+    "List-Id",
+    "List-Unsubscribe",
     "Content-Type",
     "MIME-Version",
 )
-"""The MIME headers a fixture keeps, on every part, compared without regard to case."""
+"""The MIME headers a fixture keeps, on every part, compared without regard to case: those of
+the decoded view (``_decode.HEADERS``) and the two that read a part."""
 _ALLOWED = frozenset(name.lower() for name in HEADER_ALLOWLIST)
 MESSAGE_ID_HEADERS = frozenset({"message-id", "in-reply-to", "references"})
 """The headers whose ids become ``<n@example.com>``, lower-cased."""
 ADDRESS_HEADERS = frozenset({"from", "to", "cc", "bcc", "reply-to", "sender"})
 """The headers whose display names become ``User``, lower-cased."""
+LIST_UNSUBSCRIBE = "list-unsubscribe"
+"""The header whose links become ``<REDACTED>``, lower-cased: RFC 2369 writes each in angle
+brackets, a ``mailto:`` or an ``https:`` link that names the subscriber."""
 _NAMED_ADDRESS = re.compile(
     r'(?P<lead>(?:^|,)\s*)(?P<mailbox>(?P<name>"(?:[^"\\]|\\.)*"|[^,<>"]*?)\s*<[^<>]*>)'
 )
@@ -480,6 +518,7 @@ class MessageScrub:
         self.replaced: list[str] = []
         self._message_ids: dict[str, int] = {}
         self._attachment_ids: dict[str, int] = {}
+        self._links: list[str] = []
 
     def _noted(self, value: str, scrubbed: str) -> str:
         """``scrubbed``, with ``value`` noted as replaced where the two differ."""
@@ -514,8 +553,37 @@ class MessageScrub:
         return self._noted(data, encoded if data.endswith("=") else encoded.rstrip("="))
 
     def text(self, text: str) -> str:
-        """``text`` without an address or a profile picture's id."""
+        """``text`` without a link to leave a list, an address or a profile picture's id."""
+        for link in self._links:
+            for form in (link, link.replace("&", "&amp;")):
+                if form in text:
+                    self.replaced.append(form)
+                    text = text.replace(form, REDACTED)
         return scrub_avatars(scrub_emails(text, self.replaced), self.replaced)
+
+    def unsubscribe(self, value: str) -> str:
+        """A ``List-Unsubscribe`` value with each link ``<REDACTED>``; all of it without one."""
+        links = [match.group(0)[1:-1] for match in _ANGLED.finditer(value)]
+        if not links:
+            return self._noted(value, REDACTED)
+        self.replaced.extend(link for link in links if link != REDACTED)
+        return ", ".join(f"<{REDACTED}>" for _ in links)
+
+    def collect_links(self, decoded: Any) -> None:
+        """Note the links of every ``List-Unsubscribe`` in ``decoded``, before any is scrubbed.
+
+        So ``text`` redacts them wherever the message repeats them.
+        """
+        for item in _objects(decoded):
+            headers = item.get("headers")
+            if not _is_header_list(headers):
+                continue
+            for header in headers:
+                value = header.get("value")
+                if header["name"].lower() == LIST_UNSUBSCRIBE and isinstance(value, str):
+                    found = (match.group(0)[1:-1] for match in _ANGLED.finditer(value))
+                    self._links.extend(link for link in found if link and link != REDACTED)
+        self._links.sort(key=len, reverse=True)  # a longer link first, so none is cut
 
     def url(self, url: str) -> str:
         """``url`` with an ``/attachments/<id>`` segment made ``att-<n>``."""
@@ -557,6 +625,8 @@ class MessageScrub:
         name = str(item["name"]).lower()
         if isinstance(value, str) and name in MESSAGE_ID_HEADERS:
             return {**item, "value": self.header_value(value)}
+        if isinstance(value, str) and name == LIST_UNSUBSCRIBE:
+            return {**item, "value": self.unsubscribe(value)}
         if isinstance(value, str) and name in ADDRESS_HEADERS:
             item = {**item, "value": scrub_display_names(value, self.replaced)}
         return {key: self.node(field) for key, field in item.items()}
@@ -570,6 +640,7 @@ class MessageScrub:
             decoded = json.loads(body)
         except ValueError:
             return body
+        self.collect_links(decoded)
         scrubbed = self.node(decoded, sent=sent)
         if scrubbed == decoded:
             return body
@@ -892,6 +963,18 @@ def _objects(node: Any) -> Iterator[dict[str, Any]]:
             yield from _objects(item)
 
 
+def _unredacted_link(header: dict[str, Any]) -> bool:
+    """Whether ``header`` is a ``List-Unsubscribe`` that holds anything but redacted links."""
+    value = header.get("value")
+    if str(header["name"]).lower() != LIST_UNSUBSCRIBE or not isinstance(value, str):
+        return False
+    if value == REDACTED:
+        return False
+    links = _ANGLED.findall(value)
+    rest = _ANGLED.sub("", value).replace(",", "").strip()
+    return not links or bool(rest) or any(link != f"<{REDACTED}>" for link in links)
+
+
 def _message_leaks(decoded: Any, url: str, *, sent: bool = False) -> tuple[list[str], list[str]]:
     """What breaks the module doc's list in a decoded JSON answer, and its decoded bodies' text.
 
@@ -906,6 +989,8 @@ def _message_leaks(decoded: Any, url: str, *, sent: bool = False) -> tuple[list[
         headers = item.get("headers")
         if _is_header_list(headers):
             outside.update(h["name"] for h in headers if not _allowed(h))
+            if any(_unredacted_link(h) for h in headers):
+                leaks.append(f"a link of List-Unsubscribe that is not <{REDACTED}>")
         data = item.get("data")
         if isinstance(data, str):
             try:
@@ -1051,10 +1136,13 @@ def task_client(keep: Callable[[httpx.Response], None]) -> AsyncClient:
     return AsyncClient(config, auth=auth)
 
 
-async def task_exchanges_async(name: str, arguments: dict[str, Any]) -> list[httpx.Response]:
-    """Run task ``name`` for demo through the recorder's client; every Gmail response.
+async def task_exchanges_async(
+    name: str, arguments: dict[str, Any], responses: list[httpx.Response]
+) -> None:
+    """Run task ``name`` for demo through the recorder's client, each Gmail response kept.
 
-    A write task's arguments have passed ``prepare_write``.
+    A write task's arguments have passed ``prepare_write``. ``responses`` gets every response
+    as it comes, so the caller holds those that came before an error of the task too.
 
     The registry is emptied and handed the recorder's client as demo's
     (``TENANTS.client_for``), so the task's own ``client_for("demo")`` returns it; the
@@ -1062,9 +1150,8 @@ async def task_exchanges_async(name: str, arguments: dict[str, Any]) -> list[htt
 
     Raises:
         RuntimeError: The task would not use the recorder's client.
-        XippiosError: The task's own error; the responses before it are not written.
+        XippiosError: The task's own error, after the responses that came before it.
     """
-    responses: list[httpx.Response] = []
     client = task_client(responses.append)
     TENANTS.reset()
     if TENANTS.client_for(DEMO, lambda _name: client) is not client or (
@@ -1072,7 +1159,6 @@ async def task_exchanges_async(name: str, arguments: dict[str, Any]) -> list[htt
     ):
         raise RuntimeError("the task would not send through the recorder's client")
     await RECORDED_TASKS[name](DEMO, **arguments)
-    return responses
 
 
 task_exchanges = sync(task_exchanges_async)
@@ -1083,25 +1169,87 @@ def _units(url: str, method: str = "GET") -> str:
     return "" if units is None else f" ({units} quota unit{'s' if units != 1 else ''})"
 
 
+def answered_id(response: httpx.Response) -> str | None:
+    """The ``id`` that a write's answer names, the draft's or the message's; else ``None``.
+
+    Only an answer of 2xx to a write, a request of a method outside core's
+    ``IDEMPOTENT_METHODS``, whose JSON object carries an ``id`` of letters, digits, ``-`` and
+    ``_``: an id is no new disclosure, since a recording that succeeds keeps it.
+    """
+    if response.request.method in IDEMPOTENT_METHODS or not response.is_success:
+        return None
+    try:
+        payload = response.json()
+    except (ValueError, httpx.ResponseNotRead):
+        return None
+    found = payload.get("id") if isinstance(payload, dict) else None
+    return found if isinstance(found, str) and _ID.fullmatch(found) else None
+
+
+def sent_line(response: httpx.Response) -> str:
+    """``sent: <method> <status> (<units>)``, and ``, id <id>`` where a write's answer names one."""
+    spent = _units(str(response.request.url), response.request.method)
+    found = answered_id(response)
+    named = "" if found is None else f", id {found}"
+    return f"sent: {response.request.method} {response.status_code}{spent}{named}"
+
+
+OUTCOME_UNKNOWN = "its outcome is unknown"
+"""What core's error of a write says where a 5xx came or the request failed in transit,
+``The request was sent once and its outcome is unknown.`` (sdk-core ADR-0011, amendment
+2026-11-24)."""
+MAY_BE_APPLIED = (
+    f'the write may have been applied: the search subject:"{MARK}" finds it, in:drafts for a draft'
+)
+"""The recorder's sentence where no answer names the write's id and it may have been applied."""
+REFUSED_READ = frozenset({400, 404})
+"""The statuses of a read task's answer that the recorder writes as the task's fixture."""
+
+
+def is_refused_read(name: str, error: XippiosError, responses: list[httpx.Response]) -> bool:
+    """Whether the read task ``name`` raised for Gmail's refusal, a 400 or a 404, its last answer.
+
+    Such an answer is recorded, so that a replay holds its class; a 5xx is a failure and is not.
+    """
+    return (
+        name in TASKS
+        and isinstance(error, NotFoundError | InvalidRequestError)
+        and bool(responses)
+        and responses[-1].status_code in REFUSED_READ
+    )
+
+
 def record_task(args: argparse.Namespace) -> int:
     """Record every Gmail exchange of a task, each checked before any is written.
 
-    A write task passes ``prepare_write`` first, the write safety rule.
+    A write task passes ``prepare_write`` first, the write safety rule. Each response that came
+    is printed by ``sent_line``, the id of a write's answer among it, those before the task's
+    error too. A read task's 400 or 404 is written as its fixture (``is_refused_read``); any
+    other error writes nothing, and a confirmed write whose error leaves its outcome unknown
+    prints ``MAY_BE_APPLIED``.
     """
     arguments = args.task_arguments
+    responses: list[httpx.Response] = []
+    error: XippiosError | None = None
     try:
         if args.operation in WRITE_TASKS:
             arguments = prepare_write(args.operation, arguments)
-        responses = task_exchanges(args.operation, arguments)
+        task_exchanges(args.operation, arguments, responses)
     except ValueError as refused:  # the write safety rule; names why, never a value
         print(f"nothing written: {args.operation} refused: {refused}")  # noqa: T201
         return 1
-    except XippiosError as error:  # its message names the method and path, never a value
-        print(f"nothing written: {args.operation} raised {type(error).__name__}: {error}")  # noqa: T201
-        return 1
+    except XippiosError as raised:  # its message names the method and path, never a value
+        error = raised
     for response in responses:
-        spent = _units(str(response.request.url), response.request.method)
-        print(f"sent: {response.request.method} {response.status_code}{spent}")  # noqa: T201
+        print(sent_line(response))  # noqa: T201
+    if error is not None:
+        raised_line = f"{args.operation} raised {type(error).__name__}: {error}"
+        if not is_refused_read(args.operation, error, responses):
+            print(f"nothing written: {raised_line}")  # noqa: T201
+            if args.operation in WRITE_TASKS and OUTCOME_UNKNOWN in str(error):
+                print(MAY_BE_APPLIED)  # noqa: T201
+            return 1
+        print(f"{raised_line}; its answer is recorded")  # noqa: T201
     if not responses:
         print(f"nothing written: {args.operation} sent no Gmail request")  # noqa: T201
         return 1

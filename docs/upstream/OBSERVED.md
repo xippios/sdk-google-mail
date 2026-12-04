@@ -13,7 +13,8 @@ the token endpoint, by its method and address, and the sample, a recording under
 `tests/fixtures/` whose `recorded_at` gives the time of the request. What was seen and kept in
 no answer is said in words. The notes were written on 2026-12-02 from the recordings that the
 repository holds (https://github.com/xippios/sdk-google-mail/issues/35), and no request was
-sent to write them.
+sent to write them. Those of 2026-12-04 come from the recordings of that day, whose requests
+were sent to settle them (https://github.com/xippios/sdk-google-mail/issues/96).
 
 ## Refusals
 
@@ -41,15 +42,43 @@ The quota page (`docs/upstream/pages/quota.md`) gives Gmail's limits in units a 
 error page (`docs/upstream/pages/handle-errors.md`) the body of the HTTP 403 that a spent one
 answers and an HTTP 429 "with a retry time". Neither names a header that states a limit, what
 is left of it or when to try again. No recording has one, of Gmail's answers or of the token
-endpoint's, the refusals HTTP 400, 401 and 403 among them.
+endpoint's, the refusals HTTP 400, 401, 403 and 404 among them.
 
 No refusal of a spent quota was ever recorded, so whether such an answer has a header is not
 known. The package reads its body as the error page prints it and takes the wait from the
 quota's own window, a minute.
 
-Probe: 2026-10-29 and 2026-12-02, every recording under `tests/fixtures/`, among them
+Probe: 2026-10-29, 2026-12-02 and 2026-12-04, every recording under `tests/fixtures/`, among them
 `gmail.users.messages.list` in `tests/fixtures/list_messages/ok.json` and
 `gmail.users.messages.send` in `tests/fixtures/send_message/ok.json`.
+
+### A page token that no page gave: HTTP 400 `invalidArgument`
+
+The error page's sample of an HTTP 400 has the `reason` `badRequest`, and the page says that
+other issues can cause a 400 without naming their reasons (`docs/upstream/pages/handle-errors.md`).
+`discovery.json` says of `pageToken` only that it retrieves "a specific page of results". Gmail
+answered a `pageToken` that no page had given with HTTP 400: in the body, `error.status` is
+`INVALID_ARGUMENT`, `error.errors[0].reason` is `invalidArgument` and `error.message` is
+"Invalid pageToken".
+
+The package reads it as every HTTP 400 of a read, an `InvalidRequestError` that names the
+reason and the message.
+
+Probe: 2026-12-04, `gmail.users.messages.list` with `pageToken=not-a-page-token`; sample
+`tests/fixtures/list_messages/bad_token.json`.
+
+### A label id that no label has is no refusal
+
+`discovery.json` says of `labelIds` "Only return messages with labels that match all of the
+specified label IDs", and nothing of an id that names no label. Gmail
+answered a label id that no label of the mailbox has with HTTP 200, a `resultSizeEstimate` of
+0 and no `messages`, as it answered a query that matched no message.
+
+So a wrong label id reads as a label without messages; `list_labels` names the ids that exist.
+
+Probe: 2026-12-04, `gmail.users.messages.list` with `labelIds=Label_0000000000`; samples
+`tests/fixtures/list_messages/unknown_label.json`, and `tests/fixtures/list_messages/updates.json`
+for the query `category:updates`, which matched no message of the mailbox.
 
 ## The token endpoint
 

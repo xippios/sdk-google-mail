@@ -1,6 +1,6 @@
 # ADR-0001: Two scope sets, one consent per account, the decoded view and servers on loopback
 
-Status: Accepted · Date: 2026-12-02 · Decided by https://github.com/xippios/sdk-core/issues/484
+Status: Accepted · Date: 2026-12-02 · Decided by https://github.com/xippios/sdk-core/issues/484 · Amended 2026-12-04 by https://github.com/xippios/sdk-google-mail/issues/25
 
 ## Context
 
@@ -43,13 +43,19 @@ The facts it rests on are the snapshot's, under `docs/upstream/`:
    token once, to stdout, and stores nothing. The environment holds it as
    `GOOGLE_<NAME>_REFRESH_TOKEN`, and an access token lives in memory alone.
 3. **A message is read as a decoded view, its parts picked by MIME role.** `get_message` and
-   `get_thread` return the ids, the labels, the time, the size and the snippet; nine headers,
-   From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To and References, as given; the
-   first `text/plain` part decoded; and the attachments' metadata, never their content.
-   `get_message` adds the first `text/html` part on request. Decoding the tree is parsing a
-   value, the one override that conventions §3 permits, and the whole tree stays on the
-   endpoint wrapper's `Message.payload`. A message over the result cap comes back as a preview
-   with a note that says how to read it shorter.
+   `get_thread` return the ids, the labels, the time, the size and the snippet; thirteen
+   headers, From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To, References, Reply-To,
+   Sender, List-Id and List-Unsubscribe, as given; the first `text/plain` part decoded; and the
+   attachments' metadata, never their content. `get_message` adds the first `text/html` part on
+   request. Decoding the tree is parsing a value, the one override that conventions §3 permits,
+   and the whole tree stays on the endpoint wrapper's `Message.payload`. A message over the
+   result cap comes back as a preview with a note that says how to read it shorter. Amended by
+   https://github.com/xippios/sdk-google-mail/issues/25: the view kept nine headers, and a
+   reply could not see where its sender wants answers, Reply-To, who sent for From, Sender, or
+   the list a message came from and how to leave it, List-Id and List-Unsubscribe. A fixture
+   keeps the four as well: Reply-To and Sender lose their names and addresses as every address
+   header does, and each link of List-Unsubscribe reads `<REDACTED>`, since a link to leave a
+   list names its subscriber.
 4. **Both servers stay on loopback.** Over `--http` a server listens on `127.0.0.1`,
    `localhost` or `::1` unless `--allow-remote` is passed, with a gateway in front. Core holds
    every write server so. The read server asks for the same (`loopback_only`), since it reaches

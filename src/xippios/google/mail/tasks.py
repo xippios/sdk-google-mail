@@ -17,13 +17,13 @@ body. ``meta.retrieved_at`` is when the answer arrived; ``search_messages``, whi
 message it shows, states the oldest of its answers. Gmail publishes no release time or
 identifier for a mailbox, so ``published_at`` and ``vintage`` stay empty, and it reports no
 count of what a query matches, only ``resultSizeEstimate``, an estimate, so ``meta.total``
-stays ``None`` (sdk-core ADR-0034). ``meta.notes`` is empty but for a ``search_messages`` whose
-list named a next page, which says that more messages match than it read (conventions §4).
+stays ``None`` (sdk-core ADR-0034). ``meta.notes`` stays empty: a list's next page is its
+``next_page_token``, which stays on the data under upstream's name (conventions §4).
 
 The message tasks return projections (conventions §3): ``get_message`` and
 ``get_thread`` the decoded view of sdk-core ADR-0025 (``_decode.decode_message``), whose faithful
-MIME tree stays on the wrapper's ``Message``, and ``search_messages`` a ``SearchRow`` per
-message.
+MIME tree stays on the wrapper's ``Message``, and ``search_messages`` a ``SearchPage`` of one
+``SearchRow`` per message.
 """
 
 from collections.abc import Mapping
@@ -33,7 +33,7 @@ from typing import Any
 from xippios.core import Result, ResultCap, ResultMeta, list_task, sync
 
 from xippios.google.mail import api
-from xippios.google.mail._client import SOURCE, TENANTS, client_for, refused
+from xippios.google.mail._client import SOURCE, TENANTS, client_for, refused, refused_after
 from xippios.google.mail._decode import decode_message, header_value
 from xippios.google.mail.api.get_profile import ENDPOINT as GET_PROFILE
 from xippios.google.mail.api.labels_list import ENDPOINT as LABELS_LIST
@@ -45,6 +45,7 @@ from xippios.google.mail.models import (
     Label,
     ListMessagesResponse,
     Profile,
+    SearchPage,
     SearchRow,
 )
 
@@ -83,6 +84,23 @@ MCP_CAPS: Mapping[str, ResultCap] = {
             "reads alone with google_mail_get_message"
         )
     ),
+    # A search's page returns whole, since a cut by its rows would keep the next_page_token
+    # of its last row, past the rows cut: a byte bound of its own, the row bound unchanged
+    # (sdk-core ADR-0038, decision 4; conventions §8). 160 KiB holds 23 rows of 7,123 bytes
+    # each: a recorded row is 475 bytes as compact JSON, which leaves about 6,600 bytes for
+    # To and Cc, some 165 named addresses of 40 bytes as JSON writes them. Gmail bounds a
+    # message it sends at 500 recipients (docs/upstream/pages/quota.md) and states no bound on
+    # a header it receives, so a page past the bound is cut, and the note says to ask for
+    # fewer. No offset pages the cut answer, since a second run reads Gmail again (sdk-core
+    # ADR-0061, decision 9).
+    "search_messages": ResultCap(
+        max_bytes=160 * 1024,
+        note=(
+            "the page's next_page_token follows its last row, not the last row shown: call "
+            "again with a smaller max_results and every other argument unchanged, to see each "
+            "row before you page on"
+        ),
+    ),
 }
 """Per-tool result caps, keyed by the task function's name (conventions §8, sdk-core ADR-0038)."""
 
@@ -109,8 +127,8 @@ SEARCH_MAX_RESULTS = 23
 ADR-0061, decision 8)."""
 # The bound is the task's, so it holds for every caller, Python, MCP and HTTP alike
 # (sdk-core ADR-0001: no logic in an adapter).
-SEARCH_HEADERS = ["From", "Subject", "Date"]
-"""The ``metadataHeaders`` ``search_messages`` asks for, the three a ``SearchRow`` shows."""
+SEARCH_HEADERS = ["From", "To", "Cc", "Subject", "Date"]
+"""The ``metadataHeaders`` ``search_messages`` asks for, the five a ``SearchRow`` shows."""
 
 
 def _meta(
@@ -119,7 +137,6 @@ def _meta(
     params: Mapping[str, Any],
     *,
     retrieved_at: datetime | None,
-    notes: list[str] | None = None,
 ) -> ResultMeta:
     """``meta`` of a task's result: ``account`` as the tenant and first in ``request``.
 
@@ -134,7 +151,6 @@ def _meta(
         endpoint=endpoint,
         request={"account": account, **params},
         tenant=account,
-        notes=notes or [],
         **when,
     )
 
@@ -272,15 +288,17 @@ async def search_messages_async(
     *,
     label_ids: list[str] | None = None,
     max_results: int = 20,
-) -> Result[list[SearchRow]]:
-    """Search an account's messages and show each match's sender, subject, date and snippet.
+    page_token: str | None = None,
+    include_spam_trash: bool = False,
+) -> Result[SearchPage]:
+    """Search an account's messages, a page at a time, with each match's headers and labels.
 
-    In the order upstream lists them, at most ``max_results`` messages, 23 at most: a
-    search sends one list request, 5 quota units, and one request per message found, 20
-    units each, so at most 24 requests in 96 attempts, retries counted, and 465 of the
-    6,000 units an account may spend in a minute. ``meta.notes`` says when more messages
-    match than were read. ``google_mail_get_message`` reads a message found, by ``id``;
-    ``google_mail_list_messages`` pages through the ids alone.
+    Each match's sender, To, Cc, subject, date, labels, time, size and snippet, in the order
+    upstream lists them, at most ``max_results``, 23 at most: one list request, 5 quota
+    units, and one request per message, 20 units each, so at most 24 requests in 96
+    attempts, retries counted, and 465 of the 6,000 units an account may spend in a minute.
+    It returns one page; pass ``page_token`` from ``next_page_token`` for the next, and no
+    call collects every page. ``google_mail_get_message`` reads a message found, by ``id``.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -293,6 +311,8 @@ async def search_messages_async(
         max_results: How many messages to show, from 1 to 23, e.g. ``10``; default 20,
             smaller than upstream's default of 100, since each message shown takes one more
             request.
+        page_token: The ``next_page_token`` of the previous page, for the next page.
+        include_spam_trash: ``True`` searches the messages in SPAM and TRASH too.
 
     Raises:
         InvalidRequestError: ``max_results`` is below 1 or above 23, before any request.
@@ -300,11 +320,19 @@ async def search_messages_async(
     if not 1 <= max_results <= SEARCH_MAX_RESULTS:
         raise refused(
             f"max_results is {max_results}; search_messages shows 1 to {SEARCH_MAX_RESULTS} "
-            "messages, each read by a request of its own, so narrow q or page through the "
-            "ids with list_messages (over MCP, the tool google_mail_list_messages)"
+            "messages a page, each read by a request of its own, so ask for fewer and take "
+            "the next page with page_token, or page through the ids with list_messages "
+            "(over MCP, the tool google_mail_list_messages)"
         )
     client = client_for(account)
-    found = await api.messages_list(client, q=q, label_ids=label_ids, max_results=max_results)
+    found = await api.messages_list(
+        client,
+        q=q,
+        label_ids=label_ids,
+        max_results=max_results,
+        page_token=page_token,
+        include_spam_trash=include_spam_trash or None,
+    )
     oldest = found.retrieved_at
     rows = []
     for ref in found.payload.messages:
@@ -318,6 +346,8 @@ async def search_messages_async(
             SearchRow.project(
                 message,
                 from_=header_value(headers, "From"),
+                to=header_value(headers, "To"),
+                cc=header_value(headers, "Cc"),
                 subject=header_value(headers, "Subject"),
                 date=header_value(headers, "Date"),
             )
@@ -326,17 +356,17 @@ async def search_messages_async(
         "q": q,
         "labelIds": label_ids,
         "maxResults": max_results,
+        "pageToken": page_token,
+        "includeSpamTrash": include_spam_trash or None,
         "format": "metadata",
         "metadataHeaders": SEARCH_HEADERS,
     }
-    notes = []
-    if found.payload.next_page_token is not None:
-        notes.append(
-            f"more messages match than the {len(rows)} read here; list_messages (over MCP, the "
-            "tool google_mail_list_messages) pages through the ids of every match"
-        )
-    meta = _meta(account, MESSAGES_LIST, sent, retrieved_at=oldest, notes=notes)
-    return Result(data=rows, meta=meta)
+    page = SearchPage(
+        messages=rows,
+        next_page_token=found.payload.next_page_token,
+        result_size_estimate=found.payload.result_size_estimate,
+    )
+    return Result(data=page, meta=_meta(account, MESSAGES_LIST, sent, retrieved_at=oldest))
 
 
 search_messages = sync(search_messages_async)
@@ -347,11 +377,11 @@ async def get_message_async(
 ) -> Result[DecodedMessage]:
     """Read one message of an account: its headers, its text and its attachments' names.
 
-    ``headers`` holds From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To and
-    References as the message gives them, ``text`` the message's plain text (``None``
-    when it has none), ``attachments`` each attachment's file name, type and size, not
-    its content; ``html`` the HTML version, only when asked for. One call, 60 quota
-    units.
+    ``headers`` holds From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To,
+    References, Reply-To, Sender, List-Id and List-Unsubscribe as the message gives them,
+    ``text`` the message's plain text (``None`` when it has none), ``attachments`` each
+    attachment's file name, type and size, not its content; ``html`` the HTML version,
+    only when asked for. One call, 60 quota units.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -383,8 +413,9 @@ async def get_thread_async(
 
     Each message as ``google_mail_get_message`` shows it, its HTML version left out:
     headers, text and attachments' names. ``start`` and ``limit`` read a long thread in
-    parts; a cut answer says where to resume. One call, 120 quota units, whatever part
-    is shown.
+    parts; a cut answer says where to resume, and a ``start`` past the last message is
+    refused, naming how many the thread holds. One call, 120 quota units, whatever part is
+    shown.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -398,7 +429,8 @@ async def get_thread_async(
 
     Raises:
         InvalidRequestError: ``id`` is empty, ``.`` or ``..``, ``start`` is below 0 or
-            ``limit`` below 1, before any request.
+            ``limit`` below 1, before any request; or ``start`` is at or past the number of
+            the thread's messages, after the one request, naming that number.
     """
     _check_id("id", id, THREAD_ID)
     if start < 0:
@@ -406,6 +438,15 @@ async def get_thread_async(
     if limit is not None and limit < 1:
         raise refused(f"limit is {limit}; show at least 1 message, or omit it")
     answer = await api.threads_get(client_for(account), id, format="full")
+    count = len(answer.payload.messages)
+    if start >= count:
+        raise refused_after(
+            f"start is {start}; thread {id} holds {count} "
+            f"{'message' if count == 1 else 'messages'}, counted from 0, so start is below "
+            f"{count}",
+            "The thread was read, one threads.get request of 120 quota units, and none of it "
+            "is shown.",
+        )
     end = None if limit is None else start + limit
     views = [
         decode_message(message, endpoint=THREADS_GET)

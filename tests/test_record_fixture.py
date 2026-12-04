@@ -40,6 +40,7 @@ from xippios.core.testing import (
 )
 
 from xippios.google.mail._client import DEMO, TENANTS
+from xippios.google.mail._decode import HEADERS
 
 ROOT = Path(__file__).resolve().parents[1]
 REFRESH = "1//made-up/refresh+token"  # pragma: allowlist secret
@@ -49,7 +50,7 @@ ACCESS = "ya29.made-up-access-token"  # pragma: allowlist secret
 SECRETS = [REFRESH, CLIENT_SECRET, CLIENT_ID, ACCESS]
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 RECORDED = sorted((ROOT / "tests" / "fixtures").rglob("*.json"))
-KEEP_THE_NAME = {"get_message/ok", "get_thread/ok", "search_messages/ok_2", "search_messages/ok_3"}
+KEEP_THE_NAME = {"get_message/ok", "get_thread/ok"}
 
 
 @pytest.fixture(scope="module")
@@ -163,7 +164,7 @@ def test_a_value_left_where_the_step_does_not_look_is_refused(recorder: ModuleTy
 def test_a_recorded_fixture_passes_through_the_step(recorder: ModuleType, path: Path) -> None:
     """It comes back as it stands, so the step reads today's recordings as it wrote them.
 
-    The four of ``KEEP_THE_NAME`` were recorded before the rule on display names and keep
+    The two of ``KEEP_THE_NAME`` were recorded before the rule on display names and keep
     ``Google``: the step takes that name, and nothing else.
     """
     fixture = load_fixture(path)
@@ -630,7 +631,7 @@ def test_a_task_recording_writes_each_exchange_under_the_task(
         body = again["response"]["body"]
         assert recorder.MessageScrub().body(body) == body, "the scrub is idempotent"
         assert again["request"] == kept["request"]
-        if case != "ok":  # the committed fixtures keep "Google", recorded before the rule
+        if case != "ok":  # a display name is the placeholder's
             headers = {h["name"]: h["value"] for h in json.loads(body)["payload"]["headers"]}
             assert headers["From"] == "User <user@example.com>"
 
@@ -738,12 +739,64 @@ def test_display_names_go_on_every_part_s_address_headers_alone(recorder: Module
     assert payload["headers"] == [
         {"name": "To", "value": "User <user@example.com>"},
         {"name": "bcc", "value": "User <user@example.com>"},
+        {"name": "Reply-To", "value": "User <user@example.com>"},
         {"name": "Subject", "value": "Lunch with Alice Example <user@example.com>"},
-    ], "Reply-To is off the allowlist; a Subject is no address header"
+    ], "Reply-To is kept and scrubbed as an address header; a Subject is no address header"
     assert payload["parts"][0]["headers"] == [
         {"name": "From", "value": "User <user@example.com>"},
         {"name": "Cc", "value": "User <user@example.com>, user@example.com"},
     ]
+
+
+def test_the_recorder_keeps_every_header_that_the_view_shows(recorder: ModuleType) -> None:
+    """A fixture can hold each header of the decoded view, the four of
+    https://github.com/xippios/sdk-google-mail/issues/25 among them."""
+    kept = {name.lower() for name in recorder.HEADER_ALLOWLIST}
+    assert {name.lower() for name in HEADERS} <= kept
+
+
+LEAVE = "https://lists.example.org/leave?u=8f3a2b&list=lunch"
+"""A made-up link to leave a list, which names its subscriber by ``u``."""
+
+
+def test_a_list_s_headers_are_kept_and_its_links_to_leave_redacted(recorder: ModuleType) -> None:
+    """Sender and Reply-To lose their names and addresses, List-Id stays as given, and each
+    link of List-Unsubscribe reads ``<REDACTED>``, in the header and wherever the message
+    repeats it, an HTML body's ``&amp;`` among them (ADR-0001, decision 3, as amended)."""
+    message = made_up_message()
+    message["payload"]["headers"] += [
+        {"name": "Sender", "value": "Lunch list <lunch-bounces@lists.example.org>"},
+        {"name": "Reply-To", "value": "lunch@lists.example.org"},
+        {"name": "List-Id", "value": "Lunch <lunch.lists.example.org>"},
+        {
+            "name": "List-Unsubscribe",
+            "value": f"<mailto:leave-8f3a2b@lists.example.org?subject=leave>, <{LEAVE}>",
+        },
+    ]
+    html_part = parts_of(message["payload"])[3]
+    html = f'<p>Hi</p><a href="{LEAVE.replace("&", "&amp;")}">Leave</a> or {LEAVE}'
+    html_part["body"] = {"size": len(html), "data": b64url(html)}
+    fixture = scrubbed(recorder, message_exchange(message))
+    payload = json.loads(fixture.response.body)["payload"]
+    values = {h["name"]: h["value"] for h in payload["headers"]}
+    assert values["Sender"] == "User <user@example.com>"
+    assert values["Reply-To"] == "user@example.com"
+    assert values["List-Id"] == "Lunch <lunch.lists.example.org>"
+    assert values["List-Unsubscribe"] == f"<{REDACTED}>, <{REDACTED}>"
+    html_after = unb64url(parts_of(payload)[3]["body"]["data"]).decode()
+    assert html_after == f'<p>Hi</p><a href="{REDACTED}">Leave</a> or {REDACTED}'
+    assert "8f3a2b" not in fixture_text(fixture)
+    assert recorder.check(fixture_text(fixture), fixture) == []
+
+
+def test_a_link_to_leave_a_list_left_in_the_header_is_refused(recorder: ModuleType) -> None:
+    message = made_up_message()
+    message["payload"]["headers"].append(
+        {"name": "List-Unsubscribe", "value": f"<{REDACTED}>, <{LEAVE}>"}
+    )
+    raw = fixture_from_response(message_exchange(message))
+    leaks = recorder.check(fixture_text(raw), raw)
+    assert "a link of List-Unsubscribe that is not <REDACTED>" in leaks
 
 
 # The write tasks under the write safety rule ------------------------------------------
@@ -971,6 +1024,198 @@ def test_only_a_marked_message_is_modified(
     assert httpx.URL(sent_urls(read)[0]).params.get_list("metadataHeaders") == ["Subject"]
     assert modify.call_count == (1 if status == 0 else 0)
     assert (tmp_path / "fixtures" / "modify_message").exists() == (status == 0)
+
+
+# What the recorder says of a write it sent and did not record, and of a refused read ----
+
+
+OWN = "demo.inbox@example.net"
+"""Demo's made-up address, as the profile below answers it."""
+DRAFT = ["create_draft", "ok", "subject=xippios-live Quokka", "body=Marmalade on toast"]
+"""A confirmed draft's command; its subject's and body's words stand in no output."""
+
+
+def record_a_draft(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    answer: httpx.Response,
+) -> tuple[int, list[str], respx.Route]:
+    """``DRAFT`` confirmed, its write answered with ``answer``: the status, the output's lines
+    and the write's route; no file is written, and no address, subject or text is printed.
+
+    The profile is the discovery document's ``Profile`` with a made-up address (conventions
+    §10, kind 2), as in the composing recording above.
+    """
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "write")
+    counts = {"messagesTotal": 3, "threadsTotal": 3, "historyId": "1353"}
+    respx_mock.get(f"{GMAIL}/profile").respond(200, json={"emailAddress": OWN, **counts})
+    write = respx_mock.post(f"{GMAIL}/drafts").mock(return_value=answer)
+    status = recorder.main([*DRAFT, "confirm=true"])
+    out = capsys.readouterr().out
+    assert not (tmp_path / "fixtures").exists(), "no file is written"
+    assert not [word for word in ("demo.inbox", "Quokka", "Marmalade", "toast") if word in out]
+    assert write.call_count == 1, "the write is sent once"
+    return status, out.splitlines(), write
+
+
+def test_a_draft_whose_file_is_refused_is_named_by_its_id(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The line ``sent:`` names the draft that Gmail stored, which ``delete_draft`` takes.
+
+    NOT RECORDED: ``create_draft/ok``'s answer with a made-up access token's shape in its
+    message's snippet, which Gmail was not seen to send (conventions §10, kind 5).
+    """
+    message = {"id": "m1", "threadId": "m1", "labelIds": ["DRAFT"], "snippet": ACCESS}
+    answer = httpx.Response(200, json={"id": "r-made-up-1", "message": message})
+    status, lines, _ = record_a_draft(
+        recorder, replay_fixture, respx_mock, monkeypatch, tmp_path, capsys, answer
+    )
+    assert status == 1
+    assert lines[:2] == [
+        "checked: GET profile (1 quota unit)",
+        "sent: POST 200 (10 quota units), id r-made-up-1",
+    ]
+    assert lines[2].startswith("nothing written: fixtures/create_draft/ok.json: the fixture")
+    assert len(lines) == 3
+
+
+def test_a_draft_that_the_task_refuses_after_its_write_is_named_by_its_id(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The responses that came before the task's error are printed, each with its id.
+
+    NOT RECORDED: a ``Draft`` whose ``message`` is no object, which fails the model after the
+    write and which Gmail was not seen to send (conventions §10, kind 5).
+    """
+    answer = httpx.Response(200, json={"id": "r-made-up-2", "message": "no message"})
+    status, lines, _ = record_a_draft(
+        recorder, replay_fixture, respx_mock, monkeypatch, tmp_path, capsys, answer
+    )
+    assert status == 1
+    assert lines[1] == "sent: POST 200 (10 quota units), id r-made-up-2"
+    assert lines[2].startswith("nothing written: create_draft raised ValidationError: ")
+    assert len(lines) == 3, "an answer that names an id was applied: no sentence of doubt"
+
+
+def test_a_draft_whose_write_met_a_503_may_have_been_applied(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No answer names an id, so the recorder says that the write may have been applied and
+    what finds it.
+
+    NOT RECORDED: the ``backendError`` sample of ``docs/upstream/pages/handle-errors.md`` as a
+    503, one of the statuses the page lists beside it (conventions §10, kind 2).
+    """
+    error = {"domain": "global", "reason": "backendError", "message": "Backend Error"}
+    body = {"error": {"errors": [error], "code": 503, "message": "Backend Error"}}
+    status, lines, _ = record_a_draft(
+        recorder,
+        replay_fixture,
+        respx_mock,
+        monkeypatch,
+        tmp_path,
+        capsys,
+        httpx.Response(503, json=body),
+    )
+    assert status == 1
+    assert lines[1] == "sent: POST 503 (10 quota units)"
+    assert lines[2].startswith("nothing written: create_draft raised UpstreamError: 503 from POST")
+    assert lines[2].endswith("The request was sent once and its outcome is unknown.")
+    assert lines[3:] == [
+        'the write may have been applied: the search subject:"xippios-live" finds it, '
+        "in:drafts for a draft"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("argv", "status", "error", "units"),
+    [
+        (["get_message", "missing", "id=1000000000000000"], 404, "NotFoundError", 60),
+        (
+            ["list_messages", "bad_token", "page_token=not-a-page-token"],
+            400,
+            "InvalidRequestError",
+            5,
+        ),
+    ],
+    ids=["404", "400"],
+)
+def test_a_read_that_gmail_refuses_is_recorded(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    status: int,
+    error: str,
+    units: int,
+) -> None:
+    """A read task's 404 or 400 is written as its fixture, so a replay holds the class: the
+    recordings of an unknown id and of a bad page token, replayed, are written again as they
+    stand."""
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "ok")
+    read = replay_fixture(argv[0], argv[1])
+    assert recorder.main(argv) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f"sent: GET {status} ({units} quota units)"
+    assert lines[1].startswith(f"{argv[0]} raised {error}: ")
+    assert lines[1].endswith("; its answer is recorded")
+    assert lines[2].endswith(f"-> fixtures/{argv[0]}/{argv[1]}.json")
+    written = load_fixture(tmp_path / "fixtures" / argv[0] / f"{argv[1]}.json")
+    kept = load_fixture(ROOT / "tests" / "fixtures" / argv[0] / f"{argv[1]}.json")
+    assert written.response.status == status
+    assert (written.request, written.response.body) == (kept.request, kept.response.body)
+    assert read.call_count == 1
+
+
+def test_a_read_s_5xx_is_not_recorded(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A failure is no refusal: the line ``sent:`` and the error, nothing written.
+
+    NOT RECORDED: the ``backendError`` sample of ``docs/upstream/pages/handle-errors.md``
+    (conventions §10, kind 2).
+    """
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "ok")
+    error = {"domain": "global", "reason": "backendError", "message": "Backend Error"}
+    body = {"error": {"errors": [error], "code": 500, "message": "Backend Error"}}
+    respx_mock.get(f"{GMAIL}/messages/1000000000000000").respond(500, json=body)
+    assert recorder.main(["get_message", "missing", "id=1000000000000000"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "sent: GET 500 (60 quota units)"
+    assert lines[1].startswith("nothing written: get_message raised UpstreamError: 500 from GET")
+    assert not (tmp_path / "fixtures").exists()
 
 
 @pytest.mark.parametrize(

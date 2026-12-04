@@ -37,7 +37,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from xippios.core import AuthError, InvalidRequestError, Result
+from xippios.core import AuthError, InvalidRequestError, Result, UpstreamError
 from xippios.core.mcp import tool_name
 from xippios.core.testing import (
     REDACTED,
@@ -857,6 +857,28 @@ def test_a_write_s_401_is_sent_once_and_the_next_write_refreshes_first(
     result = tasks_write.trash_message(DEMO, message_id, confirm=True)
     assert isinstance(result.data, Message)
     assert (token.call_count, route.call_count) == (2, 2), "the refresh, then the write"
+
+
+def test_a_send_that_met_a_503_calls_its_outcome_unknown(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The send went once, and a 5xx does not say whether Gmail applied it: the error says so,
+    and the docstring names the search that shows it
+    (https://github.com/xippios/sdk-google-mail/issues/29; sdk-core ADR-0011).
+
+    NOT RECORDED: the ``backendError`` sample of ``docs/upstream/pages/handle-errors.md`` as a
+    503, one of the statuses the page lists beside it (conventions §10, kind 2).
+    """
+    replay_fixture("oauth2_token", "write")
+    error = {"domain": "global", "reason": "backendError", "message": "Backend Error"}
+    body = {"error": {"errors": [error], "code": 503, "message": "Backend Error"}}
+    send = respx_mock.post(f"{BASE}/messages/send").respond(503, json=body)
+    with pytest.raises(UpstreamError) as info:
+        tasks_write.send_message(DEMO, to=[OWN], subject=f"{MARK} send", body=BODY, confirm=True)
+    assert info.value.status == 503
+    assert info.value.message.startswith("503 from POST /gmail/v1/users/me/messages/send: ")
+    assert info.value.message.endswith("The request was sent once and its outcome is unknown.")
+    assert send.call_count == 1, "a write is sent once, never again after a 5xx"
 
 
 # Replies, from the recorded metadata read --------------------------------------------

@@ -158,8 +158,9 @@ def test_only_the_account_and_what_names_the_record_are_positional() -> None:
 
 
 def test_every_refusal_before_a_request_is_worded_in_one_place() -> None:
-    """``_client.refused`` says ``Nothing was sent.`` after the problem (conventions §5), so
-    no other module builds an ``InvalidRequestError`` of its own."""
+    """``_client.refused`` says ``Nothing was sent.`` after the problem (conventions §5), and
+    ``_client.refused_after`` what a request of the call sent, so no other module builds an
+    ``InvalidRequestError`` of its own."""
     (package,) = xippios.google.mail.__path__
     building = [
         path.relative_to(package).as_posix()

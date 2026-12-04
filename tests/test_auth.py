@@ -215,6 +215,43 @@ def test_an_answer_that_is_not_the_documented_one_is_not_quoted(
     assert info.value.message.startswith("POST /token answered HTTP 200, but not the documented")
 
 
+def _chain(error: BaseException) -> list[BaseException]:
+    """``error`` and every exception behind it, its cause and its context, each once."""
+    seen: list[BaseException] = []
+    pending: list[BaseException | None] = [error]
+    while pending:
+        item = pending.pop()
+        if item is None or any(item is known for known in seen):
+            continue
+        seen.append(item)
+        pending += [item.__cause__, item.__context__]
+    return seen
+
+
+def test_a_malformed_token_answer_leaves_no_part_of_it_behind_the_error(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """Neither the error, its ``args``, its ``repr``, its cause nor its context holds the
+    answer: pydantic's own error, which quotes it, is not kept as the context
+    (https://github.com/xippios/sdk-google-mail/issues/61).
+
+    NOT RECORDED as such: ``oauth2_token/ok``'s 200 with a made-up access token in a list,
+    which fails the model at the token, a form the token endpoint was not seen to send
+    (conventions §10, kind 4).
+    """
+    token = "ya29.made-up-token-never-shown"  # pragma: allowlist secret
+    fixture = recorded("oauth2_token", "ok")
+    body = json.loads(fixture.response.body) | {"access_token": [token]}
+    respx_mock.post(TOKEN_URL).respond(200, headers=fixture.response.headers, json=body)
+    with pytest.raises(ValidationError) as info:
+        tasks.get_profile(DEMO)
+    chain = _chain(info.value)
+    assert [type(error) for error in chain] == [ValidationError], "no cause and no context"
+    for error in chain:
+        shown = [str(error), repr(error), *(str(arg) for arg in error.args)]
+        assert not [text for text in shown if token in text]
+
+
 def _files(root: Path) -> set[Path]:
     """Every file under ``root``, but caches, the virtual environment and git's own."""
     skipped = {".git", ".venv", ".mypy_cache", ".ruff_cache", ".pytest_cache", "__pycache__"}
