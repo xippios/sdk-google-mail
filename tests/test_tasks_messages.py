@@ -595,8 +595,8 @@ def test_a_page_past_the_search_s_bound_says_to_ask_for_fewer(
     )
     assert cap.note == (
         "the page's next_page_token follows its last row, not the last row shown: call again "
-        "with a smaller max_results, q and page_token unchanged, to see each row before you "
-        "page on"
+        "with a smaller max_results and every other argument unchanged, to see each row "
+        "before you page on"
     )
 
 
