@@ -50,6 +50,7 @@ from xippios.google.mail.models import (
     ListMessagesResponse,
     Message,
     Profile,
+    SearchPage,
     SearchRow,
 )
 
@@ -127,7 +128,7 @@ def test_list_messages_answers_a_page_of_ids(demo_account: str) -> None:
 
 def test_search_messages_shows_two_messages(demo_account: str) -> None:
     result = tasks.search_messages(demo_account, "in:inbox", max_results=2)
-    rows = result.data
+    rows = as_kind(result.data, SearchPage, "the answer").messages
     count = len(rows)
     assert 1 <= count <= 2
     every_row = all(isinstance(row, SearchRow) for row in rows)
@@ -137,7 +138,7 @@ def test_search_messages_shows_two_messages(demo_account: str) -> None:
     )
     assert has_headers, "From, Subject and Date came back"
     asked = result.meta.request["metadataHeaders"]
-    assert asked == ["From", "Subject", "Date"]
+    assert asked == ["From", "To", "Cc", "Subject", "Date"]
 
 
 def test_get_message_decodes_a_message(demo_account: str) -> None:
@@ -224,7 +225,7 @@ def sweep(account: str) -> int:
     """
     found = tasks.search_messages(
         account, f'subject:"{MARK}" -in:drafts', max_results=tasks.SEARCH_MAX_RESULTS
-    ).data
+    ).data.messages
     trash = sync(api.messages_trash)
     left = [row.id for row in found if MARK in (row.subject or "")]
     for message_id in left:

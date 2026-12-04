@@ -17,13 +17,13 @@ body. ``meta.retrieved_at`` is when the answer arrived; ``search_messages``, whi
 message it shows, states the oldest of its answers. Gmail publishes no release time or
 identifier for a mailbox, so ``published_at`` and ``vintage`` stay empty, and it reports no
 count of what a query matches, only ``resultSizeEstimate``, an estimate, so ``meta.total``
-stays ``None`` (sdk-core ADR-0034). ``meta.notes`` is empty but for a ``search_messages`` whose
-list named a next page, which says that more messages match than it read (conventions §4).
+stays ``None`` (sdk-core ADR-0034). ``meta.notes`` stays empty: a list's next page is its
+``next_page_token``, which stays on the data under upstream's name (conventions §4).
 
 The message tasks return projections (conventions §3): ``get_message`` and
 ``get_thread`` the decoded view of sdk-core ADR-0025 (``_decode.decode_message``), whose faithful
-MIME tree stays on the wrapper's ``Message``, and ``search_messages`` a ``SearchRow`` per
-message.
+MIME tree stays on the wrapper's ``Message``, and ``search_messages`` a ``SearchPage`` of one
+``SearchRow`` per message.
 """
 
 from collections.abc import Mapping
@@ -45,6 +45,7 @@ from xippios.google.mail.models import (
     Label,
     ListMessagesResponse,
     Profile,
+    SearchPage,
     SearchRow,
 )
 
@@ -109,8 +110,8 @@ SEARCH_MAX_RESULTS = 23
 ADR-0061, decision 8)."""
 # The bound is the task's, so it holds for every caller, Python, MCP and HTTP alike
 # (sdk-core ADR-0001: no logic in an adapter).
-SEARCH_HEADERS = ["From", "Subject", "Date"]
-"""The ``metadataHeaders`` ``search_messages`` asks for, the three a ``SearchRow`` shows."""
+SEARCH_HEADERS = ["From", "To", "Cc", "Subject", "Date"]
+"""The ``metadataHeaders`` ``search_messages`` asks for, the five a ``SearchRow`` shows."""
 
 
 def _meta(
@@ -272,15 +273,17 @@ async def search_messages_async(
     *,
     label_ids: list[str] | None = None,
     max_results: int = 20,
-) -> Result[list[SearchRow]]:
-    """Search an account's messages and show each match's sender, subject, date and snippet.
+    page_token: str | None = None,
+    include_spam_trash: bool = False,
+) -> Result[SearchPage]:
+    """Search an account's messages, a page at a time, with each match's headers and labels.
 
-    In the order upstream lists them, at most ``max_results`` messages, 23 at most: a
-    search sends one list request, 5 quota units, and one request per message found, 20
-    units each, so at most 24 requests in 96 attempts, retries counted, and 465 of the
-    6,000 units an account may spend in a minute. ``meta.notes`` says when more messages
-    match than were read. ``google_mail_get_message`` reads a message found, by ``id``;
-    ``google_mail_list_messages`` pages through the ids alone.
+    Each match's sender, To, Cc, subject, date, labels, time, size and snippet, in the order
+    upstream lists them, at most ``max_results``, 23 at most: one list request, 5 quota
+    units, and one request per message, 20 units each, so at most 24 requests in 96
+    attempts, retries counted, and 465 of the 6,000 units an account may spend in a minute.
+    It returns one page; pass ``page_token`` from ``next_page_token`` for the next, and no
+    call collects every page. ``google_mail_get_message`` reads a message found, by ``id``.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -293,6 +296,8 @@ async def search_messages_async(
         max_results: How many messages to show, from 1 to 23, e.g. ``10``; default 20,
             smaller than upstream's default of 100, since each message shown takes one more
             request.
+        page_token: The ``next_page_token`` of the previous page, for the next page.
+        include_spam_trash: ``True`` searches the messages in SPAM and TRASH too.
 
     Raises:
         InvalidRequestError: ``max_results`` is below 1 or above 23, before any request.
@@ -300,11 +305,19 @@ async def search_messages_async(
     if not 1 <= max_results <= SEARCH_MAX_RESULTS:
         raise refused(
             f"max_results is {max_results}; search_messages shows 1 to {SEARCH_MAX_RESULTS} "
-            "messages, each read by a request of its own, so narrow q or page through the "
-            "ids with list_messages (over MCP, the tool google_mail_list_messages)"
+            "messages a page, each read by a request of its own, so ask for fewer and take "
+            "the next page with page_token, or page through the ids with list_messages "
+            "(over MCP, the tool google_mail_list_messages)"
         )
     client = client_for(account)
-    found = await api.messages_list(client, q=q, label_ids=label_ids, max_results=max_results)
+    found = await api.messages_list(
+        client,
+        q=q,
+        label_ids=label_ids,
+        max_results=max_results,
+        page_token=page_token,
+        include_spam_trash=include_spam_trash or None,
+    )
     oldest = found.retrieved_at
     rows = []
     for ref in found.payload.messages:
@@ -318,6 +331,8 @@ async def search_messages_async(
             SearchRow.project(
                 message,
                 from_=header_value(headers, "From"),
+                to=header_value(headers, "To"),
+                cc=header_value(headers, "Cc"),
                 subject=header_value(headers, "Subject"),
                 date=header_value(headers, "Date"),
             )
@@ -326,17 +341,17 @@ async def search_messages_async(
         "q": q,
         "labelIds": label_ids,
         "maxResults": max_results,
+        "pageToken": page_token,
+        "includeSpamTrash": include_spam_trash or None,
         "format": "metadata",
         "metadataHeaders": SEARCH_HEADERS,
     }
-    notes = []
-    if found.payload.next_page_token is not None:
-        notes.append(
-            f"more messages match than the {len(rows)} read here; list_messages (over MCP, the "
-            "tool google_mail_list_messages) pages through the ids of every match"
-        )
-    meta = _meta(account, MESSAGES_LIST, sent, retrieved_at=oldest, notes=notes)
-    return Result(data=rows, meta=meta)
+    page = SearchPage(
+        messages=rows,
+        next_page_token=found.payload.next_page_token,
+        result_size_estimate=found.payload.result_size_estimate,
+    )
+    return Result(data=page, meta=_meta(account, MESSAGES_LIST, sent, retrieved_at=oldest))
 
 
 search_messages = sync(search_messages_async)

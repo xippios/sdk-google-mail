@@ -20,8 +20,9 @@ the MIME tree of a message whole under ``Message.payload``; ``Draft``, the answe
 ``drafts.create``; and ``ModifyMessageRequest``, the body ``messages.modify`` takes. The
 models the read tasks return beside them are projections: ``DecodedMessage`` with its
 ``Attachment`` items, the decoded view of sdk-core ADR-0025 that ``_decode.decode_message`` builds
-from a ``Message`` by the parts' MIME roles (conventions §3), and ``SearchRow``, a
-message's three metadata headers beside its ids and snippet. The write tasks
+from a ``Message`` by the parts' MIME roles (conventions §3), and ``SearchPage``, a page of
+``SearchRow`` items, each a message's five metadata headers beside its ids, labels, time,
+size and snippet, with the list's cursor and estimate. The write tasks
 (``tasks_write``) return upstream's answer when confirmed and, without ``confirm``, a
 preview of the package's own: ``ComposePreview`` for a message to send or store as a
 draft, ``ActionPreview`` for a draft to delete or a message to change or trash; a
@@ -59,6 +60,7 @@ __all__ = [
     "MessageRef",
     "ModifyMessageRequest",
     "Profile",
+    "SearchPage",
     "SearchRow",
     "Thread",
 ]
@@ -529,17 +531,24 @@ class DecodedMessage(UpstreamModel):
 
 
 class SearchRow(UpstreamModel):
-    """A message found by ``search_messages``: its ids, three headers and its snippet.
+    """A message found by ``search_messages``: its ids, labels, time, size, headers, snippet.
 
-    ``id``, ``thread_id`` and ``snippet`` are copied from the ``Message`` a
-    ``format=metadata`` call answers; ``from_``, ``subject`` and ``date`` are the values
-    of its first ``From``, ``Subject`` and ``Date`` header, as upstream gives them
+    ``id``, ``thread_id``, ``label_ids``, ``internal_date``, ``size_estimate`` and
+    ``snippet`` are copied from the ``Message`` a ``format=metadata`` call answers;
+    ``from_``, ``to``, ``cc``, ``subject`` and ``date`` are the values of its first
+    ``From``, ``To``, ``Cc``, ``Subject`` and ``Date`` header, as upstream gives them
     (``from_`` with Python's trailing underscore, since ``from`` is a keyword).
 
     Attributes:
         id: The message's ``id``.
         thread_id: Its ``threadId``.
+        label_ids: Its ``labelIds``, e.g. ``["INBOX", "UNREAD"]``.
+        internal_date: Its ``internalDate``, an aware UTC ``datetime``, e.g.
+            ``2026-10-29T09:54:34Z`` over MCP and HTTP.
+        size_estimate: Its ``sizeEstimate``, in bytes.
         from_: Its ``From`` header's value, e.g. ``Alice <alice@example.com>``.
+        to: Its ``To`` header's value; ``None`` where it has none.
+        cc: Its ``Cc`` header's value; ``None`` where it has none.
         subject: Its ``Subject`` header's value.
         date: Its ``Date`` header's value, the text the sender wrote, e.g.
             ``Thu, 29 Oct 2026 14:02:11 +0100``.
@@ -548,7 +557,33 @@ class SearchRow(UpstreamModel):
 
     id: str
     thread_id: str | None
+    label_ids: list[str]
+    internal_date: EpochMillis | None
+    size_estimate: int | None
     from_: str | None
+    to: str | None
+    cc: str | None
     subject: str | None
     date: str | None
     snippet: str | None
+
+
+class SearchPage(UpstreamModel):
+    """One page of ``search_messages``: the messages found, the next page's token, the estimate.
+
+    The list's ``nextPageToken`` and ``resultSizeEstimate`` stay on the data under upstream's
+    names, as ``ListMessagesResponse`` keeps them (conventions §4): ``page_token`` takes the
+    token back for the next page.
+
+    Attributes:
+        messages: Each message found, in the order upstream lists them; ``[]`` when none
+            matches.
+        next_page_token: ``nextPageToken`` of the list, for ``page_token``; ``None`` on the
+            last page.
+        result_size_estimate: ``resultSizeEstimate`` of the list, upstream's estimate of
+            the matches, not a count.
+    """
+
+    messages: list[SearchRow]
+    next_page_token: str | None
+    result_size_estimate: int | None

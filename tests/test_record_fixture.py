@@ -613,7 +613,12 @@ def test_a_task_recording_writes_each_exchange_under_the_task(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """The search's list and two metadata calls, replayed, written as ok, ok_2 and ok_3."""
+    """The search's list and two metadata calls, replayed, written as ok, ok_2 and ok_3.
+
+    NOT RECORDED as such: the recorded reads asked for three headers and answer the reads that
+    ask for five, which upstream answers alike but for To and Cc, so the written request keeps
+    the recorded path (conventions §10, kind 3).
+    """
     monkeypatch.setattr(recorder, "ROOT", tmp_path)
     monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
     replay_fixture("oauth2_token", "ok")
@@ -630,7 +635,8 @@ def test_a_task_recording_writes_each_exchange_under_the_task(
         )
         body = again["response"]["body"]
         assert recorder.MessageScrub().body(body) == body, "the scrub is idempotent"
-        assert again["request"] == kept["request"]
+        assert httpx.URL(again["request"]["url"]).path == httpx.URL(kept["request"]["url"]).path
+        assert {**again["request"], "url": ""} == {**kept["request"], "url": ""}
         if case != "ok":  # the committed fixtures keep "Google", recorded before the rule
             headers = {h["name"]: h["value"] for h in json.loads(body)["payload"]["headers"]}
             assert headers["From"] == "User <user@example.com>"

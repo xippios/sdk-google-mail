@@ -161,7 +161,12 @@ def test_a_task_states_when_its_answer_was_retrieved(
 def test_a_search_states_the_time_of_its_oldest_answer(
     replay_fixture: ReplayFixture, dated: Callable[..., None]
 ) -> None:
-    """The list and one read for each message: the oldest of the three (conventions §4)."""
+    """The list and one read for each message: the oldest of the three (conventions §4).
+
+    NOT RECORDED as such: the recorded reads asked for three headers and answer the
+    reads that ask for five, which upstream answers alike but for To and Cc (conventions
+    §10, kind 3).
+    """
     mount_search(replay_fixture)
     dated("messages_list", AT + timedelta(seconds=1))
     dated("messages_get", AT, AT + timedelta(seconds=2))
@@ -343,7 +348,12 @@ def test_search_messages_shows_each_match_s_headers(replay_fixture: ReplayFixtur
 
 def test_a_search_answers_its_next_page_token_on_the_data(replay_fixture: ReplayFixture) -> None:
     """The cursor stays on the data under upstream's name, and no note repeats it
-    (conventions §4)."""
+    (conventions §4).
+
+    NOT RECORDED as such: the recorded reads asked for three headers and answer the
+    reads that ask for five, which upstream answers alike but for To and Cc (conventions
+    §10, kind 3).
+    """
     mount_search(replay_fixture)
     listed = answer("search_messages", "ok")
     assert listed["nextPageToken"]
@@ -358,7 +368,10 @@ def test_a_search_answers_its_next_page_token_on_the_data(replay_fixture: Replay
 def test_the_last_page_of_a_search_names_no_next_page(replay_fixture: ReplayFixture) -> None:
     """NOT RECORDED as such: the recorded list of the search with its ``nextPageToken`` removed
     in memory, a last page of two matches, which upstream was not seen to send (conventions
-    §10, kind 4)."""
+    §10, kind 4). The recorded reads asked for three headers and answer the
+    reads that ask for five, which upstream answers alike but for To and Cc (conventions
+    §10, kind 3).
+    """
     listed, _ = mount_search(replay_fixture)
     page = answer("search_messages", "ok")
     del page["nextPageToken"]
@@ -459,6 +472,10 @@ def test_the_default_page_names_upstream_s_own_and_why_it_is_smaller() -> None:
 
 @pytest.mark.anyio
 async def test_search_messages_over_mcp(replay_fixture: ReplayFixture) -> None:
+    """NOT RECORDED as such: the recorded reads asked for three headers and answer the
+    reads that ask for five, which upstream answers alike but for To and Cc (conventions
+    §10, kind 3).
+    """
     mount_search(replay_fixture)
     payload = await mcp_call(
         server,

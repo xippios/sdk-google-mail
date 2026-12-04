@@ -41,10 +41,9 @@ The package leaves out these methods:
 
 A documented choice that a caller of a task cannot make stands here with its issue:
 
-- The next page of `search_messages`, and the messages in spam and trash, which `list_messages`
-  takes as `page_token` and `include_spam_trash`. A search shows 20 messages unless it is told
-  otherwise, where Gmail's own default is 100, and 23 at most
-  (https://github.com/xippios/sdk-google-mail/issues/26).
+- More than 23 messages in a page of `search_messages`, which reads each message it shows by
+  a request of its own: a search shows 20 a page unless it is told otherwise, where Gmail's
+  own default is 100 (https://github.com/xippios/sdk-google-mail/issues/26).
 - The `format`, the `metadataHeaders` and the partial answer (`fields`) of a read: `get_message`
   and `get_thread` read a message whole and show thirteen of its headers
   (https://github.com/xippios/sdk-google-mail/issues/76), and no task returns a message as its
@@ -99,8 +98,9 @@ result = tasks.get_profile("work")
 result.data.messages_total, result.meta.tenant, result.meta.retrieved_at
 
 found = tasks.search_messages("work", "from:alice@example.com newer_than:7d", max_results=5)
-[(row.from_, row.subject, row.date) for row in found.data]
-message = tasks.get_message("work", found.data[0].id).data
+[(row.from_, row.subject, row.date, row.label_ids) for row in found.data.messages]
+found.data.next_page_token  # page_token= takes it for the next page; None on the last
+message = tasks.get_message("work", found.data.messages[0].id).data
 message.headers, message.text, message.attachments  # the decoded view; html on request
 ```
 
@@ -157,8 +157,8 @@ The read server's tools are read-only and named `google_mail_<verb>_<noun>`. Res
 200 rows or 64 KB unless a tool has a cap of its own, with a note on how to see the rest.
 `google_mail_search_messages` shows at most 23 messages a call: one list request, 5 quota
 units, and one request per message, 20 units each, so at most 24 requests and 465 units.
-When Gmail names a next page, a sentence in `meta.notes` says that more messages match, and
-`google_mail_list_messages` pages through their ids.
+Its answer carries `next_page_token`, which `page_token` takes for the next page, and
+`google_mail_list_messages` pages through the ids alone.
 `google_mail_get_thread` reads a long thread in parts with `start` and `limit`: a cut
 answer ends with where to resume, or says that the message at its start alone passes the
 cap, which `google_mail_get_message` reads.
@@ -225,7 +225,7 @@ exactly tasks.__all__ and tasks_write.__all__. -->
 | `GET gmail/v1/users/{userId}/profile` (`users.getProfile`) | `get_profile(account)` | `google_mail_get_profile` | available; `userId` `me`, the account's own |
 | `GET gmail/v1/users/{userId}/labels` (`users.labels.list`) | `list_labels(account)` | `google_mail_list_labels` | available; the label ids `label_ids` takes |
 | `GET gmail/v1/users/{userId}/messages` (`users.messages.list`) | `list_messages(account, *, q=None, label_ids=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_messages` | available; ids only, one page; `q` in Gmail's search syntax, verbatim; `result_size_estimate` upstream's estimate, `meta.total` `None` |
-| `users.messages.list`, then `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=metadata`) per id | `search_messages(account, q, *, label_ids=None, max_results=20)` | `google_mail_search_messages` | available; From, Subject, Date and snippet per message; `max_results` from 1 to 23 (5 quota units for the list, 20 a message) |
+| `users.messages.list`, then `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=metadata`) per id | `search_messages(account, q, *, label_ids=None, max_results=20, page_token=None, include_spam_trash=False)` | `google_mail_search_messages` | available; one page: From, To, Cc, Subject, Date, labels, time, size and snippet per message, and `next_page_token`; `max_results` from 1 to 23 (5 quota units for the list, 20 a message) |
 | `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=full`) | `get_message(account, id, *, include_html=False)` | `google_mail_get_message` | available; the decoded view: thirteen headers, the plain text, the HTML on request, the attachments' metadata (no content) |
 | `GET gmail/v1/users/{userId}/threads/{id}` (`users.threads.get`, `format=full`) | `get_thread(account, id, *, start=0, limit=None)` | `google_mail_get_thread` | available; each message's decoded view, text only; `start` and `limit` read a long thread in parts |
 | `POST gmail/v1/users/{userId}/drafts` (`users.drafts.create`) | `create_draft(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, confirm=False)` | `google_mail_create_draft` (write server) | available; a preview unless `confirm=True`; a reply reads the original's headers (`users.messages.get`, `format=metadata`) |
