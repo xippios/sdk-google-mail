@@ -74,6 +74,9 @@ from xippios.google.mail.models import (
     ComposePreview,
     Draft,
     DraftDeleted,
+    Label,
+    LabelDeleted,
+    LabelPreview,
     Message,
 )
 
@@ -147,6 +150,9 @@ CHECKING_READS = {
     "send_message": ("google_mail_search_messages", 'q="in:sent"'),
     "modify_message": ("google_mail_get_message", "label_ids"),
     "trash_message": ("google_mail_get_message", "label_ids"),
+    "create_label": ("google_mail_list_labels", "name"),
+    "update_label": ("google_mail_get_label", "id"),
+    "delete_label": ("google_mail_get_label", "id"),
 }
 """The read tool that shows whether a failed write was applied, and what it is asked with."""
 
@@ -187,8 +193,8 @@ def test_every_write_task_returns_a_preview_or_upstream_s_answer(
     returned = typing.get_type_hints(facade.async_fn)["return"]
     (outcome,) = returned.__pydantic_generic_metadata__["args"]
     preview, result = typing.get_args(outcome)
-    assert preview in (ComposePreview, ActionPreview)
-    assert result in (Draft, Message, DraftDeleted)
+    assert preview in (ComposePreview, ActionPreview, LabelPreview)
+    assert result in (Draft, Message, DraftDeleted, Label, LabelDeleted)
 
 
 # The write server --------------------------------------------------------------------
@@ -202,7 +208,7 @@ async def test_the_write_server_serves_the_write_tasks_only() -> None:
     tool of the read server or a route of the HTTP router (sdk-core ADR-0026: read and write
     never mix).
     """
-    assert len(WRITE_TASKS) == 7
+    assert len(WRITE_TASKS) == 10
     await assert_write_tools(
         mcp_write.build(), list(WRITE_TASKS.values()), read_server=read_server, router=router
     )
@@ -359,6 +365,7 @@ PREVIEWS: dict[str, tuple[Callable[..., Any], tuple[Any, ...], dict[str, Any]]] 
         {"add_label_ids": ["STARRED"], "remove_label_ids": ["UNREAD"]},
     ),
     "trash_message": (tasks_write.trash_message, (DEMO, "19a0b0c0d0e0f001"), {}),
+    "create_label": (tasks_write.create_label, (DEMO,), {"name": f"{MARK} label"}),
 }
 
 
@@ -370,7 +377,7 @@ def test_a_preview_sends_nothing(respx_mock: respx.MockRouter, name: str, confir
     task, args, kwargs = PREVIEWS[name]
     result = task(*args, **kwargs) if confirm is False else task(*args, **kwargs, confirm=confirm)
     assert result.data.performed is False
-    assert isinstance(result.data, ComposePreview | ActionPreview)
+    assert isinstance(result.data, ComposePreview | ActionPreview | LabelPreview)
     assert result.meta.endpoint == result.data.endpoint == f"gmail.users.{_operation(name)}"
     assert result.meta.tenant == DEMO
     assert result.data.reads == [], "it read nothing"
@@ -380,6 +387,18 @@ def test_a_preview_sends_nothing(respx_mock: respx.MockRouter, name: str, confir
 def is_read(request: httpx.Request) -> bool:
     """A preview's read, or the exchange of the refresh token that goes ahead of it."""
     return request.method == "GET" or str(request.url) == TOKEN_URL
+
+
+def stored_label(respx_mock: respx.MockRouter) -> str:
+    """The id of a label whose ``labels.get`` is served, for the previews that read it.
+
+    NOT RECORDED: the answer, a user label composed from ``schemas.Label`` in
+    ``docs/upstream/discovery.json`` in the shape of ``list_labels/ok``'s items (conventions
+    §10, kind 2).
+    """
+    label = {"id": "Label_1", "name": f"{MARK} label", "type": "user", "messagesTotal": 0}
+    respx_mock.get(f"{BASE}/labels/Label_1").respond(200, json=label)
+    return "Label_1"
 
 
 def stored_draft(replay_fixture: ReplayFixture) -> str:
@@ -401,6 +420,7 @@ async def test_every_preview_names_in_reads_what_it_sent(
     reply = composed | {"in_reply_to_message_id": answer("create_draft", "reply")["id"]}
     by_id = {"account": DEMO, "id": "19a0b0c0d0e0f001"}
     draft_id = {"account": DEMO, "id": draft}
+    label_id = {"account": DEMO, "id": stored_label(respx_mock)}
     await assert_write_tools(
         mcp_write.build(),
         list(WRITE_TASKS.values()),
@@ -412,6 +432,9 @@ async def test_every_preview_names_in_reads_what_it_sent(
             "delete_draft": draft_id,
             "modify_message": by_id | {"add_label_ids": ["STARRED"]},
             "trash_message": by_id,
+            "create_label": {"account": DEMO, "name": f"{MARK} dry run"},
+            "update_label": label_id | {"name": f"{MARK} dry run"},
+            "delete_label": label_id,
         },
         sent=respx_mock,
         is_read=is_read,
@@ -420,6 +443,8 @@ async def test_every_preview_names_in_reads_what_it_sent(
 
 DRAFT_TASKS = ("update_draft", "send_draft", "delete_draft")
 """The write tasks that take a draft's ``id``, whose previews read the draft first."""
+LABEL_TASKS = ("update_label", "delete_label")
+"""The write tasks that take a label's ``id``, whose previews read the label first."""
 
 
 @pytest.mark.parametrize("task", WRITE_TASKS.values(), ids=WRITE_TASKS.keys())
@@ -431,6 +456,12 @@ def test_every_write_task_says_what_its_preview_reads(task: Callable[..., Any]) 
             "and refuses an id that names no draft"
         ) in text
         assert "the preview's ``reads`` names" in text
+    elif task.__name__ in LABEL_TASKS:
+        assert (
+            "The preview reads the label first, as ``google_mail_get_label`` does, 1 unit, "
+            "and refuses an id that names no label"
+        ) in text
+        assert "the preview's ``reads`` names that read" in text
     elif "in_reply_to_message_id" in inspect.signature(task).parameters:
         assert "A reply reads the original first" in text
         assert "the preview's ``reads`` names that read, else it is empty." in text
@@ -447,6 +478,7 @@ def _operation(name: str) -> str:
         "delete_draft": "drafts.delete",
         "modify_message": "messages.modify",
         "trash_message": "messages.trash",
+        "create_label": "labels.create",
     }[name]
 
 
@@ -628,9 +660,11 @@ def test_every_task_that_takes_a_record_s_id_is_held() -> None:
     assert sorted(RECORD_IDS) == [
         ("create_draft", "in_reply_to_message_id"),
         ("delete_draft", "id"),
+        ("delete_label", "id"),
         ("get_attachment", "id"),
         ("get_attachment", "message_id"),
         ("get_draft", "id"),
+        ("get_label", "id"),
         ("get_message", "id"),
         ("get_thread", "id"),
         ("modify_message", "id"),
@@ -639,6 +673,7 @@ def test_every_task_that_takes_a_record_s_id_is_held() -> None:
         ("trash_message", "id"),
         ("update_draft", "id"),
         ("update_draft", "in_reply_to_message_id"),
+        ("update_label", "id"),
     ]
 
 
