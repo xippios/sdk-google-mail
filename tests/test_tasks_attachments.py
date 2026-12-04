@@ -33,7 +33,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 from xippios.core import InvalidRequestError, ValidationError
 from xippios.core.testing import (
     ReplayFixture,
@@ -485,6 +485,23 @@ def test_a_file_name_with_any_line_break_is_refused_before_any_request(
         with pytest.raises(InvalidRequestError, match=r"^attachments\[0\]\.filename holds no line"):
             W.send_message(DEMO, to=[OWN], subject="s", body="b", attachments=[file], **reply)
     assert not respx_mock.calls
+
+
+def aes_pdf(text: str) -> bytes:
+    """A PDF of one page protected with AES-128 under the empty user password, as a reader
+    opens it without asking; an input of the test, not an answer from Gmail."""
+    writer = PdfWriter(clone_from=io.BytesIO(tiny_pdf([text])))
+    writer.encrypt("", algorithm="AES-128")
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def test_a_pdf_protected_by_aes_under_no_password_reads_as_its_text() -> None:
+    content = aes_pdf("Locked page")
+    body = MessagePartBody(size=len(content), data=b64url(content))
+    read = decode_attachment(body, endpoint=ENDPOINT, id=ATTACHMENT)
+    assert (read.form, read.text) == ("pdf", "Locked page")
 
 
 def test_the_pdf_reader_brings_its_aes_backend_in_every_install() -> None:
