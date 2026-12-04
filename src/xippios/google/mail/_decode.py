@@ -223,7 +223,9 @@ def _pdf_text(content: bytes) -> str | None:
 
     ``None`` where pypdf cannot read the file, a damaged file or one encrypted with a password
     other than the empty one, which pypdf tries itself: any error it raises on it, since pypdf
-    raises more than its own errors on a damaged file.
+    raises more than its own errors on a damaged file. A file encrypted with AES under the empty
+    password is read, by ``cryptography``, which the package requires through pypdf's extra
+    ``crypto``.
     """
     try:
         reader = PdfReader(io.BytesIO(content))

@@ -22,16 +22,16 @@ account whose bearer sends (``docs/upstream/OBSERVED.md``).
 recipients in the ``To``, ``Cc``, and ``Bcc`` headers".
 
 Every value is checked before anything is sent (``addresses``, ``check_recipients``,
-``check_subject``, ``check_attachments``, ``check_html``): an address list is a list, each item one
-address with a domain, display name allowed (``Alice <alice@example.com>``), and no header
-value holds a line break, which would start a header of its own. To, Cc and Bcc hold
-``MAX_RECIPIENTS`` (500) addresses together at most, Gmail's limit "per email message"
-(``docs/upstream/pages/quota.md``). A domain outside ASCII goes out in its IDNA form, its
-labels mapped by UTS #46 and encoded by IDNA 2008 (the ``idna`` package, which the standard
-library's IDNA 2003 codec is not), so ``j@bücher.example`` is sent as
-``j@xn--bcher-kva.example``: the library would write the domain as an RFC 2047 encoded word
-inside the addr-spec, which RFC 2047 forbids. A display name may hold any character; it goes
-out encoded.
+``check_subject``, ``check_attachments``, ``check_html``): an address list is a list, each
+item one address with a domain, display name allowed (``Alice <alice@example.com>``), and no
+header value holds a line break, any character that ``str.splitlines`` splits on, which
+would start a header of its own. To, Cc and Bcc hold ``MAX_RECIPIENTS`` (500) addresses
+together at most, Gmail's limit "per email message" (``docs/upstream/pages/quota.md``). A
+domain outside ASCII goes out in its IDNA form, its labels mapped by UTS #46 and encoded by
+IDNA 2008 (the ``idna`` package, which the standard library's IDNA 2003 codec is not), so
+``j@bücher.example`` is sent as ``j@xn--bcher-kva.example``: the library would write the
+domain as an RFC 2047 encoded word inside the addr-spec, which RFC 2047 forbids. A display
+name may hold any character; it goes out encoded.
 
 A reply (``Reply``, from the original's ``format=metadata`` read) follows the discovery
 document's rule for adding a message or draft to a thread (``schemas.Message.threadId``):
@@ -104,6 +104,15 @@ _BASE64 = re.compile(r"[A-Za-z0-9+/_-]*={0,2}")
 """Base64 text of the standard or the URL-safe alphabet, its padding optional."""
 
 
+def _breaks_a_line(value: str) -> bool:
+    """Whether ``value`` holds a character that ``str.splitlines`` splits on.
+
+    CR and LF, and the vertical tab, the form feed, U+001C to U+001E, U+0085, U+2028 and
+    U+2029, each of which the standard library refuses in a header value.
+    """
+    return bool(value) and value.splitlines() != [value]
+
+
 def _ascii_domain(name: str, domain: str) -> str:
     """``domain`` in its IDNA form, its labels mapped by UTS #46; the refusal names ``name``."""
     try:
@@ -118,7 +127,7 @@ def _one_address(name: str, value: object) -> Address:
     """``value`` as one address, or the refusal naming ``name``; never the value itself."""
     if not isinstance(value, str) or not value.strip():
         raise refused(f"{name}: each item is an address, e.g. 'alice@example.com'")
-    if "\r" in value or "\n" in value:
+    if _breaks_a_line(value):
         raise refused(f"{name}: an address holds no line break")
     header = _REGISTRY("To", value)
     # An AddressHeader, which typeshed cannot type as the registry's dynamic class.
@@ -235,7 +244,7 @@ def _file(where: str, item: OutgoingAttachment) -> File:
     filename, mime_type, data = item.filename, item.mime_type, item.data
     if not isinstance(filename, str) or not filename.strip():
         raise refused(f"{where}.filename is the file's name, e.g. 'invoice.pdf'")
-    if "\r" in filename or "\n" in filename:
+    if _breaks_a_line(filename):
         raise refused(f"{where}.filename holds no line break")
     found = _MEDIA_TYPE.fullmatch(mime_type) if isinstance(mime_type, str) else None
     if found is None:
@@ -294,7 +303,7 @@ def check_subject(subject: object) -> str:
     """
     if not isinstance(subject, str):
         raise refused(f"subject is text, e.g. 'Lunch on Friday', not {type(subject).__name__}")
-    if "\r" in subject or "\n" in subject:
+    if _breaks_a_line(subject):
         raise refused("subject holds no line break")
     return subject
 

@@ -586,7 +586,8 @@ class AttachmentContent(UpstreamModel):
         form: ``pdf``, ``text`` or ``base64``.
         text: The content decoded as UTF-8 (``text``), or the PDF's pages' text in order,
             each page's after a form feed (``\f``) but the first's (``pdf``); ``None`` for
-            ``base64``. A PDF without a text layer, a scan, gives ``""``.
+            ``base64``. A PDF without a text layer, a scan, gives the page breaks alone, ``""``
+            for a scan of one page.
         data: Gmail's ``data``, base64url as it came, for ``base64``; ``None`` otherwise.
         content: The attachment's bytes, whole; Python alone, never in JSON.
     """

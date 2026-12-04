@@ -57,8 +57,9 @@ and, under demo's write grant (``gmail.modify``), in this order::
 
 the reads of the drafts, the sent draft and its reply's thread, and those of the attached
 message and its two files, among the writes, as each needs the one before it. A recording
-keeps ``att-<n>`` in the place of an attachment's id, so the id that ``get_attachment``
-takes is read from the message in a read that is not recorded.
+keeps ``att-<n>`` in the place of an attachment's id, and the recorder prints none, so the id
+that ``get_attachment`` takes comes from Gmail's answer to the ``get_message`` before it, read
+in the process that records that answer, before the scrub; no other read is sent for it.
 
 ``<operation>`` names the wrapper the fixture belongs to, the directory of conventions
 §10: the fixture lands at ``tests/fixtures/<operation>/<case>.json``. A read task's name

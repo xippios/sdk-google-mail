@@ -19,7 +19,7 @@ classifiers = [
 ]
 dependencies = [
   "idna>=3.10",
-  "pypdf>=6.21",
+  "pypdf[crypto]>=6.21",
   "xippios-core~=0.5.0",
 ]
 
