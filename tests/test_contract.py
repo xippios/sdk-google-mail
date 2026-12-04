@@ -131,6 +131,7 @@ POSITIONAL: dict[str, list[str]] = {
     "search_messages": ["account", "q"],
     "get_message": ["account", "id"],
     "get_thread": ["account", "id"],
+    "get_attachment": ["account", "message_id", "id"],
     "list_drafts": ["account"],
     "get_draft": ["account", "id"],
     "create_draft": ["account"],

@@ -31,9 +31,12 @@ it back with ``get_draft``, finds it with ``list_drafts``, previews and confirms
 and previews and confirms its deletion; the message sequence sends one message and reads it
 back with ``get_message``, previews and creates a reply draft to it, previews and sends that
 draft, reads the reply as the thread's second message with ``start`` and ``limit``, stars
-and unstars the first message with two modifies and trashes both.
+and unstars the first message with two modifies and trashes both. The message it sends
+carries an HTML part and one small text file, which ``get_message`` reads back with
+``include_html`` and ``get_attachment`` reads as the text that was sent.
 """
 
+import base64
 from datetime import timedelta
 from email.utils import getaddresses
 from typing import cast
@@ -46,6 +49,7 @@ from xippios.google.mail._client import client_for
 from xippios.google.mail._decode import HEADERS, header_value
 from xippios.google.mail.models import (
     ActionPreview,
+    AttachmentContent,
     ComposePreview,
     DecodedDraft,
     DecodedMessage,
@@ -55,6 +59,7 @@ from xippios.google.mail.models import (
     ListDraftsResponse,
     ListMessagesResponse,
     Message,
+    OutgoingAttachment,
     Profile,
     SearchPage,
     SearchRow,
@@ -65,6 +70,13 @@ MARK = "xippios-live"
 """The marker in the Subject of every message a live test writes, and the sweep's query."""
 BODY = "Written by the xippios-google-mail live tests, to this mailbox itself."
 CHANGED = "Changed by the xippios-google-mail live tests."
+HTML = "<p>Written by the <b>xippios-google-mail</b> live tests.</p>"
+NOTE = "Attached by the xippios-google-mail live tests.\n"
+ATTACHED = OutgoingAttachment(
+    filename="xippios-live.txt",
+    mime_type="text/plain",
+    data=base64.b64encode(NOTE.encode()).decode("ascii"),
+)
 SWEPT_DRAFTS = 10
 """The most marked drafts one sweep deletes; the next sweep takes the rest."""
 
@@ -339,7 +351,13 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
     to, subject = [own_address], f"{MARK} send"
     self_addressed(own_address, to=to, subject=subject)
     answer = tasks_write.send_message(
-        demo_account, to=to, subject=subject, body=BODY, confirm=True
+        demo_account,
+        to=to,
+        subject=subject,
+        body=BODY,
+        html=HTML,
+        attachments=[ATTACHED],
+        confirm=True,
     ).data
     sent = as_kind(answer, Message, "the confirmed answer")
     trashed = False
@@ -349,10 +367,26 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
         labels = sent.label_ids
         assert "SENT" in labels
         view = as_kind(
-            tasks.get_message(demo_account, sent.id).data, DecodedMessage, "the read-back"
+            tasks.get_message(demo_account, sent.id, include_html=True).data,
+            DecodedMessage,
+            "the read-back",
         )
         got_subject = subject_of(view)
         assert got_subject == subject
+        has_html = view.html is not None
+        assert has_html, "the HTML part is read back"
+        files = [(item.filename, item.mime_type) for item in view.attachments]
+        assert files == [("xippios-live.txt", "text/plain")]
+        attachment_id = as_kind(view.attachments[0].attachment_id, str, "the attachment's id")
+        content = as_kind(
+            tasks.get_attachment(demo_account, sent.id, attachment_id).data,
+            AttachmentContent,
+            "the attachment",
+        )
+        form = content.form
+        assert form == "text"
+        same_text = content.text == NOTE
+        assert same_text, "the attachment reads back as the text that was sent"
         names = {header.name.lower() for header in view.headers}
         assert {"from", "date", "message-id"} <= names, "Gmail sets From, Date and Message-ID"
         reply = as_kind(

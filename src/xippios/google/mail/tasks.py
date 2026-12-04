@@ -20,11 +20,13 @@ count of what a query matches, only ``resultSizeEstimate``, an estimate, so ``me
 stays ``None`` (sdk-core ADR-0034). ``meta.notes`` stays empty: a list's next page is its
 ``next_page_token``, which stays on the data under upstream's name (conventions §4).
 
-The message tasks return projections (conventions §3): ``get_message`` and
-``get_thread`` the decoded view of sdk-core ADR-0025 (``_decode.decode_message``), whose faithful
-MIME tree stays on the wrapper's ``Message``, ``get_draft`` a ``DecodedDraft``, the draft's id
-beside that view of its message, and ``search_messages`` a ``SearchPage`` of one ``SearchRow``
-per message. ``list_drafts`` and ``list_messages`` return upstream's page as it comes.
+The message tasks return projections (conventions §3): ``get_message`` and ``get_thread``
+the decoded view of sdk-core ADR-0025 (``_decode.decode_message``), whose faithful MIME tree
+stays on the wrapper's ``Message``, ``get_draft`` a ``DecodedDraft``, the draft's id beside
+that view of its message, ``search_messages`` a ``SearchPage`` of one ``SearchRow`` per
+message, and ``get_attachment`` an ``AttachmentContent``, one attachment's content as
+``_decode.decode_attachment`` reads it (this package's ADR-0001, decision 3, as amended).
+``list_drafts`` and ``list_messages`` return upstream's page as it comes.
 """
 
 from collections.abc import Mapping
@@ -35,15 +37,17 @@ from xippios.core import Result, ResultCap, ResultMeta, ValidationError, list_ta
 
 from xippios.google.mail import api
 from xippios.google.mail._client import SOURCE, TENANTS, client_for, refused, refused_after
-from xippios.google.mail._decode import decode_message, header_value
+from xippios.google.mail._decode import decode_attachment, decode_message, header_value
 from xippios.google.mail.api.drafts_get import ENDPOINT as DRAFTS_GET
 from xippios.google.mail.api.drafts_list import ENDPOINT as DRAFTS_LIST
 from xippios.google.mail.api.get_profile import ENDPOINT as GET_PROFILE
 from xippios.google.mail.api.labels_list import ENDPOINT as LABELS_LIST
+from xippios.google.mail.api.messages_attachments_get import ENDPOINT as ATTACHMENTS_GET
 from xippios.google.mail.api.messages_get import ENDPOINT as MESSAGES_GET
 from xippios.google.mail.api.messages_list import ENDPOINT as MESSAGES_LIST
 from xippios.google.mail.api.threads_get import ENDPOINT as THREADS_GET
 from xippios.google.mail.models import (
+    AttachmentContent,
     DecodedDraft,
     DecodedMessage,
     Label,
@@ -55,6 +59,7 @@ from xippios.google.mail.models import (
 )
 
 __all__ = [
+    "get_attachment",
     "get_draft",
     "get_message",
     "get_profile",
@@ -88,6 +93,15 @@ MCP_CAPS: Mapping[str, ResultCap] = {
         note=(
             "the preview is the first 64 KB of the result, so a long draft's text is cut; "
             "read the draft in a mail client; there is no start to resume with"
+        )
+    ),
+    # An attachment is no list: over the default 64 KB its text or base64 is cut as a
+    # message's is (sdk-core ADR-0038), and no start resumes it.
+    "get_attachment": ResultCap(
+        note=(
+            "the preview is the first 64 KB of the result, so a long attachment's text or "
+            "base64 is cut; open the attachment in a mail client; there is no start to "
+            "resume with"
         )
     ),
     # A thread's messages can pass the default 64 KB; the note names the two parameters
@@ -173,7 +187,9 @@ def _meta(
 MESSAGE_ID = "a message's id, e.g. '19a0b0c0d0e0f001'"
 THREAD_ID = "a thread's id, e.g. '19a0b0c0d0e0f001'"
 DRAFT_ID = "a draft's id, e.g. 'r-1234567890123456789'"
-"""What a refusal says of an ``id`` that names no message, thread or draft (``_check_id``)."""
+ATTACHMENT_ID = "an attachment's id, the attachment_id that google_mail_get_message lists"
+"""What a refusal says of an ``id`` that names no message, thread, draft or attachment
+(``_check_id``)."""
 
 
 def _check_id(name: str, value: object, what: str) -> str:
@@ -525,12 +541,15 @@ async def list_drafts_async(
 list_drafts = sync(list_drafts_async)
 
 
-async def _read_draft(account: str, id: str) -> tuple[DecodedDraft, datetime]:
+async def _read_draft(
+    account: str, id: str, *, include_html: bool = False
+) -> tuple[DecodedDraft, datetime]:
     """The draft ``id`` of ``account`` as ``get_draft`` shows it, and when it was read.
 
     One ``drafts.get`` with ``format=full``, 60 quota units, which the previews of
     ``update_draft``, ``send_draft`` and ``delete_draft`` send too, so a draft that does not
     exist is refused there as here, by Gmail's answer (sdk-core ADR-0050, decision 2).
+    ``include_html`` decodes its HTML part too, which ``send_draft``'s preview names.
 
     Raises:
         ValidationError: Gmail answered a draft without its message.
@@ -541,7 +560,7 @@ async def _read_draft(account: str, id: str) -> tuple[DecodedDraft, datetime]:
         raise ValidationError(
             f"{DRAFTS_GET} answered draft {id} without its message", raw=None, source=SOURCE
         )
-    view = decode_message(message, endpoint=DRAFTS_GET)
+    view = decode_message(message, endpoint=DRAFTS_GET, include_html=include_html)
     return DecodedDraft(id=answer.payload.id, message=view), answer.retrieved_at
 
 
@@ -570,3 +589,39 @@ async def get_draft_async(account: str, id: str) -> Result[DecodedDraft]:
 
 
 get_draft = sync(get_draft_async)
+
+
+async def get_attachment_async(account: str, message_id: str, id: str) -> Result[AttachmentContent]:
+    """Read one attachment of a message: its text, a PDF's text, or else its base64.
+
+    ``form`` says which: ``text`` for a text file, its content in ``text``; ``pdf`` for a
+    PDF, the text of its pages in ``text``, a page break as a form feed, so a scan without
+    text gives the breaks alone; ``base64`` for anything else, an image say, its content
+    in ``data`` as Gmail gives it. ``size`` is the attachment's size in bytes.
+    ``google_mail_get_message`` lists a message's attachments with the ``attachment_id``
+    this tool takes. One call, 20 quota units. From Python, ``content`` holds the bytes
+    whole.
+
+    Args:
+        account: A declared account's name, e.g. ``demo`` or ``work``;
+            ``google_mail_list_accounts`` lists them.
+        message_id: The message's ``id``, e.g. ``"19a0b0c0d0e0f001"``, from
+            ``google_mail_search_messages`` or ``google_mail_list_messages``.
+        id: The attachment's ``attachment_id``, as ``google_mail_get_message`` lists it
+            under ``attachments``; a long text of letters, digits, ``-`` and ``_``.
+
+    Raises:
+        InvalidRequestError: ``message_id`` or ``id`` is empty, ``.`` or ``..``, before any
+            request.
+    """
+    _check_id("message_id", message_id, MESSAGE_ID)
+    _check_id("id", id, ATTACHMENT_ID)
+    answer = await api.messages_attachments_get(client_for(account), message_id, id)
+    sent = {"messageId": message_id, "id": id}
+    return Result(
+        data=decode_attachment(answer.payload, endpoint=ATTACHMENTS_GET, id=id),
+        meta=_meta(account, ATTACHMENTS_GET, sent, retrieved_at=answer.retrieved_at),
+    )
+
+
+get_attachment = sync(get_attachment_async)

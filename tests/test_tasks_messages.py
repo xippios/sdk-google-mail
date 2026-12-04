@@ -796,12 +796,18 @@ async def test_get_thread_over_mcp(replay_fixture: ReplayFixture) -> None:
     assert "note" not in payload, "the reply fits the cap"
 
 
-def test_mcp_caps_name_four_tools_and_the_search_alone_passes_the_default_bytes() -> None:
+def test_mcp_caps_name_five_tools_and_the_search_alone_passes_the_default_bytes() -> None:
     """The search's page returns whole with its cursor, a byte bound of its own and the row
-    bound unchanged (sdk-core ADR-0038, decision 4); the message, the draft and the thread
-    keep the default."""
-    assert set(tasks.MCP_CAPS) == {"get_message", "get_draft", "get_thread", "search_messages"}
-    for name in ("get_message", "get_draft", "get_thread"):
+    bound unchanged (sdk-core ADR-0038, decision 4); the message, the draft, the attachment and
+    the thread keep the default."""
+    assert set(tasks.MCP_CAPS) == {
+        "get_message",
+        "get_draft",
+        "get_attachment",
+        "get_thread",
+        "search_messages",
+    }
+    for name in ("get_message", "get_draft", "get_attachment", "get_thread"):
         cap = tasks.MCP_CAPS[name]
         assert (cap.max_rows, cap.max_bytes) == (ResultCap().max_rows, ResultCap().max_bytes)
     assert "start and limit" in (tasks.MCP_CAPS["get_thread"].note or "")

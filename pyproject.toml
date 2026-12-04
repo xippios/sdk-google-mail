@@ -18,6 +18,8 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
+  "idna>=3.10",
+  "pypdf[crypto]>=6.21",
   "xippios-core~=0.5.0",
 ]
 

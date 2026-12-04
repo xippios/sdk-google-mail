@@ -24,25 +24,52 @@ descend into it, so a forwarded message attached as ``message/rfc822`` gives no 
   body) gives ``""``; no such part gives ``None``.
 - ``attachments``: each attachment's ``partId``, ``filename``, ``mimeType``,
   ``body.size`` and ``body.attachmentId``, never its content.
+
+``decode_attachment`` reads one attachment's content, the answer of
+``messages.attachments.get``, which carries no media type, so the form follows the content
+(this package's ADR-0001, decision 3, as amended on the maintainer's decision of
+2026-12-04): content that starts with ``%PDF-``, a PDF's header, is read with pypdf for its
+pages' text, as sdk-core's conventions §2 have a source read a PDF; else UTF-8 without a
+NUL byte is text, the rule by which git tells text from a binary file; and the rest, a PDF
+that pypdf cannot read and that is no text among it, is given as Gmail's base64url, as it
+came.
 """
 
 import base64
 import binascii
+import io
 from collections.abc import Iterator
 from email.message import Message as EmailHeaders
 
+from pypdf import PdfReader
 from xippios.core import ValidationError
 
 from xippios.google.mail._client import SOURCE
 from xippios.google.mail.models import (
     Attachment,
+    AttachmentContent,
+    AttachmentForm,
     DecodedMessage,
     Message,
     MessagePart,
+    MessagePartBody,
     MessagePartHeader,
 )
 
-__all__ = ["HEADERS", "decode_body", "decode_message", "header_value"]
+__all__ = [
+    "HEADERS",
+    "PDF_HEADER",
+    "PDF_PAGE_BREAK",
+    "decode_attachment",
+    "decode_body",
+    "decode_message",
+    "header_value",
+]
+
+PDF_HEADER = b"%PDF-"
+"""The bytes a PDF file starts with (ISO 32000-1, 7.5.2, "File Header")."""
+PDF_PAGE_BREAK = "\f"
+"""What stands between two pages' text of a PDF read: a form feed, as pdftotext writes it."""
 
 HEADERS = (
     "From",
@@ -178,4 +205,63 @@ def decode_message(
         text=_text_of(parts, "text/plain", message.id, endpoint),
         html=_text_of(parts, "text/html", message.id, endpoint) if include_html else None,
         attachments=attachments,
+    )
+
+
+def _as_text(content: bytes) -> str | None:
+    """``content`` decoded as UTF-8, a byte order mark dropped; ``None`` if it is no text."""
+    if b"\x00" in content:
+        return None
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+
+
+def _pdf_text(content: bytes) -> str | None:
+    """The text pypdf extracts from a PDF's pages, ``PDF_PAGE_BREAK`` between two; else ``None``.
+
+    ``None`` where pypdf cannot read the file, a damaged file or one encrypted with a password
+    other than the empty one, which pypdf tries itself: any error it raises on it, since pypdf
+    raises more than its own errors on a damaged file. A file encrypted with AES under the empty
+    password is read, by ``cryptography``, which the package requires through pypdf's extra
+    ``crypto``.
+    """
+    try:
+        reader = PdfReader(io.BytesIO(content))
+        return PDF_PAGE_BREAK.join(page.extract_text() for page in reader.pages)
+    except Exception:  # pypdf raises more than its own errors on a damaged file
+        return None
+
+
+def decode_attachment(body: MessagePartBody, *, endpoint: str, id: str) -> AttachmentContent:
+    """One attachment's content from Gmail's answer, in the form the module docstring gives.
+
+    Args:
+        body: The answer of ``messages.attachments.get``, its content in ``data``.
+        endpoint: The operation it came from, which an error names, e.g.
+            ``"gmail.users.messages.attachments.get"``.
+        id: The attachment's id, which an error names.
+
+    Raises:
+        ValidationError: ``data`` is not base64url.
+    """
+    data = body.data or ""
+    try:
+        content = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+    except binascii.Error:
+        raise ValidationError(
+            f"{SOURCE} {endpoint}: attachment {id}: data is not base64url", raw=data, source=SOURCE
+        ) from None
+    text = _pdf_text(content) if content.startswith(PDF_HEADER) else None
+    form: AttachmentForm = "pdf"
+    if text is None:
+        text = _as_text(content)
+        form = "text" if text is not None else "base64"
+    return AttachmentContent(
+        size=body.size,
+        form=form,
+        text=text,
+        data=body.data if form == "base64" else None,
+        content=content,
     )

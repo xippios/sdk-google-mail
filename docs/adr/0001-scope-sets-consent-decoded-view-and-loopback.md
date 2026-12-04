@@ -1,6 +1,6 @@
 # ADR-0001: Two scope sets, one consent per account, the decoded view and servers on loopback
 
-Status: Accepted · Date: 2026-12-02 · Decided by https://github.com/xippios/sdk-core/issues/484 · Amended 2026-12-04 by https://github.com/xippios/sdk-google-mail/issues/25
+Status: Accepted · Date: 2026-12-02 · Decided by https://github.com/xippios/sdk-core/issues/484 · Amended 2026-12-04 by https://github.com/xippios/sdk-google-mail/issues/25 · Amended 2026-12-04 by https://github.com/xippios/sdk-google-mail/issues/7
 
 ## Context
 
@@ -55,7 +55,13 @@ The facts it rests on are the snapshot's, under `docs/upstream/`:
    the list a message came from and how to leave it, List-Id and List-Unsubscribe. A fixture
    keeps the four as well: Reply-To and Sender lose their names and addresses as every address
    header does, and each link of List-Unsubscribe reads `<REDACTED>`, since a link to leave a
-   list names its subscriber.
+   list names its subscriber. Amended by https://github.com/xippios/sdk-google-mail/issues/7,
+   on the maintainer's decision of 2026-12-04: no task read an attachment's content, and
+   `get_attachment` reads one, by `messages.attachments.get`, as text where it is UTF-8 text,
+   as the text that pypdf extracts where it is a PDF, and as Gmail's base64 for the rest,
+   with the bytes whole for a Python caller. The decoded view still lists the attachments'
+   metadata alone, never their content, so a message reads at the size of its text, and an
+   attachment is read by its `attachment_id` when it is wanted.
 4. **Both servers stay on loopback.** Over `--http` a server listens on `127.0.0.1`,
    `localhost` or `::1` unless `--allow-remote` is passed, with a gateway in front. Core holds
    every write server so. The read server asks for the same (`loopback_only`), since it reaches

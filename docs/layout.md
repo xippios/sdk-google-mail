@@ -18,14 +18,18 @@ src/xippios/google/mail/
   _consent.py      xippios-google-mail-auth, the loopback PKCE consent that prints a
                    refresh token once
   _compose.py      the RFC 2822 text a write task sends (EmailMessage, 7-bit, CRLF; no
-                   From), its base64url raw, the address and subject checks, a reply's
-                   headers from the original (Reply)
-  _decode.py       decode_message, the decoded view of a message's MIME tree
+                   From; an HTML alternative and attached files on request), its base64url
+                   raw, the checks of the addresses (a domain outside ASCII in its IDNA form),
+                   their bound of 500, the subject and the files, a reply's headers from the
+                   original (Reply)
+  _decode.py       decode_message, the decoded view of a message's MIME tree, and
+                   decode_attachment, an attachment's content as text, a PDF's text by pypdf
+                   or Gmail's base64
 src/xippios/google/mail/api/
   <operation>.py   one module per operation, named by its method id minus the shared
                    gmail.users. (conventions §2): the reads get_profile, labels_list,
                    messages_list, messages_get, threads_get, drafts_list, drafts_get and
-                   messages_attachments_get, the last behind no task, and the writes
+                   messages_attachments_get, and the writes
                    drafts_create, drafts_update, drafts_send, drafts_delete, messages_send,
                    messages_modify and messages_trash
 scripts/
@@ -55,6 +59,10 @@ tests/
                    decoder's rules on messages built in memory
   test_tasks_drafts.py  the draft tasks: what each sends, the previews that read the draft
                    first and refuse an unknown id, the replays and MCP calls
+  test_tasks_attachments.py  attachments in and out: get_attachment's three forms, its
+                   replays and MCP call, the composed message's parts, the files' checks and
+                   previews, send_draft's preview of a stored draft's files, the IDNA form of
+                   a domain and the bound of 500 recipients
   test_tasks_write.py  the write tasks: previews that send nothing, the refusals before
                    any request, those of an id for the read tasks too, the composer, replays
                    and MCP calls of the confirmed tools, the write server (core's

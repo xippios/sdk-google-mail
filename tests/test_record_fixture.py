@@ -41,6 +41,7 @@ from xippios.core.testing import (
 
 from xippios.google.mail._client import DEMO, TENANTS
 from xippios.google.mail._decode import HEADERS
+from xippios.google.mail.models import OutgoingAttachment
 
 ROOT = Path(__file__).resolve().parents[1]
 REFRESH = "1//made-up/refresh+token"  # pragma: allowlist secret
@@ -299,6 +300,50 @@ def test_a_task_s_arguments_are_typed_by_its_signature(recorder: ModuleType) -> 
     args = recorder.parse_args(["get_message", "ok", "id=abc", "include_html=true"])
     assert args.task_arguments == {"id": "abc", "include_html": True}
     assert recorder.parse_args(["list_labels", "ok"]).task_arguments == {}
+    args = recorder.parse_args(["get_attachment", "text", "message_id=m1", "id=a1"])
+    assert args.task_arguments == {"message_id": "m1", "id": "a1"}
+
+
+def test_a_file_to_attach_is_named_by_its_path(recorder: ModuleType, tmp_path: Path) -> None:
+    """``attachments=<path>``, repeated for each file, reads the file: its name, its media type
+    by its extension, ``application/octet-stream`` where none is known, and its content in
+    base64; ``html=`` is the HTML part as given."""
+    note = tmp_path / "note.txt"
+    note.write_bytes(b"See you!\n")
+    blob = tmp_path / "blob"
+    blob.write_bytes(b"\x00\x01")
+    argv = [
+        "send_message",
+        "attached",
+        "subject=xippios-live attached",
+        "body=b",
+        "html=<p>b</p>",
+        f"attachments={note}",
+        f"attachments={blob}",
+        "confirm=true",
+    ]
+    assert recorder.parse_args(argv).task_arguments == {
+        "subject": "xippios-live attached",
+        "body": "b",
+        "html": "<p>b</p>",
+        "attachments": [
+            OutgoingAttachment(filename="note.txt", mime_type="text/plain", data="U2VlIHlvdSEK"),
+            OutgoingAttachment(filename="blob", mime_type="application/octet-stream", data="AAE="),
+        ],
+        "confirm": True,
+    }
+
+
+def test_a_file_to_attach_that_is_not_there_is_refused(
+    recorder: ModuleType, respx_mock: respx.MockRouter, tmp_path: Path
+) -> None:
+    argv = ["send_message", "x", "subject=xippios-live x", "body=b"]
+    with pytest.raises(SystemExit) as info:
+        recorder.parse_args([*argv, f"attachments={tmp_path / 'missing.txt'}"])
+    assert info.value.code == 2
+    with pytest.raises(SystemExit):
+        recorder.parse_args([*argv, f"attachments={tmp_path}"])
+    assert not respx_mock.calls
 
 
 @pytest.mark.parametrize(
@@ -952,6 +997,51 @@ def test_a_composing_recording_is_written_and_keeps_nothing_of_the_message(
         assert not [form for form in forms if form in text]
     pieces = {raw[at : at + 8] for at in range(len(raw) - 7)}
     assert not [piece for piece in pieces if piece in text], "no piece of the base64url text"
+
+
+def test_a_recording_with_files_and_html_keeps_nothing_of_them(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The files and the HTML go to Gmail inside ``raw``, which the file keeps as ``REDACTED``.
+
+    NOT RECORDED: the profile, the discovery document's ``Profile`` with a made-up address
+    (conventions §10, kind 2), as in the test above.
+    """
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    own = "demo.inbox@example.net"
+    counts = {"messagesTotal": 3, "threadsTotal": 3, "historyId": "1353"}
+    content = b"A note that no fixture keeps.\n"
+    note = tmp_path / "note.txt"
+    note.write_bytes(content)
+    replay_fixture("oauth2_token", "write")
+    respx_mock.get(f"{GMAIL}/profile").respond(200, json={"emailAddress": own, **counts})
+    write = replay_fixture("send_message", "ok")
+    argv = [
+        "send_message",
+        "attached",
+        "subject=xippios-live attached",
+        "body=b",
+        "html=<p>An HTML part</p>",
+        f"attachments={note}",
+        "confirm=true",
+    ]
+    assert recorder.main(argv) == 0
+    raw = sent_bodies(write)[-1]["raw"]
+    message = email.message_from_bytes(unb64url(raw), policy=email.policy.default)
+    assert isinstance(message, EmailMessage)
+    (file,) = message.iter_attachments()
+    assert (file.get_filename(), file.get_payload(decode=True)) == ("note.txt", content)
+    path = tmp_path / "fixtures" / "send_message" / "attached.json"
+    assert json.loads(load_fixture(path).request.body or "") == {"raw": REDACTED}
+    text = path.read_text()
+    encoded = base64.b64encode(content).decode()
+    for piece in ("A note", "An HTML part", "note.txt", encoded[:12], encoded[-12:]):
+        assert piece not in text
 
 
 def test_a_draft_is_deleted_and_recorded_by_its_id(

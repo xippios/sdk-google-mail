@@ -305,21 +305,34 @@ def test_a_reply_takes_the_original_s_thread_ids_and_subject() -> None:
         (["alice"], r"^to: each item is one address with a domain"),
         (["alice@example.com, bob@example.com"], r"^to: each item is one address"),
         (["alice@example.com\r\nBcc: eve@example.com"], r"^to: an address holds no line break"),
+        (["Eve\u2028Bcc <eve@example.com>"], r"^to: an address holds no line break"),
+        (["Eve\x85 <eve@example.com>"], r"^to: an address holds no line break"),
+        # 0.3.0 composed these three with the line break dropped.
+        (["eve@example.com\u2028"], r"^to: an address holds no line break"),
+        (["Eve <eve@example.com\x85>"], r"^to: an address holds no line break"),
+        (["eve@\u2029example.com"], r"^to: an address holds no line break"),
         ([""], r"^to: each item is an address"),
         ([3], r"^to: each item is an address"),
         (
-            ["j@münchen.example"],
-            r"^to: the domain must be ASCII; the package applies no IDNA encoding\. Nothing",
+            ["j@bücher-.example"],
+            r"^to: the domain of an address is not a valid internationalized domain name\. Nothing",
         ),
-        (["Jürgen <j@münchen.example>"], r"^to: the domain must be ASCII"),
+        (["Jürgen <j@bücher-.example>"], r"^to: the domain of an address is not a valid"),
+        (["j@\u2488.example"], r"^to: the domain of an address is not a valid"),
+        (["j@a\u200dbü.example"], r"^to: the domain of an address is not a valid"),
     ],
+    ids=str,
 )
 def test_addresses_are_refused_by_name_never_by_value(values: Any, message: str) -> None:
+    """A domain outside ASCII that is no internationalized domain name, by UTS #46 and IDNA
+    2008, is refused: a label that ends in a hyphen, a code point that IDNA 2008 disallows and
+    a joiner outside the context that allows it."""
     with pytest.raises(InvalidRequestError, match=message) as info:
         addresses("to", values, required=True)
     assert info.value.message.endswith(". Nothing was sent.")
     assert "eve@" not in info.value.message
-    assert "münchen" not in info.value.message
+    assert "bücher" not in info.value.message
+    assert "example" not in info.value.message.replace("alice@example.com", "")
 
 
 def test_a_non_ascii_display_name_with_an_ascii_domain_is_accepted() -> None:
@@ -550,6 +563,14 @@ W: Any = tasks_write
             lambda: W.create_draft(DEMO, to=[OWN], subject="a\nBcc: x", body="b"),
             r"^subject holds no",
         ),
+        (
+            lambda: W.create_draft(DEMO, to=[OWN], subject="a\x0bb", body="b"),
+            r"^subject holds no line break",
+        ),
+        (
+            lambda: W.send_message(DEMO, to=[OWN], subject="a\u2028b", body="b", confirm=True),
+            r"^subject holds no line break",
+        ),
         (lambda: W.create_draft(DEMO, to=[OWN], subject=3, body="b"), r"^subject is text, e\.g\. "),
         (lambda: W.create_draft(DEMO, to=[OWN], subject="s", body=3), r"^body is the message's"),
         (
@@ -596,7 +617,7 @@ RECORD_IDS = [
     for module in (tasks, tasks_write)
     for name in module.__all__
     for parameter in inspect.signature(getattr(module, name)).parameters
-    if parameter == "id" or parameter.endswith("_message_id")
+    if parameter in ("id", "message_id") or parameter.endswith("_message_id")
 ]
 """Each task that takes a record's id, a read or a write, with the parameter that takes it."""
 COMPOSED = {"to": [OWN], "subject": "s", "body": "b"}
@@ -607,6 +628,8 @@ def test_every_task_that_takes_a_record_s_id_is_held() -> None:
     assert sorted(RECORD_IDS) == [
         ("create_draft", "in_reply_to_message_id"),
         ("delete_draft", "id"),
+        ("get_attachment", "id"),
+        ("get_attachment", "message_id"),
         ("get_draft", "id"),
         ("get_message", "id"),
         ("get_thread", "id"),
@@ -631,13 +654,14 @@ def test_an_id_that_names_no_record_is_refused_before_any_request(
     takes = inspect.signature(task).parameters
     arguments: dict[str, Any] = {key: given for key, given in COMPOSED.items() if key in takes}
     arguments |= {"id": "r-1"} if "id" in takes else {}
+    arguments |= {"message_id": "m-1"} if "message_id" in takes else {}
     arguments[parameter] = value
     writes = "confirm" in inspect.signature(task).parameters
     for confirm in ({"confirm": False}, {"confirm": True}) if writes else ({},):
         with pytest.raises(InvalidRequestError) as info:
             task(DEMO, **arguments, **confirm)
         message = info.value.message
-        assert message.startswith(f"{parameter} is a "), message
+        assert message.startswith((f"{parameter} is a ", f"{parameter} is an ")), message
         assert message.endswith(f", not {value!r}. Nothing was sent."), message
         assert info.value.source == SOURCE
     assert not respx_mock.calls

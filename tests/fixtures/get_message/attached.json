@@ -1,0 +1,57 @@
+{
+  "recorded_at": "2026-12-04T15:25:49.413311Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/1a241a96379a6b6e?format=full"
+  },
+  "response": {
+    "body": "{\n  \"id\": \"1a241a96379a6b6e\",\n  \"threadId\": \"1a241a96379a6b6e\",\n  \"labelIds\": [\n    \"UNREAD\",\n    \"SENT\",\n    \"INBOX\"\n  ],\n  \"snippet\": \"Written by the step&#39;s networked turn, to this mailbox itself.\",\n  \"payload\": {\n    \"partId\": \"\",\n    \"mimeType\": \"multipart/mixed\",\n    \"filename\": \"\",\n    \"headers\": [\n      {\n        \"name\": \"To\",\n        \"value\": \"user@example.com\"\n      },\n      {\n        \"name\": \"Subject\",\n        \"value\": \"xippios-live attached\"\n      },\n      {\n        \"name\": \"MIME-Version\",\n        \"value\": \"1.0\"\n      },\n      {\n        \"name\": \"Content-Type\",\n        \"value\": \"multipart/mixed; boundary=\\\"===============8903779446484568285==\\\"\"\n      },\n      {\n        \"name\": \"Date\",\n        \"value\": \"Fri, 4 Dec 2026 07:25:49 -0800\"\n      },\n      {\n        \"name\": \"Message-Id\",\n        \"value\": \"<1@example.com>\"\n      },\n      {\n        \"name\": \"From\",\n        \"value\": \"User <user@example.com>\"\n      }\n    ],\n    \"body\": {\n      \"size\": 0\n    },\n    \"parts\": [\n      {\n        \"partId\": \"0\",\n        \"mimeType\": \"multipart/alternative\",\n        \"filename\": \"\",\n        \"headers\": [\n          {\n            \"name\": \"Content-Type\",\n            \"value\": \"multipart/alternative; boundary=\\\"===============1667585787311568210==\\\"\"\n          }\n        ],\n        \"body\": {\n          \"size\": 0\n        },\n        \"parts\": [\n          {\n            \"partId\": \"0.0\",\n            \"mimeType\": \"text/plain\",\n            \"filename\": \"\",\n            \"headers\": [\n              {\n                \"name\": \"Content-Type\",\n                \"value\": \"text/plain; charset=\\\"utf-8\\\"\"\n              }\n            ],\n            \"body\": {\n              \"size\": 88,\n              \"data\": \"V3JpdHRlbiBieSB0aGUgc3RlcCdzIG5ldHdvcmtlZCB0dXJuLCB0byB0aGlzIG1haWxib3ggaXRzZWxmLg0KVHdvIGZpbGVzIGFyZSBhdHRhY2hlZC4NCg==\"\n            }\n          },\n          {\n            \"partId\": \"0.1\",\n            \"mimeType\": \"text/html\",\n            \"filename\": \"\",\n            \"headers\": [\n              {\n                \"name\": \"Content-Type\",\n                \"value\": \"text/html; charset=\\\"utf-8\\\"\"\n              },\n              {\n                \"name\": \"MIME-Version\",\n                \"value\": \"1.0\"\n              }\n            ],\n            \"body\": {\n              \"size\": 77,\n              \"data\": \"PHA-V3JpdHRlbiBieSB0aGUgc3RlcCdzIG5ldHdvcmtlZCB0dXJuLCA8Yj50byB0aGlzIG1haWxib3ggaXRzZWxmPC9iPi48L3A-DQo=\"\n            }\n          }\n        ]\n      },\n      {\n        \"partId\": \"1\",\n        \"mimeType\": \"text/plain\",\n        \"filename\": \"Notiz \u00fc.txt\",\n        \"headers\": [\n          {\n            \"name\": \"Content-Type\",\n            \"value\": \"text/plain\"\n          },\n          {\n            \"name\": \"MIME-Version\",\n            \"value\": \"1.0\"\n          }\n        ],\n        \"body\": {\n          \"attachmentId\": \"att-1\",\n          \"size\": 62\n        }\n      },\n      {\n        \"partId\": \"2\",\n        \"mimeType\": \"application/pdf\",\n        \"filename\": \"xippios-live.pdf\",\n        \"headers\": [\n          {\n            \"name\": \"Content-Type\",\n            \"value\": \"application/pdf\"\n          },\n          {\n            \"name\": \"MIME-Version\",\n            \"value\": \"1.0\"\n          }\n        ],\n        \"body\": {\n          \"attachmentId\": \"att-2\",\n          \"size\": 862\n        }\n      }\n    ]\n  },\n  \"sizeEstimate\": 2742,\n  \"historyId\": \"4490\",\n  \"internalDate\": \"1796397949000\"\n}\n",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=UTF-8"
+      ],
+      [
+        "vary",
+        "Origin"
+      ],
+      [
+        "vary",
+        "X-Origin"
+      ],
+      [
+        "vary",
+        "Referer"
+      ],
+      [
+        "date",
+        "Fri, 04 Dec 2026 15:25:50 GMT"
+      ],
+      [
+        "server",
+        "ESF"
+      ],
+      [
+        "x-xss-protection",
+        "0"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "alt-svc",
+        "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"
+      ]
+    ],
+    "status": 200
+  }
+}
