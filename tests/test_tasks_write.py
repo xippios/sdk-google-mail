@@ -389,16 +389,10 @@ def is_read(request: httpx.Request) -> bool:
     return request.method == "GET" or str(request.url) == TOKEN_URL
 
 
-def stored_label(respx_mock: respx.MockRouter) -> str:
-    """The id of a label whose ``labels.get`` is served, for the previews that read it.
-
-    NOT RECORDED: the answer, a user label composed from ``schemas.Label`` in
-    ``docs/upstream/discovery.json`` in the shape of ``list_labels/ok``'s items (conventions
-    §10, kind 2).
-    """
-    label = {"id": "Label_1", "name": f"{MARK} label", "type": "user", "messagesTotal": 0}
-    respx_mock.get(f"{BASE}/labels/Label_1").respond(200, json=label)
-    return "Label_1"
+def stored_label(replay_fixture: ReplayFixture) -> str:
+    """The id of ``get_label/ok``'s label, whose ``labels.get`` replays."""
+    replay_fixture("get_label", "ok")
+    return str(answer("get_label", "ok")["id"])
 
 
 def stored_draft(replay_fixture: ReplayFixture) -> str:
@@ -420,7 +414,7 @@ async def test_every_preview_names_in_reads_what_it_sent(
     reply = composed | {"in_reply_to_message_id": answer("create_draft", "reply")["id"]}
     by_id = {"account": DEMO, "id": "19a0b0c0d0e0f001"}
     draft_id = {"account": DEMO, "id": draft}
-    label_id = {"account": DEMO, "id": stored_label(respx_mock)}
+    label_id = {"account": DEMO, "id": stored_label(replay_fixture)}
     await assert_write_tools(
         mcp_write.build(),
         list(WRITE_TASKS.values()),

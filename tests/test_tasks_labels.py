@@ -3,7 +3,8 @@ write, and the previews of a change and a deletion read the label first.
 
 A preview that changes or deletes a label reads it as ``get_label`` does (``labels.get``), so
 a label that does not exist is refused there, before any write (sdk-core ADR-0050, decision
-2). A test that serves an answer that was not recorded says which and names its kind
+2). The replays are one marked label's recordings: made, read, renamed, deleted and its id read
+once more. A test that serves an answer that was not recorded says which and names its kind
 (conventions §10).
 """
 
@@ -43,32 +44,24 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 MARK = "xippios-live"
 LABELS_GET = "gmail.users.labels.get"
-LABEL_ID = "Label_1"
 COLOR = {"textColor": "#ffffff", "backgroundColor": "#16a766"}
 """A text and a background colour of the palette that ``schemas.LabelColor`` lists."""
-LABEL = {
-    "id": LABEL_ID,
-    "name": f"{MARK} label",
-    "messageListVisibility": "show",
-    "labelListVisibility": "labelShow",
-    "type": "user",
-    "messagesTotal": 3,
-    "messagesUnread": 1,
-    "threadsTotal": 2,
-    "threadsUnread": 1,
-    "color": COLOR,
-}
-"""NOT RECORDED: a user label as ``labels.get`` answers it, composed from the fields of
-``schemas.Label`` in ``docs/upstream/discovery.json`` in the shape of the items of
-``list_labels/ok`` (conventions §10, kind 2)."""
 
 
-def not_found() -> httpx.Response:
-    """NOT RECORDED: the 404 that ``docs/upstream/pages/handle-errors.md`` documents, "The
-    requested resource couldn't be found.", in the shape of ``get_draft/missing``'s answer
-    (conventions §10, kind 2)."""
-    shape = load_fixture(fixture_path(FIXTURES, "get_draft", "missing"))
-    return httpx.Response(404, json=json.loads(shape.response.body))
+def answer(endpoint: str, case: str) -> Any:
+    """The recorded answer's JSON."""
+    return json.loads(load_fixture(fixture_path(FIXTURES, endpoint, case)).response.body)
+
+
+def recorded_request(endpoint: str, case: str) -> Any:
+    """The recorded request's JSON body."""
+    body = load_fixture(fixture_path(FIXTURES, endpoint, case)).request.body
+    assert body is not None
+    return json.loads(body)
+
+
+LABEL_ID = str(answer("get_label", "ok")["id"])
+"""The id of the label that the recordings made, read, renamed and deleted."""
 
 
 def assert_meta(result: Result[Any], endpoint: str, request: dict[str, Any]) -> None:
@@ -87,12 +80,9 @@ def gmail_calls(respx_mock: respx.MockRouter) -> list[str]:
     ]
 
 
-def stored(respx_mock: respx.MockRouter) -> respx.Route:
-    """The route of ``labels.get`` for ``LABEL_ID``.
-
-    NOT RECORDED: its answer is ``LABEL`` (conventions §10, kind 2).
-    """
-    return respx_mock.get(f"{BASE}/labels/{LABEL_ID}").respond(200, json=LABEL)
+def stored(replay_fixture: ReplayFixture) -> respx.Route:
+    """The route that replays ``get_label/ok``'s ``labels.get`` of ``LABEL_ID``."""
+    return replay_fixture("get_label", "ok")
 
 
 # The read ----------------------------------------------------------------------------
@@ -102,13 +92,15 @@ def test_get_label_reads_one_label_with_its_counts_and_colour(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
     replay_fixture("oauth2_token", "ok")
-    route = stored(respx_mock)
+    route = stored(replay_fixture)
     result = tasks.get_label(DEMO, LABEL_ID)
     label = result.data
     assert isinstance(label, Label)
     assert (label.id, label.name, label.type) == (LABEL_ID, f"{MARK} label", LabelType.USER)
-    assert (label.messages_total, label.messages_unread) == (3, 1)
-    assert (label.threads_total, label.threads_unread) == (2, 1)
+    assert (label.messages_total, label.messages_unread) == (0, 0), "a label new and unused"
+    assert (label.threads_total, label.threads_unread) == (0, 0)
+    assert label.message_list_visibility == MessageListVisibility.SHOW
+    assert label.label_list_visibility == LabelListVisibility.LABEL_SHOW
     assert label.color == LabelColor(text_color="#ffffff", background_color="#16a766")
     assert route.call_count == 1
     assert httpx.URL(sent_urls(route)[-1]).params == httpx.QueryParams(), "no parameter"
@@ -118,9 +110,10 @@ def test_get_label_reads_one_label_with_its_counts_and_colour(
 def test_get_label_sends_the_id_as_one_path_segment(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
-    """NOT RECORDED: the answer is ``LABEL`` (conventions §10, kind 2)."""
+    """NOT RECORDED as such: ``get_label/ok``'s answer is served for another id, in a test that
+    asserts only what was sent (conventions §10, kind 3)."""
     replay_fixture("oauth2_token", "ok")
-    route = respx_mock.get(f"{BASE}/labels/a%2Fb").respond(200, json=LABEL)
+    route = respx_mock.get(f"{BASE}/labels/a%2Fb").respond(200, json=answer("get_label", "ok"))
     tasks.get_label(DEMO, "a/b")
     assert route.call_count == 1
 
@@ -130,11 +123,11 @@ async def test_get_label_over_mcp(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
     replay_fixture("oauth2_token", "ok")
-    stored(respx_mock)
+    stored(replay_fixture)
     payload = await mcp_call(
         read_server, "google_mail_get_label", {"account": DEMO, "id": LABEL_ID}
     )
-    assert payload["data"]["messages_total"] == 3
+    assert payload["data"]["messages_total"] == 0
     assert payload["data"]["color"] == {"text_color": "#ffffff", "background_color": "#16a766"}
 
 
@@ -173,14 +166,14 @@ def test_update_label_s_preview_reads_the_label_and_changes_nothing(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
     replay_fixture("oauth2_token", "write")
-    stored(respx_mock)
+    stored(replay_fixture)
     result = tasks_write.update_label(DEMO, LABEL_ID, name=f"{MARK} label renamed")
     preview = result.data
     assert isinstance(preview, LabelPreview)
     assert preview.endpoint == "gmail.users.labels.patch"
     assert preview.reads == [LABELS_GET]
     assert preview.id == LABEL_ID
-    assert preview.label == Label.model_validate(LABEL), "the label as it stands"
+    assert preview.label == Label.model_validate(answer("get_label", "ok")), "as it stands"
     assert preview.fields == LabelFields(name=f"{MARK} label renamed")
     assert preview.action == (
         f'change name of the label "{MARK} label" ({LABEL_ID}) of account demo; the label '
@@ -196,14 +189,14 @@ def test_delete_label_s_preview_reads_the_label_and_deletes_nothing(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
     replay_fixture("oauth2_token", "write")
-    stored(respx_mock)
+    stored(replay_fixture)
     result = tasks_write.delete_label(DEMO, LABEL_ID)
     preview = result.data
     assert isinstance(preview, LabelPreview)
     assert preview.endpoint == "gmail.users.labels.delete"
     assert preview.reads == [LABELS_GET]
     assert preview.label is not None
-    assert (preview.label.name, preview.label.messages_total) == (f"{MARK} label", 3)
+    assert (preview.label.name, preview.label.messages_total) == (f"{MARK} label", 0)
     assert preview.fields is None, "a deletion sends no body"
     assert preview.action == (
         f'delete the label "{MARK} label" ({LABEL_ID}) of account demo immediately and '
@@ -216,9 +209,9 @@ def test_delete_label_s_preview_reads_the_label_and_deletes_nothing(
 @pytest.mark.parametrize(
     "call",
     [
-        lambda: tasks.get_label(DEMO, "Label_0"),
-        lambda: tasks_write.update_label(DEMO, "Label_0", name=MARK),
-        lambda: tasks_write.delete_label(DEMO, "Label_0"),
+        lambda: tasks.get_label(DEMO, LABEL_ID),
+        lambda: tasks_write.update_label(DEMO, LABEL_ID, name=MARK),
+        lambda: tasks_write.delete_label(DEMO, LABEL_ID),
     ],
     ids=["get_label", "update_label", "delete_label"],
 )
@@ -227,13 +220,13 @@ def test_a_label_that_does_not_exist_is_refused_by_gmail_s_404(
 ) -> None:
     """The preview's one read is refused, and nothing more is sent: no write.
 
-    The 404 is ``not_found``'s (conventions §10, kind 2).
+    ``get_label/missing`` read the recorded label's id after its deletion.
     """
     replay_fixture("oauth2_token", "write")
-    respx_mock.get(f"{BASE}/labels/Label_0").mock(return_value=not_found())
-    with pytest.raises(NotFoundError, match=r"^404 from GET /gmail/v1/users/me/labels/Label_0"):
+    replay_fixture("get_label", "missing")
+    with pytest.raises(NotFoundError, match=rf"^404 from GET /gmail/v1/users/me/labels/{LABEL_ID}"):
         call()
-    assert gmail_calls(respx_mock) == ["GET labels/Label_0"], "a 404 is not sent again"
+    assert gmail_calls(respx_mock) == [f"GET labels/{LABEL_ID}"], "a 404 is not sent again"
 
 
 @pytest.mark.anyio
@@ -334,15 +327,19 @@ def test_a_visibility_is_taken_by_its_value_from_python(respx_mock: respx.MockRo
 def test_create_label_posts_the_fields_given_and_answers_the_label_made(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
-    """The answer is ``LABEL`` (conventions §10, kind 2)."""
+    """Gmail made the label without the two visibilities and answered their defaults."""
     replay_fixture("oauth2_token", "write")
-    route = respx_mock.post(f"{BASE}/labels").respond(200, json=LABEL)
+    route = replay_fixture("create_label", "ok")
     result = tasks_write.create_label(
         DEMO, name=f"{MARK} label", color=LabelColor.model_validate(COLOR), confirm=True
     )
     assert isinstance(result.data, Label)
     assert result.data.id == LABEL_ID
+    assert result.data.message_list_visibility == MessageListVisibility.SHOW
+    assert result.data.label_list_visibility == LabelListVisibility.LABEL_SHOW
+    assert result.data.color == LabelColor.model_validate(COLOR)
     assert sent_bodies(route) == [{"name": f"{MARK} label", "color": COLOR}], "nothing else"
+    assert sent_bodies(route) == [recorded_request("create_label", "ok")]
     assert gmail_calls(respx_mock) == ["POST labels"], "no read"
     assert_meta(result, "gmail.users.labels.create", {"name": f"{MARK} label", "color": COLOR})
 
@@ -350,33 +347,42 @@ def test_create_label_posts_the_fields_given_and_answers_the_label_made(
 def test_update_label_patches_only_what_is_given(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
-    """The answer is ``LABEL`` renamed (conventions §10, kind 2)."""
+    """Gmail changed the name it was sent and kept the colour and both visibilities."""
     replay_fixture("oauth2_token", "write")
-    renamed = LABEL | {"name": f"{MARK} label renamed"}
-    route = respx_mock.patch(f"{BASE}/labels/{LABEL_ID}").respond(200, json=renamed)
-    result = W.update_label(
-        DEMO, LABEL_ID, name=f"{MARK} label renamed", message_list_visibility="hide", confirm=True
-    )
+    route = replay_fixture("update_label", "ok")
+    result = tasks_write.update_label(DEMO, LABEL_ID, name=f"{MARK} label renamed", confirm=True)
     assert isinstance(result.data, Label)
     assert result.data.name == f"{MARK} label renamed"
-    assert sent_bodies(route) == [
-        {"name": f"{MARK} label renamed", "messageListVisibility": "hide"}
-    ]
+    assert result.data.color == LabelColor.model_validate(COLOR), "kept"
+    assert result.data.message_list_visibility == MessageListVisibility.SHOW, "kept"
+    assert sent_bodies(route) == [{"name": f"{MARK} label renamed"}], "the name alone"
+    assert sent_bodies(route) == [recorded_request("update_label", "ok")]
     assert gmail_calls(respx_mock) == [f"PATCH labels/{LABEL_ID}"], "no read when confirmed"
     assert_meta(
-        result,
-        "gmail.users.labels.patch",
-        {"id": LABEL_ID, "name": f"{MARK} label renamed", "messageListVisibility": "hide"},
+        result, "gmail.users.labels.patch", {"id": LABEL_ID, "name": f"{MARK} label renamed"}
     )
+
+
+def test_update_label_sends_a_visibility_under_upstream_s_name(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """NOT RECORDED as such: ``update_label/ok``'s answer, recorded for a name alone, is served
+    in a test that asserts only what was sent (conventions §10, kind 3)."""
+    replay_fixture("oauth2_token", "write")
+    route = respx_mock.patch(f"{BASE}/labels/{LABEL_ID}").respond(
+        200, json=answer("update_label", "ok")
+    )
+    W.update_label(DEMO, LABEL_ID, message_list_visibility="hide", confirm=True)
+    assert sent_bodies(route) == [{"messageListVisibility": "hide"}]
 
 
 def test_delete_label_deletes_by_id_and_acknowledges_it(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
-    """Gmail answers a deletion without a body (``labels.delete`` has no ``response``), here
-    a bare 204 (conventions §10, kind 2)."""
+    """Gmail answered the deletion with a 204 and no body (``labels.delete`` has no
+    ``response``)."""
     replay_fixture("oauth2_token", "write")
-    route = respx_mock.delete(f"{BASE}/labels/{LABEL_ID}").respond(204)
+    route = replay_fixture("delete_label", "ok")
     result = tasks_write.delete_label(DEMO, LABEL_ID, confirm=True)
     assert result.data == LabelDeleted(id=LABEL_ID)
     assert route.call_count == 1
