@@ -274,6 +274,20 @@ def test_delete_draft_s_preview_reads_the_draft_and_deletes_nothing(
     assert_meta(result, "gmail.users.drafts.delete", {"id": draft_id})
 
 
+@pytest.mark.anyio
+async def test_update_draft_tells_that_a_reply_draft_keeps_its_thread_only_with_its_original() -> (
+    None
+):
+    """A ``threadId`` is sent with ``in_reply_to_message_id`` alone, and Gmail gave the new
+    message a conversation of its own where none was sent (``update_draft/ok``), so the
+    argument's line, which the tool's input schema carries, says to pass it again."""
+    tools = {tool.name: tool for tool in await write_server.list_tools()}
+    schema = tools["google_mail_update_draft"].input_schema["properties"]
+    line = " ".join(str(schema["in_reply_to_message_id"].get("description", "")).split())
+    assert "pass it again" in line
+    assert "conversation of its own" in line
+
+
 @pytest.mark.parametrize(
     "preview",
     [
