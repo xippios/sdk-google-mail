@@ -371,3 +371,22 @@ async def test_send_draft_over_mcp_previews_first(
     assert payload["data"]["performed"] is False
     assert payload["data"]["reads"] == [DRAFTS_GET]
     assert gmail_calls(respx_mock) == [f"GET drafts/{draft_id}"]
+
+
+def test_a_reply_draft_is_sent_into_its_thread(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``send_draft/reply``: the reply draft that ``create_draft/thread`` stored in the thread
+    of the message sent first is sent into that thread, as a message of its own."""
+    replay_fixture("oauth2_token", "write")
+    route = replay_fixture("send_draft", "reply")
+    stored_reply = answer("create_draft", "thread_2")
+    sent_reply = answer("send_draft", "reply")
+    result = tasks_write.send_draft(DEMO, stored_reply["id"], confirm=True)
+    assert isinstance(result.data, Message)
+    assert result.data.id == sent_reply["id"]
+    assert result.data.id != stored_reply["message"]["id"], "a new id, not the draft message's"
+    assert result.data.thread_id == stored_reply["message"]["threadId"]
+    assert result.data.thread_id == answer("send_draft", "ok")["threadId"], "the first's thread"
+    assert sent_bodies(route)[-1] == {"id": stored_reply["id"]}
+    assert gmail_calls(respx_mock) == ["POST drafts/send"]
