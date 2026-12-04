@@ -60,13 +60,14 @@ and, under demo's write grant (``gmail.modify``), in this order::
     R update_label ok id=<the id create_label/ok.json answered> name="xippios-live label
       renamed" confirm=true
     R delete_label ok id=<that id> confirm=true
+    R get_label missing id=<that id, deleted>
 
 the reads of the drafts, the sent draft and its reply's thread, those of the attached
-message and its two files, and the read of the label between its making and its change,
-among the writes, as each needs the one before it. A recording keeps ``att-<n>`` in the place
-of an attachment's id, and the recorder prints none, so the id that ``get_attachment`` takes
-comes from Gmail's answer to the ``get_message`` before it, read in the process that records
-that answer, before the scrub; no other read is sent for it.
+message and its two files, and the reads of the label between its making and its change and
+after its deletion, among the writes, as each needs the one before it. A recording keeps
+``att-<n>`` in the place of an attachment's id, and the recorder prints none, so the id that
+``get_attachment`` takes comes from Gmail's answer to the ``get_message`` before it, read in
+the process that records that answer, before the scrub; no other read is sent for it.
 
 ``<operation>`` names the wrapper the fixture belongs to, the directory of conventions
 §10: the fixture lands at ``tests/fixtures/<operation>/<case>.json``. A read task's name
