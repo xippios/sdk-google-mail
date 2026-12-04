@@ -253,46 +253,47 @@ async def test_create_label_over_mcp_previews_first(respx_mock: respx.MockRouter
 
 # Refused before any request ----------------------------------------------------------
 
+W: Any = tasks_write
+"""The module untyped, so a test can pass what a type checker would refuse."""
+
 
 @pytest.mark.parametrize(
     ("call", "refusal"),
     [
         (
-            lambda confirm: tasks_write.create_label(DEMO, name=" ", confirm=confirm),
+            lambda confirm: W.create_label(DEMO, name=" ", confirm=confirm),
             "name is the label's display name, e.g. 'Invoices', not ' '",
         ),
         (
-            lambda confirm: tasks_write.create_label(DEMO, name=None, confirm=confirm),
+            lambda confirm: W.create_label(DEMO, name=None, confirm=confirm),
             "name is the label's display name, e.g. 'Invoices', not None",
         ),
         (
-            lambda confirm: tasks_write.create_label(
+            lambda confirm: W.create_label(
                 DEMO, name=MARK, message_list_visibility="visible", confirm=confirm
             ),
             "message_list_visibility is one of show, hide, not 'visible'",
         ),
         (
-            lambda confirm: tasks_write.update_label(
+            lambda confirm: W.update_label(
                 DEMO, LABEL_ID, label_list_visibility="show", confirm=confirm
             ),
             "label_list_visibility is one of labelShow, labelShowIfUnread, labelHide, not 'show'",
         ),
         (
-            lambda confirm: tasks_write.create_label(
+            lambda confirm: W.create_label(
                 DEMO, name=MARK, color={"backgroundColor": "#16a766"}, confirm=confirm
             ),
             "color takes both textColor and backgroundColor, e.g. "
             "{'textColor': '#ffffff', 'backgroundColor': '#16a766'}",
         ),
         (
-            lambda confirm: tasks_write.update_label(
-                DEMO, LABEL_ID, color="green", confirm=confirm
-            ),
+            lambda confirm: W.update_label(DEMO, LABEL_ID, color="green", confirm=confirm),
             "color takes both textColor and backgroundColor, e.g. "
             "{'textColor': '#ffffff', 'backgroundColor': '#16a766'}",
         ),
         (
-            lambda confirm: tasks_write.update_label(DEMO, LABEL_ID, confirm=confirm),
+            lambda confirm: W.update_label(DEMO, LABEL_ID, confirm=confirm),
             "name, message_list_visibility, label_list_visibility and color are all omitted; "
             "name one change at least, e.g. name='Invoices paid'",
         ),
@@ -319,7 +320,7 @@ def test_a_label_s_fields_are_checked_before_any_request(
 
 
 def test_a_visibility_is_taken_by_its_value_from_python(respx_mock: respx.MockRouter) -> None:
-    result = tasks_write.create_label(DEMO, name=MARK, message_list_visibility="hide")
+    result = W.create_label(DEMO, name=MARK, message_list_visibility="hide")
     assert isinstance(result.data, LabelPreview)
     assert result.data.fields == LabelFields(
         name=MARK, message_list_visibility=MessageListVisibility.HIDE
@@ -353,7 +354,7 @@ def test_update_label_patches_only_what_is_given(
     replay_fixture("oauth2_token", "write")
     renamed = LABEL | {"name": f"{MARK} label renamed"}
     route = respx_mock.patch(f"{BASE}/labels/{LABEL_ID}").respond(200, json=renamed)
-    result = tasks_write.update_label(
+    result = W.update_label(
         DEMO, LABEL_ID, name=f"{MARK} label renamed", message_list_visibility="hide", confirm=True
     )
     assert isinstance(result.data, Label)
