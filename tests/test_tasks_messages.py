@@ -787,6 +787,30 @@ def test_the_decoder_walks_the_tree_by_role() -> None:
     assert decode_message(message, endpoint=GET).html is None
 
 
+def test_the_view_keeps_where_a_reply_goes_and_the_list_a_message_came_from() -> None:
+    """Reply-To, Sender, List-Id and List-Unsubscribe beside the nine headers (ADR-0001,
+    decision 3, as amended by https://github.com/xippios/sdk-google-mail/issues/25); every
+    other header still goes. The message is an input of the test, not an answer from Gmail."""
+    headers = [
+        {"name": "From", "value": "Alice <alice@example.com>"},
+        {"name": "Reply-To", "value": "Lunch team <team@example.com>"},
+        {"name": "sender", "value": "lunch-bounces@example.com"},
+        {"name": "List-Id", "value": "Lunch <lunch.example.com>"},
+        {
+            "name": "List-Unsubscribe",
+            "value": "<mailto:leave@example.com>, <https://example.com/leave?list=lunch>",
+        },
+        {"name": "List-Unsubscribe-Post", "value": "List-Unsubscribe=One-Click"},
+        {"name": "X-Mailer", "value": "a mailer"},
+    ]
+    message = made_up({**leaf("", "text/plain", b64url("hi")), "headers": headers})
+    view = decode_message(message, endpoint=GET)
+    assert [(h.name, h.value) for h in view.headers] == [
+        (h["name"], h["value"]) for h in headers[:5]
+    ], "upstream's names, values and order, compared without regard to case"
+    assert HEADERS[-4:] == ("Reply-To", "Sender", "List-Id", "List-Unsubscribe")
+
+
 def test_the_decoder_s_edges() -> None:
     """A missing part, an empty one, an unknown charset and a ``body.data`` that is no
     base64url (``abcde``): each message is an input of the test, not an answer from Gmail."""

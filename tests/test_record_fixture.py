@@ -40,6 +40,7 @@ from xippios.core.testing import (
 )
 
 from xippios.google.mail._client import DEMO, TENANTS
+from xippios.google.mail._decode import HEADERS
 
 ROOT = Path(__file__).resolve().parents[1]
 REFRESH = "1//made-up/refresh+token"  # pragma: allowlist secret
@@ -738,12 +739,64 @@ def test_display_names_go_on_every_part_s_address_headers_alone(recorder: Module
     assert payload["headers"] == [
         {"name": "To", "value": "User <user@example.com>"},
         {"name": "bcc", "value": "User <user@example.com>"},
+        {"name": "Reply-To", "value": "User <user@example.com>"},
         {"name": "Subject", "value": "Lunch with Alice Example <user@example.com>"},
-    ], "Reply-To is off the allowlist; a Subject is no address header"
+    ], "Reply-To is kept and scrubbed as an address header; a Subject is no address header"
     assert payload["parts"][0]["headers"] == [
         {"name": "From", "value": "User <user@example.com>"},
         {"name": "Cc", "value": "User <user@example.com>, user@example.com"},
     ]
+
+
+def test_the_recorder_keeps_every_header_that_the_view_shows(recorder: ModuleType) -> None:
+    """A fixture can hold each header of the decoded view, the four of
+    https://github.com/xippios/sdk-google-mail/issues/25 among them."""
+    kept = {name.lower() for name in recorder.HEADER_ALLOWLIST}
+    assert {name.lower() for name in HEADERS} <= kept
+
+
+LEAVE = "https://lists.example.org/leave?u=8f3a2b&list=lunch"
+"""A made-up link to leave a list, which names its subscriber by ``u``."""
+
+
+def test_a_list_s_headers_are_kept_and_its_links_to_leave_redacted(recorder: ModuleType) -> None:
+    """Sender and Reply-To lose their names and addresses, List-Id stays as given, and each
+    link of List-Unsubscribe reads ``<REDACTED>``, in the header and wherever the message
+    repeats it, an HTML body's ``&amp;`` among them (ADR-0001, decision 3, as amended)."""
+    message = made_up_message()
+    message["payload"]["headers"] += [
+        {"name": "Sender", "value": "Lunch list <lunch-bounces@lists.example.org>"},
+        {"name": "Reply-To", "value": "lunch@lists.example.org"},
+        {"name": "List-Id", "value": "Lunch <lunch.lists.example.org>"},
+        {
+            "name": "List-Unsubscribe",
+            "value": f"<mailto:leave-8f3a2b@lists.example.org?subject=leave>, <{LEAVE}>",
+        },
+    ]
+    html_part = parts_of(message["payload"])[3]
+    html = f'<p>Hi</p><a href="{LEAVE.replace("&", "&amp;")}">Leave</a> or {LEAVE}'
+    html_part["body"] = {"size": len(html), "data": b64url(html)}
+    fixture = scrubbed(recorder, message_exchange(message))
+    payload = json.loads(fixture.response.body)["payload"]
+    values = {h["name"]: h["value"] for h in payload["headers"]}
+    assert values["Sender"] == "User <user@example.com>"
+    assert values["Reply-To"] == "user@example.com"
+    assert values["List-Id"] == "Lunch <lunch.lists.example.org>"
+    assert values["List-Unsubscribe"] == f"<{REDACTED}>, <{REDACTED}>"
+    html_after = unb64url(parts_of(payload)[3]["body"]["data"]).decode()
+    assert html_after == f'<p>Hi</p><a href="{REDACTED}">Leave</a> or {REDACTED}'
+    assert "8f3a2b" not in fixture_text(fixture)
+    assert recorder.check(fixture_text(fixture), fixture) == []
+
+
+def test_a_link_to_leave_a_list_left_in_the_header_is_refused(recorder: ModuleType) -> None:
+    message = made_up_message()
+    message["payload"]["headers"].append(
+        {"name": "List-Unsubscribe", "value": f"<{REDACTED}>, <{LEAVE}>"}
+    )
+    raw = fixture_from_response(message_exchange(message))
+    leaks = recorder.check(fixture_text(raw), raw)
+    assert "a link of List-Unsubscribe that is not <REDACTED>" in leaks
 
 
 # The write tasks under the write safety rule ------------------------------------------
