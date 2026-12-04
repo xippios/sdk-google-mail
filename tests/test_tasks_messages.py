@@ -551,6 +551,55 @@ async def test_search_messages_over_mcp(replay_fixture: ReplayFixture) -> None:
     assert "notes" not in payload["meta"]
 
 
+NAMED = '"Person {n:03d}" <person{n:03d}@example.com>'
+"""A named address of 36 bytes, 38 with the comma and space that join it, 40 as JSON writes
+it."""
+
+
+def long_page(replay_fixture: ReplayFixture, recipients: int) -> Result[SearchPage]:
+    """The recorded search's page as 23 rows, each the first row with a To and a Cc of
+    ``recipients`` named addresses: an input of the test, not an answer from Gmail."""
+    mount_search(replay_fixture)
+    result = tasks.search_messages(DEMO, "newer_than:1y", max_results=2)
+    many = ", ".join(NAMED.format(n=n) for n in range(recipients))
+    row = result.data.messages[0].model_copy(update={"to": many, "cc": many})
+    rows = [row] * tasks.SEARCH_MAX_RESULTS
+    return result.model_copy(update={"data": result.data.model_copy(update={"messages": rows})})
+
+
+def test_a_full_page_with_long_to_and_cc_returns_whole_with_its_cursor(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """23 rows, each with 75 addresses in To and 75 in Cc, fit the search's byte bound, so
+    the ``next_page_token`` follows the last row shown (sdk-core ADR-0038, decision 4)."""
+    page = long_page(replay_fixture, 75)
+    capped = json.loads(cap_result(page, tasks.MCP_CAPS["search_messages"]))
+    assert "note" not in capped
+    assert len(capped["data"]["messages"]) == tasks.SEARCH_MAX_RESULTS
+    assert capped["data"]["next_page_token"] == page.data.next_page_token
+
+
+def test_a_page_past_the_search_s_bound_says_to_ask_for_fewer(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """With 90 addresses in To and 90 in Cc the page passes the bound and is cut by its rows;
+    the note says that the cursor follows the page's last row and names ``max_results``."""
+    page = long_page(replay_fixture, 90)
+    cap = tasks.MCP_CAPS["search_messages"]
+    capped = json.loads(cap_result(page, cap))
+    shown = len(capped["data"]["messages"])
+    assert 0 < shown < tasks.SEARCH_MAX_RESULTS
+    assert capped["note"] == (
+        f"showing {shown} of {tasks.SEARCH_MAX_RESULTS} rows (cap: 200 rows or "
+        f"{cap.max_bytes} bytes); {cap.note}"
+    )
+    assert cap.note == (
+        "the page's next_page_token follows its last row, not the last row shown: call again "
+        "with a smaller max_results, q and page_token unchanged, to see each row before you "
+        "page on"
+    )
+
+
 @pytest.mark.anyio
 async def test_the_bound_holds_over_mcp(respx_mock: respx.MockRouter) -> None:
     text = await mcp_call_text(
@@ -751,11 +800,18 @@ async def test_get_thread_over_mcp(replay_fixture: ReplayFixture) -> None:
     assert "note" not in payload, "one message fits the cap"
 
 
-def test_mcp_caps_name_get_message_and_get_thread_alone() -> None:
-    assert set(tasks.MCP_CAPS) == {"get_message", "get_thread"}
-    for cap in tasks.MCP_CAPS.values():
+def test_mcp_caps_name_three_tools_and_the_search_alone_passes_the_default_bytes() -> None:
+    """The search's page returns whole with its cursor, a byte bound of its own and the row
+    bound unchanged (sdk-core ADR-0038, decision 4); the message and the thread keep the
+    default."""
+    assert set(tasks.MCP_CAPS) == {"get_message", "get_thread", "search_messages"}
+    for name in ("get_message", "get_thread"):
+        cap = tasks.MCP_CAPS[name]
         assert (cap.max_rows, cap.max_bytes) == (ResultCap().max_rows, ResultCap().max_bytes)
     assert "start and limit" in (tasks.MCP_CAPS["get_thread"].note or "")
+    search = tasks.MCP_CAPS["search_messages"]
+    assert (search.max_rows, search.max_bytes) == (ResultCap().max_rows, 160 * 1024)
+    assert not search.paged, "a second run of the search reads Gmail again"
 
 
 def test_a_long_message_comes_back_as_a_preview_and_the_note(
