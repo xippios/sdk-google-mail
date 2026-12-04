@@ -18,7 +18,8 @@ Three kinds of model live here. The models of the endpoint wrappers are faithful
 ``MessagePartHeader``, ``MessagePartBody``, ``MessagePart``, ``Message`` and ``Thread``,
 the MIME tree of a message whole under ``Message.payload``; ``Draft``, the answer of
 ``drafts.get``, ``drafts.create`` and ``drafts.update``, and ``ListDraftsResponse``;
-and ``ModifyMessageRequest``, the body ``messages.modify`` takes. The models the read tasks
+``ModifyMessageRequest``, the body ``messages.modify`` takes, and ``LabelFields``, the
+fields of a ``Label`` that ``labels.create`` and ``labels.patch`` take. The models the read tasks
 return beside them are projections: ``DecodedMessage`` with its ``Attachment`` items, the
 decoded view of sdk-core ADR-0025 that ``_decode.decode_message`` builds from a ``Message``
 by the parts' MIME roles (conventions §3), ``DecodedDraft``, a draft's id beside its
@@ -30,8 +31,9 @@ items, the files a composed message carries, and return upstream's answer when c
 without ``confirm``, a preview of the package's own: ``ComposePreview`` for a message to
 send, store as a draft or put in a draft's place, or a stored draft to send, each attachment
 named by an ``AttachedFile``, ``ActionPreview`` for a draft to delete or a message to change
-or trash; a draft's deletion, which upstream answers without a body, is acknowledged by
-``DraftDeleted``.
+or trash, and ``LabelPreview`` for a label to make, change or delete; a draft's deletion and a
+label's, which upstream answers without a body, are acknowledged by ``DraftDeleted`` and
+``LabelDeleted``.
 """
 
 import re
@@ -56,7 +58,10 @@ __all__ = [
     "EpochMillis",
     "Label",
     "LabelColor",
+    "LabelDeleted",
+    "LabelFields",
     "LabelListVisibility",
+    "LabelPreview",
     "LabelType",
     "ListDraftsResponse",
     "ListLabelsResponse",
@@ -178,12 +183,13 @@ class LabelColor(UpstreamModel):
 
 
 class Label(UpstreamModel):
-    """``schemas.Label``, a label of the mailbox, the answer's items of ``users.labels.list``.
+    """``schemas.Label``, a label of the mailbox: ``labels.list``'s items, ``labels.get``'s answer.
 
-    "Labels are used to categorize messages and threads within the user's mailbox."
+    The answer of ``labels.create`` and ``labels.patch`` too. "Labels are used to categorize
+    messages and threads within the user's mailbox."
     ``labels.list`` sends "only ... an ``id``, ``name``, ``messageListVisibility``,
     ``labelListVisibility``, and ``type``" of each label (``ListLabelsResponse``); the
-    counts and the colour are ``labels.get``'s and stay ``None`` here.
+    counts and the colour are ``labels.get``'s and stay ``None`` in a list.
 
     Attributes:
         id: "The immutable ID of the label.", e.g. ``INBOX`` or ``Label_1``; what
@@ -213,6 +219,33 @@ class Label(UpstreamModel):
     messages_unread: int | None = Field(default=None, validation_alias="messagesUnread")
     threads_total: int | None = Field(default=None, validation_alias="threadsTotal")
     threads_unread: int | None = Field(default=None, validation_alias="threadsUnread")
+    color: LabelColor | None = None
+
+
+class LabelFields(UpstreamModel):
+    """The fields of a ``schemas.Label`` that ``labels.create`` sends and ``labels.patch`` changes.
+
+    ``dump_upstream`` gives them under upstream's names, a field left ``None`` left out by the
+    caller. ``labels.create`` takes ``name`` and, at upstream's defaults where they are left
+    out, the two visibilities; ``labels.patch`` changes the fields it is given and keeps the
+    rest.
+
+    Attributes:
+        name: "The display name of the label.", e.g. ``Invoices`` or ``Invoices/Paid``.
+        message_list_visibility: ``messageListVisibility``: ``show`` or ``hide``.
+        label_list_visibility: ``labelListVisibility``: ``labelShow``,
+            ``labelShowIfUnread`` or ``labelHide``.
+        color: "The color to assign to the label.", its ``textColor`` and
+            ``backgroundColor`` each from Gmail's palette.
+    """
+
+    name: str | None = None
+    message_list_visibility: MessageListVisibility | None = Field(
+        default=None, validation_alias="messageListVisibility"
+    )
+    label_list_visibility: LabelListVisibility | None = Field(
+        default=None, validation_alias="labelListVisibility"
+    )
     color: LabelColor | None = None
 
 
@@ -534,6 +567,51 @@ class DraftDeleted(UpstreamModel):
     Attributes:
         performed: ``True``: upstream accepted the deletion.
         id: The id of the draft deleted, "immediately and permanently", not trashed.
+    """
+
+    performed: Literal[True] = True
+    id: str
+
+
+class LabelPreview(UpstreamModel):
+    """What ``create_label``, ``update_label`` or ``delete_label`` would do; nothing was.
+
+    Returned while ``confirm`` is false. The previews of ``update_label`` and ``delete_label``
+    read the label first, as ``get_label`` does, and show it; that of ``create_label`` sends no
+    request.
+
+    Attributes:
+        performed: ``False``: nothing was changed. The tag that tells a preview from
+            upstream's answer, which a confirmed call returns.
+        endpoint: The operation the confirmed call sends, ``gmail.users.labels.create``,
+            ``gmail.users.labels.patch`` or ``gmail.users.labels.delete``.
+        action: What the confirmed call does, in one sentence.
+        reads: The operations the preview read (sdk-core ADR-0050):
+            ``["gmail.users.labels.get"]`` for ``update_label`` and ``delete_label``; ``[]``
+            for ``create_label``, whose preview sends no request.
+        id: The label's id; ``None`` for a label to make, whose id Gmail gives it.
+        label: The label as the preview read it, its name, counts and colour among it;
+            ``None`` for ``create_label``.
+        fields: What the confirmed call sends, each field only when it is given: the label to
+            make, or the changes; ``None`` for ``delete_label``, which sends no body.
+    """
+
+    performed: Literal[False] = False
+    endpoint: str
+    action: str
+    reads: list[str]
+    id: str | None
+    label: Label | None
+    fields: LabelFields | None
+
+
+class LabelDeleted(UpstreamModel):
+    """``delete_label``'s acknowledgement: upstream answers ``labels.delete`` with no body.
+
+    Attributes:
+        performed: ``True``: upstream accepted the deletion.
+        id: The id of the label deleted, "immediately and permanently", and removed from the
+            messages and threads that carried it.
     """
 
     performed: Literal[True] = True
