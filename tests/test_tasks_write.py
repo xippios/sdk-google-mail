@@ -141,6 +141,8 @@ def description(task: Callable[..., Any]) -> str:
 
 CHECKING_READS = {
     "create_draft": ("google_mail_list_messages", 'label_ids=["DRAFT"]'),
+    "update_draft": ("google_mail_get_draft", "id"),
+    "send_draft": ("google_mail_search_messages", 'q="in:sent"'),
     "delete_draft": ("google_mail_list_messages", 'label_ids=["DRAFT"]'),
     "send_message": ("google_mail_search_messages", 'q="in:sent"'),
     "modify_message": ("google_mail_get_message", "label_ids"),
@@ -200,7 +202,7 @@ async def test_the_write_server_serves_the_write_tasks_only() -> None:
     tool of the read server or a route of the HTTP router (sdk-core ADR-0026: read and write
     never mix).
     """
-    assert len(WRITE_TASKS) == 5
+    assert len(WRITE_TASKS) == 7
     await assert_write_tools(
         mcp_write.build(), list(WRITE_TASKS.values()), read_server=read_server, router=router
     )
@@ -338,7 +340,6 @@ PREVIEWS: dict[str, tuple[Callable[..., Any], tuple[Any, ...], dict[str, Any]]] 
         (DEMO,),
         {"to": [OWN], "subject": f"{MARK} send", "body": BODY},
     ),
-    "delete_draft": (tasks_write.delete_draft, (DEMO, "r-1234567890123456789"), {}),
     "modify_message": (
         tasks_write.modify_message,
         (DEMO, "19a0b0c0d0e0f001"),
@@ -351,7 +352,8 @@ PREVIEWS: dict[str, tuple[Callable[..., Any], tuple[Any, ...], dict[str, Any]]] 
 @pytest.mark.parametrize("name", PREVIEWS)
 @pytest.mark.parametrize("confirm", [False, "true", 1], ids=["default", "the-text", "one"])
 def test_a_preview_sends_nothing(respx_mock: respx.MockRouter, name: str, confirm: Any) -> None:
-    """Without ``confirm=True`` (from Python anything else previews) no request goes out."""
+    """Without ``confirm=True`` (from Python anything else previews) no request goes out; the
+    previews that read a draft are held in ``tests/test_tasks_drafts.py``."""
     task, args, kwargs = PREVIEWS[name]
     result = task(*args, **kwargs) if confirm is False else task(*args, **kwargs, confirm=confirm)
     assert result.data.performed is False
@@ -367,6 +369,18 @@ def is_read(request: httpx.Request) -> bool:
     return request.method == "GET" or str(request.url) == TOKEN_URL
 
 
+def stored_draft(respx_mock: respx.MockRouter) -> str:
+    """The id of ``create_draft/ok``'s draft, whose ``drafts.get`` is routed.
+
+    NOT RECORDED as such: ``create_draft/ok``'s answer, the draft stored, is served for that
+    draft's ``drafts.get``, in a test that asserts only what was sent (conventions §10,
+    kind 3).
+    """
+    stored = answer("create_draft", "ok")
+    respx_mock.get(f"{BASE}/drafts/{stored['id']}").respond(200, json=stored)
+    return str(stored["id"])
+
+
 @pytest.mark.anyio
 async def test_every_preview_names_in_reads_what_it_sent(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
@@ -375,16 +389,20 @@ async def test_every_preview_names_in_reads_what_it_sent(
     ADR-0050): no request but the original's read, and ``reads`` empty without one."""
     replay_fixture("oauth2_token", "write")
     replay_fixture("create_draft", "reply")
+    draft = stored_draft(respx_mock)
     composed = {"account": DEMO, "to": [OWN], "subject": f"{MARK} dry run", "body": BODY}
     reply = composed | {"in_reply_to_message_id": answer("create_draft", "reply")["id"]}
     by_id = {"account": DEMO, "id": "19a0b0c0d0e0f001"}
+    draft_id = {"account": DEMO, "id": draft}
     await assert_write_tools(
         mcp_write.build(),
         list(WRITE_TASKS.values()),
         dry_run={
             "create_draft": [composed, reply],
             "send_message": [composed, reply],
-            "delete_draft": by_id,
+            "update_draft": [composed | draft_id, reply | draft_id],
+            "send_draft": draft_id,
+            "delete_draft": draft_id,
             "modify_message": by_id | {"add_label_ids": ["STARRED"]},
             "trash_message": by_id,
         },
@@ -393,10 +411,20 @@ async def test_every_preview_names_in_reads_what_it_sent(
     )
 
 
+DRAFT_TASKS = ("update_draft", "send_draft", "delete_draft")
+"""The write tasks that take a draft's ``id``, whose previews read the draft first."""
+
+
 @pytest.mark.parametrize("task", WRITE_TASKS.values(), ids=WRITE_TASKS.keys())
 def test_every_write_task_says_what_its_preview_reads(task: Callable[..., Any]) -> None:
     text = description(task)
-    if "in_reply_to_message_id" in inspect.signature(task).parameters:
+    if task.__name__ in DRAFT_TASKS:
+        assert (
+            "The preview reads the draft first, as ``google_mail_get_draft`` does, 60 units, "
+            "and refuses an id that names no draft"
+        ) in text
+        assert "the preview's ``reads`` names" in text
+    elif "in_reply_to_message_id" in inspect.signature(task).parameters:
         assert "A reply reads the original first" in text
         assert "the preview's ``reads`` names that read, else it is empty." in text
     else:
@@ -406,6 +434,8 @@ def test_every_write_task_says_what_its_preview_reads(task: Callable[..., Any]) 
 def _operation(name: str) -> str:
     return {
         "create_draft": "drafts.create",
+        "update_draft": "drafts.update",
+        "send_draft": "drafts.send",
         "send_message": "messages.send",
         "delete_draft": "drafts.delete",
         "modify_message": "messages.modify",
@@ -487,12 +517,6 @@ def test_an_action_preview_names_the_message_and_the_labels(respx_mock: respx.Mo
     assert isinstance(only_remove.data, ActionPreview)
     assert only_remove.data.action == "remove the labels UNREAD from the message m1 of account demo"
     assert only_remove.meta.request == {"account": DEMO, "id": "m1", "removeLabelIds": ["UNREAD"]}
-    deleted = tasks_write.delete_draft(DEMO, "r-1").data
-    assert isinstance(deleted, ActionPreview)
-    assert deleted.action == (
-        "delete the draft r-1 of account demo immediately and permanently; "
-        "it is not moved to the trash"
-    )
     trashed = tasks_write.trash_message(DEMO, "m1").data
     assert isinstance(trashed, ActionPreview)
     assert trashed.action == "move the message m1 of account demo to the trash"
@@ -589,11 +613,15 @@ def test_every_task_that_takes_a_record_s_id_is_held() -> None:
     assert sorted(RECORD_IDS) == [
         ("create_draft", "in_reply_to_message_id"),
         ("delete_draft", "id"),
+        ("get_draft", "id"),
         ("get_message", "id"),
         ("get_thread", "id"),
         ("modify_message", "id"),
+        ("send_draft", "id"),
         ("send_message", "in_reply_to_message_id"),
         ("trash_message", "id"),
+        ("update_draft", "id"),
+        ("update_draft", "in_reply_to_message_id"),
     ]
 
 
@@ -606,7 +634,10 @@ def test_an_id_that_names_no_record_is_refused_before_any_request(
     path, so the request would reach another operation than the one asked for
     (https://github.com/xippios/sdk-google-mail/issues/83)."""
     task: Any = getattr(tasks, name, None) or getattr(tasks_write, name)
-    arguments = {parameter: value, **(COMPOSED if parameter != "id" else {})}
+    takes = inspect.signature(task).parameters
+    arguments: dict[str, Any] = {key: given for key, given in COMPOSED.items() if key in takes}
+    arguments |= {"id": "r-1"} if "id" in takes else {}
+    arguments[parameter] = value
     writes = "confirm" in inspect.signature(task).parameters
     for confirm in ({"confirm": False}, {"confirm": True}) if writes else ({},):
         with pytest.raises(InvalidRequestError) as info:
