@@ -1032,6 +1032,231 @@ def test_only_a_marked_message_is_modified(
     assert (tmp_path / "fixtures" / "modify_message").exists() == (status == 0)
 
 
+# What the recorder says of a write it sent and did not record, and of a refused read ----
+
+
+OWN = "demo.inbox@example.net"
+"""Demo's made-up address, as the profile below answers it."""
+DRAFT = ["create_draft", "ok", "subject=xippios-live Quokka", "body=Marmalade on toast"]
+"""A confirmed draft's command; its subject's and body's words stand in no output."""
+
+
+def record_a_draft(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    answer: httpx.Response,
+) -> tuple[int, list[str], respx.Route]:
+    """``DRAFT`` confirmed, its write answered with ``answer``: the status, the output's lines
+    and the write's route; no file is written, and no address, subject or text is printed.
+
+    The profile is the discovery document's ``Profile`` with a made-up address (conventions
+    §10, kind 2), as in the composing recording above.
+    """
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "write")
+    counts = {"messagesTotal": 3, "threadsTotal": 3, "historyId": "1353"}
+    respx_mock.get(f"{GMAIL}/profile").respond(200, json={"emailAddress": OWN, **counts})
+    write = respx_mock.post(f"{GMAIL}/drafts").mock(return_value=answer)
+    status = recorder.main([*DRAFT, "confirm=true"])
+    out = capsys.readouterr().out
+    assert not (tmp_path / "fixtures").exists(), "no file is written"
+    assert not [word for word in ("demo.inbox", "Quokka", "Marmalade", "toast") if word in out]
+    assert write.call_count == 1, "the write is sent once"
+    return status, out.splitlines(), write
+
+
+def test_a_draft_whose_file_is_refused_is_named_by_its_id(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The line ``sent:`` names the draft that Gmail stored, which ``delete_draft`` takes.
+
+    NOT RECORDED: ``create_draft/ok``'s answer with a made-up access token's shape in its
+    message's snippet, which Gmail was not seen to send (conventions §10, kind 5).
+    """
+    message = {"id": "m1", "threadId": "m1", "labelIds": ["DRAFT"], "snippet": ACCESS}
+    answer = httpx.Response(200, json={"id": "r-made-up-1", "message": message})
+    status, lines, _ = record_a_draft(
+        recorder, replay_fixture, respx_mock, monkeypatch, tmp_path, capsys, answer
+    )
+    assert status == 1
+    assert lines[:2] == [
+        "checked: GET profile (1 quota unit)",
+        "sent: POST 200 (10 quota units), id r-made-up-1",
+    ]
+    assert lines[2].startswith("nothing written: fixtures/create_draft/ok.json: the fixture")
+    assert len(lines) == 3
+
+
+def test_a_draft_that_the_task_refuses_after_its_write_is_named_by_its_id(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The responses that came before the task's error are printed, each with its id.
+
+    NOT RECORDED: a ``Draft`` whose ``message`` is no object, which fails the model after the
+    write and which Gmail was not seen to send (conventions §10, kind 5).
+    """
+    answer = httpx.Response(200, json={"id": "r-made-up-2", "message": "no message"})
+    status, lines, _ = record_a_draft(
+        recorder, replay_fixture, respx_mock, monkeypatch, tmp_path, capsys, answer
+    )
+    assert status == 1
+    assert lines[1] == "sent: POST 200 (10 quota units), id r-made-up-2"
+    assert lines[2].startswith("nothing written: create_draft raised ValidationError: ")
+    assert len(lines) == 3, "an answer that names an id was applied: no sentence of doubt"
+
+
+def test_a_draft_whose_write_met_a_503_may_have_been_applied(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No answer names an id, so the recorder says that the write may have been applied and
+    what finds it.
+
+    NOT RECORDED: the ``backendError`` sample of ``docs/upstream/pages/handle-errors.md`` as a
+    503, one of the statuses the page lists beside it (conventions §10, kind 2).
+    """
+    error = {"domain": "global", "reason": "backendError", "message": "Backend Error"}
+    body = {"error": {"errors": [error], "code": 503, "message": "Backend Error"}}
+    status, lines, _ = record_a_draft(
+        recorder,
+        replay_fixture,
+        respx_mock,
+        monkeypatch,
+        tmp_path,
+        capsys,
+        httpx.Response(503, json=body),
+    )
+    assert status == 1
+    assert lines[1] == "sent: POST 503 (10 quota units)"
+    assert lines[2].startswith("nothing written: create_draft raised UpstreamError: 503 from POST")
+    assert lines[2].endswith("The request was sent once and its outcome is unknown.")
+    assert lines[3:] == [
+        'the write may have been applied: the search subject:"xippios-live" finds it, '
+        "in:drafts for a draft"
+    ]
+
+
+NOT_FOUND = {
+    "error": {
+        "code": 404,
+        "message": "Requested entity was not found.",
+        "errors": [
+            {"message": "Requested entity was not found.", "domain": "global", "reason": "notFound"}
+        ],
+        "status": "NOT_FOUND",
+    }
+}
+"""A 404 in the shape of the recorded error answers (``get_profile/unauthenticated``)."""
+BAD_REQUEST = {
+    "error": {
+        "code": 400,
+        "errors": [{"domain": "global", "message": "Invalid pageToken", "reason": "badRequest"}],
+        "message": "Invalid pageToken",
+    }
+}
+"""The ``badRequest`` sample of ``docs/upstream/pages/handle-errors.md``, its message made up."""
+
+
+@pytest.mark.parametrize(
+    ("argv", "path", "status", "body", "error", "units"),
+    [
+        (
+            ["get_message", "missing", "id=1000000000000000"],
+            "messages/1000000000000000",
+            404,
+            NOT_FOUND,
+            "NotFoundError",
+            60,
+        ),
+        (
+            ["list_messages", "bad_token", "page_token=not-a-page-token"],
+            "messages",
+            400,
+            BAD_REQUEST,
+            "InvalidRequestError",
+            5,
+        ),
+    ],
+    ids=["404", "400"],
+)
+def test_a_read_that_gmail_refuses_is_recorded(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    argv: list[str],
+    path: str,
+    status: int,
+    body: dict[str, Any],
+    error: str,
+    units: int,
+) -> None:
+    """A read task's 404 or 400 is written as its fixture, so a replay holds the class.
+
+    NOT RECORDED: ``NOT_FOUND`` and ``BAD_REQUEST`` above (conventions §10, kind 2), which the
+    recordings of an unknown id and a bad page token replace.
+    """
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "ok")
+    read = respx_mock.get(f"{GMAIL}/{path}").respond(status, json=body)
+    assert recorder.main(argv) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f"sent: GET {status} ({units} quota units)"
+    assert lines[1].startswith(f"{argv[0]} raised {error}: ")
+    assert lines[1].endswith("; its answer is recorded")
+    assert lines[2].endswith(f"-> fixtures/{argv[0]}/{argv[1]}.json")
+    written = load_fixture(tmp_path / "fixtures" / argv[0] / f"{argv[1]}.json")
+    assert written.response.status == status
+    assert read.call_count == 1
+
+
+def test_a_read_s_5xx_is_not_recorded(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A failure is no refusal: the line ``sent:`` and the error, nothing written.
+
+    NOT RECORDED: the ``backendError`` sample of ``docs/upstream/pages/handle-errors.md``
+    (conventions §10, kind 2).
+    """
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "ok")
+    error = {"domain": "global", "reason": "backendError", "message": "Backend Error"}
+    body = {"error": {"errors": [error], "code": 500, "message": "Backend Error"}}
+    respx_mock.get(f"{GMAIL}/messages/1000000000000000").respond(500, json=body)
+    assert recorder.main(["get_message", "missing", "id=1000000000000000"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "sent: GET 500 (60 quota units)"
+    assert lines[1].startswith("nothing written: get_message raised UpstreamError: 500 from GET")
+    assert not (tmp_path / "fixtures").exists()
+
+
 @pytest.mark.parametrize(
     ("method", "path", "units"),
     [
