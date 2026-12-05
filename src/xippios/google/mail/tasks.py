@@ -191,7 +191,10 @@ def _meta(
 MESSAGE_ID = "a message's id, e.g. '19a0b0c0d0e0f001'"
 THREAD_ID = "a thread's id, e.g. '19a0b0c0d0e0f001'"
 DRAFT_ID = "a draft's id, e.g. 'r-1234567890123456789'"
-ATTACHMENT_ID = "an attachment's id, the attachment_id that google_mail_get_message lists"
+ATTACHMENT_ID = (
+    "an attachment's id, the attachment_id that get_message lists (over MCP, the tool "
+    "google_mail_get_message)"
+)
 LABEL_ID = "a label's id, e.g. 'Label_1' or 'INBOX'"
 """What a refusal says of an ``id`` that names no message, thread, draft, attachment or label
 (``_check_id``)."""
