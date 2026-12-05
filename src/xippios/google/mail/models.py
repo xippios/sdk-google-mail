@@ -482,7 +482,8 @@ class ComposePreview(UpstreamModel):
     standard library renders them, decoded: a header with characters outside ASCII goes out
     RFC 2047 encoded. For ``send_draft`` they are those of the draft's message as Gmail
     stores it, read with ``drafts.get``, and the lines its text's, as ``get_draft`` decodes
-    it. ``From`` is not among them: Gmail sets it from the account. An HTML part is named, not
+    it. ``From`` is not among them: Gmail sets it from the account, whose address the preview
+    of the three tasks that compose reads and shows in ``from_``. An HTML part is named, not
     shown, and each attachment by its name, type and size, never its content.
 
     Attributes:
@@ -494,9 +495,13 @@ class ComposePreview(UpstreamModel):
         action: What the confirmed call does, in one sentence.
         reads: The operations the preview read, in the order it read them (sdk-core
             ADR-0050): ``gmail.users.drafts.get`` for a stored draft, which
-            ``update_draft`` replaces and ``send_draft`` sends, and
-            ``gmail.users.messages.get`` for a reply, whose headers and thread are the
-            original's; ``[]`` for a new message, whose preview sends no request.
+            ``update_draft`` replaces and ``send_draft`` sends, ``gmail.users.messages.get``
+            for a reply, whose headers and thread are the original's, and
+            ``gmail.users.getProfile`` for a message that ``create_draft``, ``update_draft``
+            or ``send_message`` composes, whose sender it shows.
+        from_: The address the message goes out from, which Gmail sets as From: the
+            account's own, read as ``get_profile`` reads it, for the three tasks that compose;
+            ``None`` for ``send_draft``, which shows the draft as Gmail stores it.
         thread_id: The ``threadId`` the confirmed call sends, the original's for a
             reply; for ``send_draft`` the draft's message's, as Gmail stores it; ``None``
             for a new conversation.
@@ -517,6 +522,7 @@ class ComposePreview(UpstreamModel):
     endpoint: str
     action: str
     reads: list[str]
+    from_: str | None = None
     thread_id: str | None
     headers: list[MessagePartHeader]
     body_lines: list[str]
@@ -527,11 +533,13 @@ class ComposePreview(UpstreamModel):
 
 
 class ActionPreview(UpstreamModel):
-    """What ``delete_draft``, ``modify_message`` or ``trash_message`` would do; nothing was.
+    """What a write task on a draft or a message would do; nothing was.
 
+    ``delete_draft``'s, ``modify_message``'s, ``trash_message``'s or ``untrash_message``'s.
     Returned while ``confirm`` is false. The preview of ``delete_draft`` reads the draft,
-    as ``get_draft`` does, and shows its message's headers; those of ``modify_message`` and
-    ``trash_message`` send no request.
+    as ``get_draft`` does, and shows its message's headers; those of ``modify_message``,
+    ``trash_message`` and ``untrash_message`` read the message, as ``search_messages`` reads
+    one, and show it in ``message``.
 
     Attributes:
         performed: ``False``: nothing was changed. The tag that tells a preview from
@@ -540,12 +548,17 @@ class ActionPreview(UpstreamModel):
             ``gmail.users.messages.trash``.
         action: What the confirmed call does, in one sentence.
         id: The draft's id (``delete_draft``) or the message's (the others).
-        reads: The operations the preview read (sdk-core ADR-0050):
-            ``["gmail.users.drafts.get"]`` for ``delete_draft``; ``[]`` for a preview that
-            shows what the call was given and not the record.
-        headers: The To, Cc, Bcc, Subject, In-Reply-To and References of the record read,
-            each only when set, in that order and as Gmail gives them: a draft's message's
-            for ``delete_draft``; ``[]`` for a preview that read nothing.
+        reads: The operations the preview read (sdk-core ADR-0050), in the order it read
+            them: ``["gmail.users.drafts.get"]`` for ``delete_draft``,
+            ``["gmail.users.messages.get"]`` for ``trash_message`` and ``untrash_message``, and
+            ``["gmail.users.messages.get", "gmail.users.labels.list"]`` for
+            ``modify_message``, which reads the mailbox's labels too.
+        headers: The To, Cc, Bcc, Subject, In-Reply-To and References of a draft's message,
+            each only when set, in that order and as Gmail gives them, for ``delete_draft``;
+            ``[]`` for the others.
+        message: The message as ``search_messages`` shows it, its sender, subject, date and
+            the labels it carries now, for ``modify_message``, ``trash_message`` and
+            ``untrash_message``; ``None`` for ``delete_draft``.
         add_label_ids: The label ids ``modify_message`` would add; ``[]`` otherwise.
         remove_label_ids: The label ids ``modify_message`` would remove; ``[]``
             otherwise.
@@ -557,6 +570,7 @@ class ActionPreview(UpstreamModel):
     id: str
     reads: list[str]
     headers: list[MessagePartHeader] = Field(default_factory=list)
+    message: "SearchRow | None" = None
     add_label_ids: list[str] = Field(default_factory=list)
     remove_label_ids: list[str] = Field(default_factory=list)
 
@@ -812,3 +826,6 @@ class SearchPage(UpstreamModel):
     messages: list[SearchRow]
     next_page_token: str | None
     result_size_estimate: int | None
+
+
+ActionPreview.model_rebuild()  # ``message`` names ``SearchRow``, defined after it

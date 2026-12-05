@@ -1,0 +1,57 @@
+{
+  "recorded_at": "2026-12-04T16:41:23.016776Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/1a241a96379a6b6e?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject&metadataHeaders=Date"
+  },
+  "response": {
+    "body": "{\n  \"id\": \"1a241a96379a6b6e\",\n  \"threadId\": \"1a241a96379a6b6e\",\n  \"labelIds\": [\n    \"UNREAD\",\n    \"TRASH\",\n    \"SENT\"\n  ],\n  \"snippet\": \"Written by the step&#39;s networked turn, to this mailbox itself.\",\n  \"payload\": {\n    \"mimeType\": \"multipart/mixed\",\n    \"headers\": [\n      {\n        \"name\": \"To\",\n        \"value\": \"user@example.com\"\n      },\n      {\n        \"name\": \"Subject\",\n        \"value\": \"xippios-live attached\"\n      },\n      {\n        \"name\": \"Date\",\n        \"value\": \"Fri, 4 Dec 2026 07:25:49 -0800\"\n      },\n      {\n        \"name\": \"From\",\n        \"value\": \"User <user@example.com>\"\n      }\n    ]\n  },\n  \"sizeEstimate\": 2742,\n  \"historyId\": \"4531\",\n  \"internalDate\": \"1796397949000\"\n}\n",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=UTF-8"
+      ],
+      [
+        "vary",
+        "Origin"
+      ],
+      [
+        "vary",
+        "X-Origin"
+      ],
+      [
+        "vary",
+        "Referer"
+      ],
+      [
+        "date",
+        "Fri, 04 Dec 2026 16:41:23 GMT"
+      ],
+      [
+        "server",
+        "ESF"
+      ],
+      [
+        "x-xss-protection",
+        "0"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "alt-svc",
+        "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"
+      ]
+    ],
+    "status": 200
+  }
+}

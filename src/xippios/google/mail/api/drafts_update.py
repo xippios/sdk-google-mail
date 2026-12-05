@@ -16,7 +16,6 @@ from typing import Any
 from urllib.parse import quote
 
 from xippios.core import AsyncClient, parse
-from xippios.core.client._core import decode_json
 
 from xippios.google.mail._client import SOURCE
 from xippios.google.mail.models import Draft
@@ -33,10 +32,9 @@ async def drafts_update(
     """gmail.users.drafts.update: replace a draft's message; 15 units.
 
     Sends ``{"id": id, "message": {"raw": raw, "threadId": thread_id}}``, ``threadId`` left
-    out when ``None``. A ``PUT`` is sent once: core repeats no write after a 429, a 5xx or a
-    transport failure (sdk-core ADR-0011). Core has no ``put_json``, so the answer is
-    decoded with core's ``decode_json``, the decoder ``post_json`` uses, which refuses a
-    body that is not JSON (sdk-core ADR-0059, decision 3).
+    out when ``None``, through core's ``put_json``, which decodes the answer. A ``PUT`` is
+    sent once: core repeats no write after a 429, a 5xx or a transport failure (sdk-core
+    ADR-0011).
 
     Args:
         client: The account's client, ``_client.client_for(account)``.
@@ -50,8 +48,7 @@ async def drafts_update(
     message: dict[str, Any] = {"raw": raw}
     if thread_id is not None:
         message["threadId"] = thread_id
-    response = await client.request(
-        "PUT", f"drafts/{quote(id, safe='')}", json={"id": id, "message": message}
+    answer = await client.put_json(
+        f"drafts/{quote(id, safe='')}", json={"id": id, "message": message}
     )
-    answer = decode_json(response, source=SOURCE)
     return parse(Draft, answer, source=SOURCE, endpoint=ENDPOINT)

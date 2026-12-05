@@ -1,0 +1,57 @@
+{
+  "recorded_at": "2026-12-04T16:41:23.013825Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=in%3Atrash+subject%3A%22xippios-live%22&maxResults=1&includeSpamTrash=true"
+  },
+  "response": {
+    "body": "{\n  \"messages\": [\n    {\n      \"id\": \"1a241a96379a6b6e\",\n      \"threadId\": \"1a241a96379a6b6e\"\n    }\n  ],\n  \"nextPageToken\": \"12487996087231553202\",\n  \"resultSizeEstimate\": 201\n}\n",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=UTF-8"
+      ],
+      [
+        "vary",
+        "Origin"
+      ],
+      [
+        "vary",
+        "X-Origin"
+      ],
+      [
+        "vary",
+        "Referer"
+      ],
+      [
+        "date",
+        "Fri, 04 Dec 2026 16:41:23 GMT"
+      ],
+      [
+        "server",
+        "ESF"
+      ],
+      [
+        "x-xss-protection",
+        "0"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "alt-svc",
+        "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"
+      ]
+    ],
+    "status": 200
+  }
+}

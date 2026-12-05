@@ -22,8 +22,8 @@ script declares its ``Snapshot`` and runs it on core's frame, ``xippios.core.ref
   an access token);
 - ``FETCHED.md``: written whole in the frame's one form, with a row of ``OBSERVED.md``, the
   notes on what Gmail does but never documents, where that file exists, which the run never
-  writes, and with the pages that it never requests, the REST reference and the terms among
-  them, each with its reason (``NOT_FETCHED``).
+  writes, and with the pages that it never requests, the REST reference, the terms and the
+  page on usage tiers that the README cites among them, each with its reason (``NOT_FETCHED``).
 
 What is the script's own is the declaration and its one hook, ``reduce``, which makes each
 file's content. An HTML page becomes Markdown with ``markdownify`` (``_Markdown``): a line
@@ -92,6 +92,9 @@ SITE_POLICIES_URL = f"https://{DEVSITE}/site-policies"
 WORKSPACE_TERMS_URL = f"https://{DEVSITE}/workspace/terms"
 APIS_TERMS_URL = f"https://{DEVSITE}/terms"
 GOOGLE_TERMS_URL = "https://www.google.com/intl/en/policies/terms/"
+USAGE_TIERS_URL = f"https://{DEVSITE}/workspace/guides/quota-usage-tiers"
+"""The page on usage tiers that the quota page names for its policy's details: the README cites
+it by this URL, and the capture does not keep it (``NOT_FETCHED``)."""
 
 HTML_TABLES = {
     "pages/quota.md": 1,
@@ -237,6 +240,13 @@ NOT_FETCHED: tuple[NotFetched, ...] = (
         GOOGLE_TERMS_URL,
         "the Terms of Service that the Gmail Help article's footer links: terms, no API "
         "documentation; cited under Attribution",
+    ),
+    NotFetched(
+        USAGE_TIERS_URL,
+        "Google Workspace's page on usage tiers and quotas, which the quota page names for the "
+        "details of its policy on AI agents: a guide across the Workspace APIs, not the Gmail "
+        "API's own documentation, which the README cites by its URL; which linked pages the "
+        "snapshot keeps is open (https://github.com/xippios/sdk-core/issues/638)",
     ),
 )
 """The pages that the documentation links and the package cites, and that no capture requests:

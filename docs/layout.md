@@ -31,7 +31,8 @@ src/xippios/google/mail/api/
                    labels_get, messages_list, messages_get, threads_get, drafts_list,
                    drafts_get and messages_attachments_get, and the writes drafts_create,
                    drafts_update, drafts_send, drafts_delete, labels_create, labels_patch,
-                   labels_delete, messages_send, messages_modify and messages_trash
+                   labels_delete, messages_send, messages_modify, messages_trash and
+                   messages_untrash
 scripts/
   record_fixture.py  records one exchange of the demo account, sent once by core's send_once,
                      or every exchange of a task run for demo, a read's 400 or 404 among them
@@ -43,7 +44,8 @@ tests/
                    <task>/<case>.json for an exchange recorded through a task (conventions
                    §10), the k-th exchange of one recording <task>/<case>_<k>.json
   conftest.py      beside the family's: the demo account alone, dated, which gives a wrapper's
-                   answers their times, and no_writes, a session-wide audit hook
+                   answers their times, profile, which replays the sender's read of a
+                   composing preview, and no_writes, a session-wide audit hook
                    (sys.addaudithook) that watches every file write of the tests that take it
   test_auth.py     RefreshTokenAuth: the refresh, a read's 401 sent again, the refusals, no disk
   test_consent.py  the consent tool, offline
@@ -58,7 +60,7 @@ tests/
                    discovery document, the thread's slice, its end and its cut note, and the
                    decoder's rules on messages built in memory
   test_tasks_drafts.py  the draft tasks: what each sends, the previews that read the draft
-                   first and refuse an unknown id, the replays and MCP calls
+                   first and refuse an unknown id, then the sender, the replays and MCP calls
   test_tasks_labels.py  the label tasks: get_label's counts and colour, the previews of a
                    change and a deletion that read the label first and refuse an unknown id,
                    the fields checked before any request, what each write sends and the MCP
@@ -67,9 +69,11 @@ tests/
                    replays and MCP call, the composed message's parts, the files' checks and
                    previews, send_draft's preview of a stored draft's files, the IDNA form of
                    a domain and the bound of 500 recipients
-  test_tasks_write.py  the write tasks: previews that send nothing, the refusals before
-                   any request, those of an id for the read tasks too, the composer, replays
-                   and MCP calls of the confirmed tools, the write server (core's
+  test_tasks_write.py  the write tasks: previews that send their reads alone, the sender's
+                   and a message's as a search shows it, and refuse an unknown message or a
+                   label id that the mailbox lacks, the refusals before any request, those of
+                   an id for the read tasks too, the composer, replays and MCP calls of the
+                   confirmed tools, a restore among them, the write server (core's
                    assert_write_tools) and the live tests' safety helper
   test_record_fixture.py  the recorder's step, its check and its write safety rule, offline
   test_refresh_upstream.py  the capture script's declaration and its hook, offline

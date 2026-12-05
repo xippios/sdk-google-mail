@@ -55,6 +55,7 @@ from xippios.google.mail.models import (
     Label,
     ListDraftsResponse,
     ListMessagesResponse,
+    Message,
     Profile,
     SearchPage,
     SearchRow,
@@ -222,6 +223,17 @@ list_accounts = list_task(TENANTS, name="list_accounts", doc=LIST_ACCOUNTS_DOC)
 """The declared accounts' names; ``meta.source`` the registry's, ``meta.tenant`` ``None``."""
 
 
+async def _read_profile(account: str) -> tuple[Profile, datetime]:
+    """The profile of ``account`` as ``get_profile`` shows it, and when it was read.
+
+    One ``users.getProfile``, 1 quota unit, which the previews of ``create_draft``,
+    ``update_draft`` and ``send_message`` send too, to show the address that Gmail sets as
+    From (sdk-core ADR-0050, decision 2).
+    """
+    answer = await api.get_profile(client_for(account))
+    return answer.payload, answer.retrieved_at
+
+
 async def get_profile_async(account: str) -> Result[Profile]:
     """Get an account's Gmail profile: its address, message and thread counts, history id.
 
@@ -233,11 +245,8 @@ async def get_profile_async(account: str) -> Result[Profile]:
         account: A declared account's name, e.g. ``demo`` or ``work``;
             ``google_mail_list_accounts`` lists them.
     """
-    answer = await api.get_profile(client_for(account))
-    return Result(
-        data=answer.payload,
-        meta=_meta(account, GET_PROFILE, {}, retrieved_at=answer.retrieved_at),
-    )
+    profile, read_at = await _read_profile(account)
+    return Result(data=profile, meta=_meta(account, GET_PROFILE, {}, retrieved_at=read_at))
 
 
 get_profile = sync(get_profile_async)
@@ -254,14 +263,21 @@ async def list_labels_async(account: str) -> Result[list[Label]]:
         account: A declared account's name, e.g. ``demo`` or ``work``;
             ``google_mail_list_accounts`` lists them.
     """
-    answer = await api.labels_list(client_for(account))
-    return Result(
-        data=answer.payload.labels,
-        meta=_meta(account, LABELS_LIST, {}, retrieved_at=answer.retrieved_at),
-    )
+    labels, read_at = await _read_labels(account)
+    return Result(data=labels, meta=_meta(account, LABELS_LIST, {}, retrieved_at=read_at))
 
 
 list_labels = sync(list_labels_async)
+
+
+async def _read_labels(account: str) -> tuple[list[Label], datetime]:
+    """The labels of ``account`` as ``list_labels`` shows them, and when they were read.
+
+    One ``labels.list``, 1 quota unit, which the preview of ``modify_message`` sends too, so a
+    label id that the mailbox lacks is refused there before any write.
+    """
+    answer = await api.labels_list(client_for(account))
+    return answer.payload.labels, answer.retrieved_at
 
 
 async def _read_label(account: str, id: str) -> tuple[Label, datetime]:
@@ -355,6 +371,34 @@ async def list_messages_async(
 list_messages = sync(list_messages_async)
 
 
+def _row(message: Message) -> SearchRow:
+    """``message``, a ``format=metadata`` answer with ``SEARCH_HEADERS``, as a search shows it."""
+    headers = message.payload.headers if message.payload is not None else []
+    return SearchRow.project(
+        message,
+        from_=header_value(headers, "From"),
+        to=header_value(headers, "To"),
+        cc=header_value(headers, "Cc"),
+        subject=header_value(headers, "Subject"),
+        date=header_value(headers, "Date"),
+    )
+
+
+async def _read_row(account: str, id: str) -> tuple[SearchRow, datetime]:
+    """The message ``id`` of ``account`` as ``search_messages`` shows it, and when it was read.
+
+    One ``messages.get`` with ``format=metadata`` and ``SEARCH_HEADERS``, 20 quota units, the
+    request that ``search_messages`` sends for each message it shows. The previews of
+    ``modify_message``, ``trash_message`` and ``untrash_message`` send it too, so a message
+    that does not exist is refused there as here, by Gmail's answer (sdk-core ADR-0050,
+    decision 2).
+    """
+    read = await api.messages_get(
+        client_for(account), id, format="metadata", metadata_headers=SEARCH_HEADERS
+    )
+    return _row(read.payload), read.retrieved_at
+
+
 async def search_messages_async(
     account: str,
     q: str,
@@ -413,18 +457,7 @@ async def search_messages_async(
             client, ref.id, format="metadata", metadata_headers=SEARCH_HEADERS
         )
         oldest = min(oldest, read.retrieved_at)
-        message = read.payload
-        headers = message.payload.headers if message.payload is not None else []
-        rows.append(
-            SearchRow.project(
-                message,
-                from_=header_value(headers, "From"),
-                to=header_value(headers, "To"),
-                cc=header_value(headers, "Cc"),
-                subject=header_value(headers, "Subject"),
-                date=header_value(headers, "Date"),
-            )
-        )
+        rows.append(_row(read.payload))
     sent = {
         "q": q,
         "labelIds": label_ids,

@@ -39,7 +39,9 @@ document's rule for adding a message or draft to a thread (``schemas.Message.thr
 headers must be set in compliance with the RFC 2822 standard ... The ``Subject`` headers
 must match." So ``threadId`` is the original's, In-Reply-To its Message-ID, References
 its References followed by its Message-ID (RFC 2822 §3.6.4), and the Subject, when the
-caller gives none, ``Re: `` and the original's, unless that starts with ``Re:`` already.
+caller gives none, ``Re: `` and the original's, unless that starts with ``Re:`` already. A
+line break in one of those headers of the original, which the library refuses in a header
+value, goes out as a space, the whitespace that a folded header unfolds to (``Reply.of``).
 """
 
 import base64
@@ -308,9 +310,20 @@ def check_subject(subject: object) -> str:
     return subject
 
 
+def _one_line(value: str | None) -> str | None:
+    """``value`` with each line break, as ``_breaks_a_line`` finds one, made one space."""
+    if value is None or not _breaks_a_line(value):
+        return value
+    return " ".join(value.splitlines())
+
+
 @dataclass(frozen=True, slots=True)
 class Reply:
     """What a reply takes from the message it answers, read with ``format=metadata``.
+
+    Each header is taken on one line: a line break in it, which Gmail was not seen to send
+    and the library refuses in a header value, becomes a space
+    (https://github.com/xippios/sdk-google-mail/issues/105).
 
     Attributes:
         thread_id: The original's ``threadId``, which the reply sends.
@@ -331,9 +344,9 @@ class Reply:
         headers = original.payload.headers if original.payload is not None else []
         return cls(
             thread_id=original.thread_id,
-            message_id=header_value(headers, "Message-ID"),
-            references=header_value(headers, "References"),
-            subject=header_value(headers, "Subject"),
+            message_id=_one_line(header_value(headers, "Message-ID")),
+            references=_one_line(header_value(headers, "References")),
+            subject=_one_line(header_value(headers, "Subject")),
         )
 
     def references_header(self) -> str | None:

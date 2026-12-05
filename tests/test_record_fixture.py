@@ -1210,8 +1210,11 @@ def test_a_draft_is_sent_to_demo_s_own_address_alone(
     assert not (tmp_path / "fixtures").exists()
 
 
+@pytest.mark.parametrize(
+    ("task", "verb"), [("trash_message", "trash"), ("untrash_message", "untrash")]
+)
 @pytest.mark.parametrize(("subject", "status"), [("Lunch", 1), ("xippios-live send", 0)])
-def test_only_a_marked_message_is_trashed(
+def test_only_a_marked_message_is_trashed_or_untrashed(
     recorder: ModuleType,
     replay_fixture: ReplayFixture,
     respx_mock: respx.MockRouter,
@@ -1219,6 +1222,8 @@ def test_only_a_marked_message_is_trashed(
     tmp_path: Path,
     subject: str,
     status: int,
+    task: str,
+    verb: str,
 ) -> None:
     """The subject is read before the write, and one without the marker stops it.
 
@@ -1230,14 +1235,15 @@ def test_only_a_marked_message_is_trashed(
     token = replay_fixture("oauth2_token", "ok")
     metadata = {"id": "m1", "payload": {"headers": [{"name": "Subject", "value": subject}]}}
     read = respx_mock.get(f"{GMAIL}/messages/m1").respond(200, json=metadata)
-    trash = respx_mock.post(f"{GMAIL}/messages/m1/trash").respond(
-        200, json={"id": "m1", "threadId": "m1", "labelIds": ["TRASH"]}
+    labels = ["TRASH"] if verb == "trash" else ["INBOX"]
+    write = respx_mock.post(f"{GMAIL}/messages/m1/{verb}").respond(
+        200, json={"id": "m1", "threadId": "m1", "labelIds": labels}
     )
-    assert recorder.main(["trash_message", "ok", "id=m1", "confirm=true"]) == status
+    assert recorder.main([task, "ok", "id=m1", "confirm=true"]) == status
     assert read.call_count == 1
     assert httpx.URL(sent_urls(read)[0]).params.get_list("metadataHeaders") == ["Subject"]
-    assert (token.call_count, trash.call_count) == ((2, 1) if status == 0 else (1, 0))
-    assert (tmp_path / "fixtures" / "trash_message").exists() == (status == 0)
+    assert (token.call_count, write.call_count) == ((2, 1) if status == 0 else (1, 0))
+    assert (tmp_path / "fixtures" / task).exists() == (status == 0)
 
 
 @pytest.mark.parametrize(("subject", "status"), [("Lunch", 1), ("xippios-live send", 0)])
@@ -1469,6 +1475,7 @@ def test_a_read_s_5xx_is_not_recorded(
         ("POST", "messages/send", 100),
         ("POST", "messages/m1/modify", 5),
         ("POST", "messages/m1/trash", 20),
+        ("POST", "messages/m1/untrash", 5),
         ("PUT", "drafts/r-1", 15),
         ("POST", "drafts/send", 100),
         ("PUT", "messages/m1", None),

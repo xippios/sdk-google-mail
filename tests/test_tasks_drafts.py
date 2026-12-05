@@ -13,6 +13,7 @@ and names its kind (conventions §10).
 import base64
 import email
 import email.policy
+import importlib
 import json
 from email.message import EmailMessage
 from pathlib import Path
@@ -21,7 +22,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from xippios.core import NotFoundError, Result
+from xippios.core import AsyncClient, NotFoundError, Result
 from xippios.core.testing import (
     ReplayFixture,
     fixture_path,
@@ -51,6 +52,7 @@ OWN = "user@example.com"
 MARK = "xippios-live"
 BODY = "Hello from the draft tests.\nA second line."
 DRAFTS_GET = "gmail.users.drafts.get"
+GET_PROFILE = "gmail.users.getProfile"
 UNKNOWN = "r1000000000000000000"
 """The draft id of ``get_draft/missing``, which names no draft of the mailbox."""
 
@@ -184,17 +186,19 @@ async def test_get_draft_over_mcp(replay_fixture: ReplayFixture) -> None:
 # The previews read the draft ---------------------------------------------------------
 
 
+@pytest.mark.usefixtures("profile")
 def test_update_draft_s_preview_reads_the_draft_and_writes_nothing(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
-    replay_fixture("oauth2_token", "write")
+    """The draft first, then the sender, the account's address, which the preview shows."""
     draft_id, _ = stored(replay_fixture)
     subject = f"{MARK} draft changed"
     result = tasks_write.update_draft(DEMO, draft_id, to=[OWN], subject=subject, body=BODY)
     preview = result.data
     assert isinstance(preview, ComposePreview)
     assert preview.endpoint == "gmail.users.drafts.update"
-    assert preview.reads == [DRAFTS_GET]
+    assert preview.reads == [DRAFTS_GET, GET_PROFILE]
+    assert preview.from_ == OWN
     assert [(h.name, h.value) for h in preview.headers] == [("To", OWN), ("Subject", subject)]
     assert preview.body_lines == BODY.splitlines()
     assert preview.thread_id is None
@@ -202,18 +206,18 @@ def test_update_draft_s_preview_reads_the_draft_and_writes_nothing(
         f"replace the message of the draft {draft_id} of account demo with this message; "
         "nothing is sent"
     )
-    assert gmail_calls(respx_mock) == [f"GET drafts/{draft_id}"]
+    assert gmail_calls(respx_mock) == [f"GET drafts/{draft_id}", "GET profile"]
     assert_meta(
         result, "gmail.users.drafts.update", {"id": draft_id, "to": [OWN], "subject": subject}
     )
 
 
+@pytest.mark.usefixtures("profile")
 def test_a_reply_s_update_reads_the_draft_then_the_original(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
     """The draft first, so an unknown draft spends no read of the original, then the sent
-    message that ``create_draft/thread`` read for its reply."""
-    replay_fixture("oauth2_token", "write")
+    message that ``create_draft/thread`` read for its reply, then the sender."""
     draft_id, _ = stored(replay_fixture)
     replay_fixture("create_draft", "thread")
     original = answer("create_draft", "thread")
@@ -222,9 +226,13 @@ def test_a_reply_s_update_reads_the_draft_then_the_original(
     )
     preview = result.data
     assert isinstance(preview, ComposePreview)
-    assert preview.reads == [DRAFTS_GET, "gmail.users.messages.get"], "in the order read"
+    assert preview.reads == [DRAFTS_GET, "gmail.users.messages.get", GET_PROFILE], "in order"
     assert preview.thread_id == original["threadId"]
-    assert gmail_calls(respx_mock) == [f"GET drafts/{draft_id}", f"GET messages/{original['id']}"]
+    assert gmail_calls(respx_mock) == [
+        f"GET drafts/{draft_id}",
+        f"GET messages/{original['id']}",
+        "GET profile",
+    ]
 
 
 def test_send_draft_s_preview_reads_the_draft_and_sends_nothing(
@@ -339,6 +347,33 @@ def test_update_draft_puts_the_new_message_under_the_draft_s_id(
     assert_meta(
         result, "gmail.users.drafts.update", {"id": draft_id, "to": [OWN], "subject": subject}
     )
+
+
+def test_update_draft_writes_through_core_s_put_json(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new message goes through the client's public ``put_json``, which decodes the
+    answer, and the wrapper holds no private reader of core (conventions §6)."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("update_draft", "ok")
+    draft_id = answer("update_draft", "ok")["id"]
+    sent: list[tuple[str, Any]] = []
+    put_json = AsyncClient.put_json
+
+    async def spy(self: AsyncClient, path: str, **kwargs: Any) -> Any:
+        sent.append((path, kwargs.get("json")))
+        return await put_json(self, path, **kwargs)
+
+    monkeypatch.setattr(AsyncClient, "put_json", spy)
+    result = tasks_write.update_draft(
+        DEMO, draft_id, to=[OWN], subject=f"{MARK} draft updated", body=BODY, confirm=True
+    )
+    assert isinstance(result.data, Draft)
+    assert [path for path, _ in sent] == [f"drafts/{draft_id}"]
+    assert sent[0][1]["id"] == draft_id
+    assert set(sent[0][1]["message"]) == {"raw"}
+    wrapper = importlib.import_module("xippios.google.mail.api.drafts_update")
+    assert not hasattr(wrapper, "decode_json"), "no private reader of core"
 
 
 def test_send_draft_posts_the_draft_s_id(

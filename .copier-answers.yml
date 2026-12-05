@@ -3,7 +3,7 @@ _commit: v0.5.0
 _src_path: https://github.com/xippios/sdk-template.git
 api_key_env: ''
 core_git_ref: ''
-core_version: 0.5.0
+core_version: 0.5.2
 has_files: false
 has_reference_data: false
 import_path: google.mail

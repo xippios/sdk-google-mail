@@ -8,8 +8,9 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+import respx
 from xippios.core import Answer
-from xippios.core.testing import keep_reserved_tenants
+from xippios.core.testing import ReplayFixture, keep_reserved_tenants
 
 from xippios.google.mail import api
 from xippios.google.mail._client import DEMO, TENANTS
@@ -48,6 +49,17 @@ def demo_account() -> str:
     names = TENANTS.names()
     assert names == (DEMO,), "live tests run against the demo account and nothing else"
     return DEMO
+
+
+@pytest.fixture
+def profile(replay_fixture: ReplayFixture) -> respx.Route:
+    """The read of a composing preview: ``get_profile/ok`` after ``oauth2_token/write``.
+
+    The previews of ``create_draft``, ``update_draft`` and ``send_message`` read the
+    account's address as ``get_profile`` does and show it; the route is the profile's.
+    """
+    replay_fixture("oauth2_token", "write")
+    return replay_fixture("get_profile", "ok")
 
 
 @pytest.fixture

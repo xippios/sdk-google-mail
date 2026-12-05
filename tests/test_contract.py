@@ -142,6 +142,7 @@ POSITIONAL: dict[str, list[str]] = {
     "send_message": ["account"],
     "modify_message": ["account", "id"],
     "trash_message": ["account", "id"],
+    "untrash_message": ["account", "id"],
     "create_label": ["account"],
     "update_label": ["account", "id"],
     "delete_label": ["account", "id"],

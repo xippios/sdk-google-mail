@@ -17,7 +17,8 @@ sent to write them. Those of 2026-12-04 come from the recordings of that day, wh
 were sent to settle them (https://github.com/xippios/sdk-google-mail/issues/96,
 https://github.com/xippios/sdk-google-mail/issues/21,
 https://github.com/xippios/sdk-google-mail/issues/7,
-https://github.com/xippios/sdk-google-mail/issues/22).
+https://github.com/xippios/sdk-google-mail/issues/22,
+https://github.com/xippios/sdk-google-mail/issues/24).
 
 ## Refusals
 
@@ -135,6 +136,46 @@ Probe: 2026-12-04, `gmail.users.messages.send` of a message with a text file and
 each file; samples `tests/fixtures/send_message/attached.json`,
 `tests/fixtures/get_message/attached.json`, `tests/fixtures/get_attachment/text.json` and
 `tests/fixtures/get_attachment/pdf.json`.
+
+## Messages
+
+### `messages.untrash` puts back no label that `messages.trash` took away
+
+`discovery.json` says that `messages.trash` "Moves the specified message to the trash." and
+that `messages.untrash` "Removes the specified message from the trash.", and nothing of the
+other labels of the message. A message that the mailbox had sent to itself carried `UNREAD`,
+`SENT` and `INBOX`; in the trash it carried `UNREAD`, `TRASH` and `SENT`, without `INBOX`.
+`messages.untrash` took `TRASH` away and answered `UNREAD` and `SENT`: the message was out of
+the trash, but not back in the inbox. A second `messages.trash` put `TRASH` back.
+
+So a restored message is found by `search_messages` or under `SENT`, and `modify_message`
+with `add_label_ids=["INBOX"]` puts it back in the inbox.
+
+Probe: 2026-12-02 and 2026-12-04, `gmail.users.messages.send`, then
+`gmail.users.messages.trash`, then on 2026-12-04 `gmail.users.messages.untrash` and
+`gmail.users.messages.trash` of the message that `gmail.users.messages.get` showed in the
+trash; samples `tests/fixtures/send_message/ok.json` and
+`tests/fixtures/trash_message/ok.json` for a trash, and
+`tests/fixtures/send_message/attached.json`, `tests/fixtures/search_messages/trashed_2.json`,
+`tests/fixtures/untrash_message/ok.json` and `tests/fixtures/trash_message/again.json` for a
+restore.
+
+### Removing `TRASH` with `messages.modify` takes a message out of the trash
+
+`discovery.json` says that `messages.modify` "Modifies the labels and the Classification Label
+values on the specified message." and of `removeLabelIds` "A list IDs of labels to remove from
+this message.", and nothing of `TRASH`. Gmail answered a `removeLabelIds` of `TRASH` alone, on
+a message in the trash, with HTTP 200 and the labels that `messages.untrash` had left the same
+message, `UNREAD` and `SENT`. The recording run then trashed the message once more, by a
+request that it did not record.
+
+So the line of `remove_label_ids` in `modify_message` says that `["TRASH"]` takes a message
+out of the trash, as `untrash_message` does.
+
+Probe: 2026-12-04, `gmail.users.messages.modify` with the body `{"removeLabelIds":["TRASH"]}`
+on the message that `gmail.users.messages.trash` had just trashed again; samples
+`tests/fixtures/modify_message/trash_label.json`, and
+`tests/fixtures/untrash_message/ok.json` for the labels of a restore.
 
 ## Drafts
 
