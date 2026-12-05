@@ -264,11 +264,15 @@ servers](https://developers.google.com/workspace/guides/quota-usage-tiers), adds
 that day an external agent that calls the REST API directly is held to the quotas of the
 Standard Tier, whichever tier its project chose. It grants the internal-use exception only to
 a project used by the users of one Google Workspace organization that share no API or MCP
-access directly with third-party services.
+access directly with third-party services, and it sets a second condition: "Enrolling
+requires Google Workspace super administrator privileges and a Cloud project that doesn't
+contain an OAuth client configured for an external audience."
 
 Neither page says whether a server that an operator runs on its own OAuth client, for its own
-mailboxes, is an external agent or an internal use. An operator reads both pages for its own
-case: the package's servers call the REST API, and nothing in the package changes on that day.
+mailboxes, is an external agent or an internal use; by that sentence, a project whose OAuth
+client is configured for an external audience cannot enroll in the exception either way. An
+operator reads both pages for its own case: the package's servers call the REST API, and
+nothing in the package changes on that day.
 
 ## Status
 
