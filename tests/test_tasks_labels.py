@@ -8,6 +8,7 @@ once more. A test that serves an answer that was not recorded says which and nam
 (conventions §10).
 """
 
+import importlib
 import json
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from xippios.core import InvalidRequestError, NotFoundError, Result
+from xippios.core import AsyncClient, InvalidRequestError, NotFoundError, Result
 from xippios.core.testing import (
     ReplayFixture,
     fixture_path,
@@ -361,6 +362,28 @@ def test_update_label_patches_only_what_is_given(
     assert_meta(
         result, "gmail.users.labels.patch", {"id": LABEL_ID, "name": f"{MARK} label renamed"}
     )
+
+
+def test_update_label_writes_through_core_s_patch_json(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The change goes through the client's public ``patch_json``, which decodes the answer,
+    and the wrapper holds no private reader of core (conventions §6)."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("update_label", "ok")
+    sent: list[tuple[str, Any]] = []
+    patch_json = AsyncClient.patch_json
+
+    async def spy(self: AsyncClient, path: str, **kwargs: Any) -> Any:
+        sent.append((path, kwargs.get("json")))
+        return await patch_json(self, path, **kwargs)
+
+    monkeypatch.setattr(AsyncClient, "patch_json", spy)
+    result = tasks_write.update_label(DEMO, LABEL_ID, name=f"{MARK} label renamed", confirm=True)
+    assert isinstance(result.data, Label)
+    assert sent == [(f"labels/{LABEL_ID}", {"name": f"{MARK} label renamed"})]
+    wrapper = importlib.import_module("xippios.google.mail.api.labels_patch")
+    assert not hasattr(wrapper, "decode_json"), "no private reader of core"
 
 
 def test_update_label_sends_a_visibility_under_upstream_s_name(
