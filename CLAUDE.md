@@ -18,7 +18,7 @@ this file.
 | Credentials | an OAuth 2.0 bearer renewed from a refresh token per account: the operator's Desktop-app client `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, the account list `GOOGLE_ACCOUNTS` and one `GOOGLE_<NAME>_REFRESH_TOKEN` per account (`demo` declared by `GOOGLE_DEMO_REFRESH_TOKEN` alone, never listed), from the environment, the registry `TENANTS` in `_client.py`, core's `Tenants`; `RefreshTokenAuth` (`_auth.py`), a subclass of core's `RenewingBearerAuth`, exchanges the refresh token at `POST https://oauth2.googleapis.com/token`, keeps the access token, its expiry and the granted scopes in memory and sends the access token as a bearer, renewing it within 60 s of its expiry and, for a read, once more on a 401; nothing is written to disk; a refresh token comes from `xippios-google-mail-auth` (`_consent.py`), for the scope set `read` (`gmail.readonly`) or `write` (`gmail.modify`); the nightly `live.yml` passes the client pair and demo's token as org secrets |
 | Rate limit | 60 requests per minute, burst 10, per account, enforced client-side in `_client.py` (`RATE_LIMIT`, one token bucket per account client: 10 requests at once, then one a second, so up to 70 in a minute from idle); set under the limit upstream documents (sdk-core ADR-0033), which counts quota units, not requests: 6,000 units per minute per user per project and 1,200,000 per minute per project, with the units per method on the quota page, `docs/upstream/pages/quota.md` (`getProfile` 1; `messages.get` 20, 60 with `format=full`, its default; `messages.send` 100; `threads.get` 40, 120 with `format=full`, its default and what `get_thread` sends). The sustained pace keeps the calls of 100 units or fewer within the per-user quota, 60 `messages.send` in a minute spending 6,000, and every other call but a full `threads.get` costs 60 units or fewer, so even 70 of them spend at most 4,200. The pace can pass the quota twice: the burst lets 70 `messages.send` through in a minute from idle, 7,000 units, and 51 full `threads.get` spend 6,120, the 60 of the sustained pace 7,200. The backstop for both is a `QuotaPolicy` per account (`account_config`, sdk-core ADR-0033, sdk-core ADR-0037) that reads upstream's 403 `rateLimitExceeded` and `userRateLimitExceeded` (Gmail documents no quota header and no `Retry-After`) and holds the account's requests back for 60 s, which `classify` maps to `RateLimitError` with `retry_after` 60 s, `dailyLimitExceeded` with 3,600 s |
 | Token endpoint | `https://oauth2.googleapis.com/token`, the one other host the package sends to: `RefreshTokenAuth` exchanges an account's refresh token there inside core's auth flow, below the client's limiter, so no `RateLimit` paces it. Its pace comes from the bearer: one exchange per account per access token, which lives `expires_in` seconds and is renewed 60 s before it lapses, one more on a read's 401, single-flight, each ahead of a Gmail request the limiter paced; the OAuth pages of the snapshot state no request rate for the endpoint |
-| Write tools | yes: `create_draft`, `delete_draft`, `send_message`, `modify_message` and `trash_message` in `tasks_write.py`, served by the write server's entry point `xippios-google-mail-mcp-write` (`mcp_write.py`, registered with `read_only=False`, so core keeps `--http` on loopback without `--allow-remote`), never by the read server or the HTTP router; each takes `account` first and `confirm: bool = False` last, and without `confirm=True` sends nothing to the write endpoint and returns a preview; a confirmed write is sent once; they need the account's `write` grant (`gmail.modify`) |
+| Write tools | yes, eleven in `tasks_write.py`: the drafts' `create_draft`, `update_draft`, `send_draft` and `delete_draft`, the messages' `send_message`, `modify_message`, `trash_message` and `untrash_message`, and the labels' `create_label`, `update_label` and `delete_label`, served by the write server's entry point `xippios-google-mail-mcp-write` (`mcp_write.py`, registered with `read_only=False`, so core keeps `--http` on loopback without `--allow-remote`), never by the read server or the HTTP router; each takes `account` first and `confirm: bool = False` last, and without `confirm=True` sends nothing to the write endpoint and returns a preview, which reads what it shows (sdk-core ADR-0050); a confirmed write is sent once; they need the account's `write` grant (`gmail.modify`) |
 | Tenants | every task but the tenant list takes `account`, one of the accounts `GOOGLE_ACCOUNTS` lists, each with a client, a refresh token `GOOGLE_<NAME>_REFRESH_TOKEN` and a token bucket of its own, `client_for(account)` in `_client.py` (core's `Tenants`); `list_accounts` (`google_mail_list_accounts`) names them; the reserved `demo`, declared by `GOOGLE_DEMO_REFRESH_TOKEN` alone, is the one fixtures and live tests use; `--account <name>` binds a server to one and stops at startup unless that account is declared with its refresh token (`check_account`; conventions §7, §8; sdk-core ADR-0036) |
 
 The snapshot listed in `docs/upstream/FETCHED.md` is the reference for names, parameters and
@@ -104,12 +104,13 @@ runs the recorder's own step: it redacts the token fields by key, makes every ad
 `apps.googleusercontent.com`) and returns each value that it replaced, and core refuses the
 file where one still stands (decisions 1 and 2). A message or thread answer is read as JSON
 first (`MessageScrub`; sdk-core ADR-0025), so that the decoded view replays from it:
-every part's headers cut to From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To,
-References, Content-Type and MIME-Version, so `Received`, `ARC-*`, `DKIM-Signature` and
-`X-Google-*` go; each id of a Message-ID, In-Reply-To or References value numbered
-`<n@example.com>` within the fixture; in From, To, Cc, Bcc, Reply-To and Sender, on every
-part, each `Name <addr>` or `"Name" <addr>` made `User <user@example.com>`, a bare address
-`user@example.com`, since a display name identifies its person as the address does; every
+every part's headers cut to the decoded view's thirteen, Content-Type and MIME-Version, so
+`Received`, `ARC-*`, `DKIM-Signature` and `X-Google-*` go; each id of a Message-ID,
+In-Reply-To or References value numbered `<n@example.com>` within the fixture; in From, To,
+Cc, Bcc, Reply-To and Sender, on every part, each `Name <addr>` or `"Name" <addr>` made
+`User <user@example.com>`, a bare address `user@example.com`, since a display name
+identifies its person as the address does; each link of a List-Unsubscribe value
+`<REDACTED>`, wherever the message repeats it, since it names the subscriber; every
 `body.data` decoded, its addresses scrubbed and encoded again, `size` as served;
 `attachmentId` to `att-<n>` in the body and the path; a profile-picture URL
 (`lh3.googleusercontent.com/a/...`, shown beside the account a security notice names) to
@@ -117,7 +118,9 @@ part, each `Name <addr>` or `"Name" <addr>` made `User <user@example.com>`, a ba
 message, is dropped from an answer, and a write's request keeps it as `REDACTED`, since a
 recorder redacts a field of a request and drops none (decision 7). A task's name, read or
 write, records through the task, each Gmail exchange under the task's name (`ok.json`, then
-`ok_2.json`, ...), which is this recorder's own (decision 9). Grep every fixture, its decoded
+`ok_2.json`, ...), which is this recorder's own (decision 9): a read's 400 or 404 among them,
+a preview's reads, and a file to attach by its path. It prints a `sent:` line for each
+request, with its status, its quota units and the id a write named. Grep every fixture, its decoded
 `body.data` included, for those shapes and for addresses before committing it. detect-secrets
 reads a `body.data` as a Base64 High Entropy String: a fixture that carries one needs an
 audited `.secrets.baseline` entry.
@@ -136,57 +139,91 @@ by hand.
 `_decode.decode_message`: decoding the MIME tree is parsing a value, conventions §3's one
 permitted override, and the view picks the parts by MIME role; the faithful tree stays on
 the wrapper's `Message.payload`. `headers` keeps the top-level part's From, To, Cc, Bcc,
-Date, Subject, Message-ID, In-Reply-To and References, compared without regard to case,
-in upstream's order, name and value as given; `text` is the first `text/plain` part that
+Date, Subject, Message-ID, In-Reply-To, References, Reply-To, Sender, List-Id and
+List-Unsubscribe (`_decode.HEADERS`), compared without regard to case, in upstream's order,
+name and value as given; `text` is the first `text/plain` part that
 is no attachment, `html` the first `text/html` one, on request only (`include_html`);
 a body is base64url decoded and read in its `Content-Type` charset, else UTF-8, with
 U+FFFD for what that cannot read. A part with a `filename` or a `body.attachmentId` is an
 attachment: `attachments` lists its `part_id`, `filename`, `mime_type`, `size` and
-`attachment_id`, never its content, and the walk does not descend into it. Over the result cap a
+`attachment_id`, never its content, and the walk does not descend into it; `get_attachment`
+reads one by that id (`messages.attachments.get`), a text file as text, a PDF as the text that
+pypdf extracts and anything else as Gmail's base64 (`_decode.decode_attachment`, ADR-0001 as
+amended). `get_draft` returns a draft's message as the same view, text only. Over the result cap a
 message, no list, comes back as the result's first 64 KB and a note of the tool's own
 (`MCP_CAPS["get_message"]`): its text or html is cut, `include_html=False` gives the text
 alone, and no `start` resumes it (sdk-core ADR-0025, sdk-core ADR-0038). `get_thread`
 returns the views of a thread's messages, text only, from `start`, at most `limit`, and
 records `start` in `meta.request`, so core's cut note ends `; resume with start=<start +
-shown>` (conventions §8). `search_messages` shows at most 23 messages (`SEARCH_MAX_RESULTS`,
-in the task for every caller, sdk-core ADR-0001): one list request, 5 quota units, and one
-`format=metadata` request per message, 20 units each, so at most 24 requests (conventions §8)
-and 465 units. Its `meta.retrieved_at` is the time of the oldest of them (conventions §4). No
+shown>` (conventions §8); a `start` past the thread's last message is refused after the read,
+naming how many it holds. `search_messages` answers one page, a `SearchPage` with
+`next_page_token`, which `page_token` takes, of at most 23 messages (`SEARCH_MAX_RESULTS`, in
+the task for every caller, sdk-core ADR-0001): one list request, 5 quota units, and one
+`format=metadata` request per message (`tasks._read_row`), 20 units each, so at most 24
+requests (conventions §8) and 465 units. A page returns whole up to 160 KiB, and a longer one
+is cut by its rows with a note to ask for fewer, since the token follows the page's last row
+(`MCP_CAPS["search_messages"]`). Its `meta.retrieved_at` is the time of the oldest of them
+(conventions §4). No
 task reports `meta.total`: Gmail's `resultSizeEstimate` is an estimate, kept as a data field
 of `list_messages` (sdk-core ADR-0034).
 
 ### The write tools and the write safety rule
 
-The five write tasks (`tasks_write.py`) take `account` first and `confirm: bool = False`
+The eleven write tasks (`tasks_write.py`) take `account` first and `confirm: bool = False`
 last; without `confirm=True` (from Python anything else) a task sends nothing to the
-write endpoint and returns a preview: a `ComposePreview` (the message's To, Cc, Bcc,
-Subject, In-Reply-To and References as rendered, the body's first 10 lines and its line
-count, the `threadId`) or an `ActionPreview` (the id, the labels). A preview's `reads` names
-the operations that it read: a reply's `gmail.users.messages.get`, the original's metadata
-(20 units), and none for every other. Confirmed, a task returns upstream's answer:
-the `Draft`, the `Message` (ids and labels), or `DraftDeleted` for `drafts.delete`,
-which answers no body. A confirmed write is sent once, after a 429, a 5xx and a 401 too
+write endpoint and returns a preview, which reads what it shows as the read task that shows
+it does, so an unknown id is refused there by Gmail's answer (sdk-core ADR-0050, decision 2).
+A `ComposePreview` holds the sender, `from_`, read as `get_profile` reads it (`users.getProfile`,
+1 unit; `send_draft`'s none), the message's To, Cc, Bcc, Subject, In-Reply-To and References
+as rendered, the body's first 10 lines and its line count, whether it has a plain text and an
+HTML part, each attachment's name, type and size, and the `threadId`; `update_draft` and
+`send_draft` read the draft first (`drafts.get`, 60 units), `send_draft` showing it as Gmail
+stores it. An `ActionPreview` holds the id and, for `delete_draft`, the draft's headers, read
+the same way; for `modify_message`, `trash_message` and `untrash_message` the message as
+`search_messages` shows it (`tasks._read_row`, 20 units), and for a modify the labels, which
+it checks against the mailbox's (`labels.list`, 1 unit) and refuses one that no label has. A
+`LabelPreview` holds the fields a label call would send and, for `update_label` and
+`delete_label`, the label as `get_label` reads it (`labels.get`, 1 unit); `create_label`'s
+preview alone reads nothing. A preview's `reads` names the operations that it read, in order,
+a reply's original among them (`messages.get` with `format=metadata`, 20 units), and its
+`meta.retrieved_at` is the oldest of their answers. Confirmed, a task returns upstream's
+answer: the `Draft`, the `Message` (ids and labels), the `Label`, or `DraftDeleted` or
+`LabelDeleted` for a deletion, which Gmail answers with no body; no confirmed call reads but a
+reply's. A confirmed write is sent once, after a 429, a 5xx and a 401 too
 (sdk-core ADR-0011): `classify` says of a write's 401 that Gmail did nothing and that the call
 can be sent again, and the next one refreshes the token first. `_compose` builds the RFC 2822
 text with `EmailMessage` under `email.policy.SMTP` held to seven bits: no From, Date or
 Message-ID, Bcc kept in the text (`messages.send` reads the recipients from To, Cc and Bcc),
-`raw` base64url without padding. A reply sets `threadId`, In-Reply-To (the original's
+`raw` base64url without padding; an HTML part goes beside the text as an alternative and
+each attachment after them, 500 recipients in To, Cc and Bcc together at most
+(`MAX_RECIPIENTS`), a domain outside ASCII in its IDNA form by UTS #46 and IDNA 2008; a
+recipient, a subject, a file or an HTML part that cannot go out so is refused before any
+request. A reply sets `threadId`, In-Reply-To (the original's
 Message-ID), References (its References and Message-ID) and, for an empty subject,
-`Re: <original>`, the discovery document's rule for joining a thread, and its
-`meta.retrieved_at`, confirmed too, is the time of the original's read (conventions §4). `meta.request` holds the
-parameters and the `threadId`, never the `body` (sdk-core ADR-0017).
+`Re: <original>`, the discovery document's rule for joining a thread, each line break of the
+original's headers taken as a space (`Reply.of`), and its confirmed call's
+`meta.retrieved_at` is the time of the original's read (conventions §4).
+`meta.request` holds the parameters, each attachment's name and type and the `threadId`, never
+the `body`, the `html` or a file's `data` (sdk-core ADR-0017). A message taken out of the
+trash gets back no label that the trash took, `INBOX` among them
+(`docs/upstream/OBSERVED.md`).
 
 The write safety rule binds the recorder and the live tests: demo writes to itself only.
 Its own address comes from `users.getProfile` at runtime (1 unit), never from a file, a
 constant or a variable; a To, Cc or Bcc other than that address is refused before any
 write (`self_only` in the recorder, which takes no `to`, `cc` or `bcc` at all,
 `self_addressed` in the live tests); every message written carries `xippios-live` in its
-Subject, and the recorder modifies or trashes only a message whose Subject carries it. A
-live sequence sweeps marked leftovers first (`search_messages`, then
-`messages.trash`; drafts stay out, since no wrapper lists them by draft id), creates,
-reads back with `get_message`, then deletes the draft or trashes the message through the
-task, and in a `finally` through the wrapper. A write is irreversible even on the
-throwaway mailbox: nothing else is written.
+Subject, and the recorder modifies, trashes or untrashes only a message whose Subject carries
+it, and changes, sends or deletes only a draft whose Subject carries it, `send_draft` only one
+addressed to demo alone. Every label made or renamed carries `xippios-live` in its name, and
+the recorder changes or deletes only a label whose name carries it, so never a system label.
+A live sequence sweeps marked leftovers first: the marked messages that `search_messages`
+finds outside the trash are trashed, the marked drafts of one page of `list_drafts`, each
+read with `format=metadata` first, are deleted, and the user labels with the marker
+(`sweep_labels`) too. It then creates, reads back, and deletes the draft or the label or
+trashes the messages through the task, and in a `finally` through the wrapper; the message
+sequence takes the sent message out of the trash and trashes it again. A write is
+irreversible even on the throwaway mailbox: nothing else is written.
 
 ### Accounts, scopes and errors
 
