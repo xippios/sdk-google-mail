@@ -18,15 +18,15 @@ attribute chain of a record that holds personal data (a ``Result``, ``Profile``,
 ``Message``, ``DecodedMessage`` or preview, whose repr carries the address and the
 Message-IDs), and ``as_kind`` checks a record's type without printing it.
 
-The write tasks need demo's write grant (``gmail.modify``) and are tested in two
+The write tasks need demo's write grant (``gmail.modify``) and are tested in three
 sequences under the write safety rule (``CLAUDE.md``, Gmail specifics): demo writes to
 itself only, its own address read from ``users.getProfile`` at runtime (``own_address``),
 never written down; ``self_addressed`` refuses, before any write, a To, Cc or Bcc other
-than that address or a Subject without ``MARK``, ``xippios-live``. Each sequence sweeps
-first: the marked messages an earlier run left outside the trash are trashed, and the
-marked drafts it left are deleted (``sweep``). Then it writes, reads back, and deletes the
-draft or trashes the messages through the task, and in a ``finally`` through the wrapper
-should an assertion fail first. The draft sequence previews and creates one draft, reads
+than that address or a Subject without ``MARK``, ``xippios-live``. The draft and the message
+sequence sweep first: the marked messages an earlier run left outside the trash are trashed,
+and the marked drafts it left are deleted (``sweep``). Then each writes, reads back, and
+deletes the draft or trashes the messages through the task, and in a ``finally`` through the
+wrapper should an assertion fail first. The draft sequence previews and creates one draft, reads
 it back with ``get_draft``, finds it with ``list_drafts``, previews and confirms an update,
 and previews and confirms its deletion; the message sequence sends one message and reads it
 back with ``get_message``, previews and creates a reply draft to it, previews and sends that
@@ -77,7 +77,8 @@ from xippios.google.mail.models import (
 
 KEPT = {name.lower() for name in HEADERS}
 MARK = "xippios-live"
-"""The marker in the Subject of every message a live test writes, and the sweep's query."""
+"""The marker in the Subject of every message and the name of every label a live test writes,
+and what the sweeps look for."""
 BODY = "Written by the xippios-google-mail live tests, to this mailbox itself."
 CHANGED = "Changed by the xippios-google-mail live tests."
 HTML = "<p>Written by the <b>xippios-google-mail</b> live tests.</p>"
