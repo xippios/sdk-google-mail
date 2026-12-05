@@ -9,16 +9,17 @@ retrieved_at, request).
 ## Scope
 
 Gmail's discovery document (`docs/upstream/discovery.json`) gives each method an id, and the
-names here are what stands in it after `gmail.users.`. The package wraps 15 of the 79 methods:
-eight that read, `getProfile`, `labels.list`, `messages.list`, `messages.get`,
-`messages.attachments.get`, `threads.get`, `drafts.list` and `drafts.get`, and seven that
-write, `drafts.create`, `drafts.update`, `drafts.send`, `drafts.delete`, `messages.send`,
-`messages.modify` and `messages.trash`. The table under Status below gives the task of each.
+names here are what stands in it after `gmail.users.`. The package wraps 19 of the 79 methods:
+nine that read, `getProfile`, `labels.list`, `labels.get`, `messages.list`, `messages.get`,
+`messages.attachments.get`, `threads.get`, `drafts.list` and `drafts.get`, and ten that
+write, `drafts.create`, `drafts.update`, `drafts.send`, `drafts.delete`, `labels.create`,
+`labels.patch`, `labels.delete`, `messages.send`, `messages.modify` and `messages.trash`. The
+table under Status below gives the task of each.
 
 The package leaves out these methods:
 
-- of the labels, `labels.get`, `labels.create`, `labels.update`, `labels.patch` and
-  `labels.delete` (https://github.com/xippios/sdk-google-mail/issues/22);
+- of the labels, `labels.update`, a second way to the change that `update_label` makes, which
+  takes the label whole (https://github.com/xippios/sdk-google-mail/issues/22);
 - of the messages, `messages.untrash` (https://github.com/xippios/sdk-google-mail/issues/24),
   `messages.batchModify`, which relabels many in one call
   (https://github.com/xippios/sdk-google-mail/issues/47), and `messages.import` and
@@ -175,6 +176,8 @@ cap, which `google_mail_get_message` reads, and a `start` past the thread's last
 refused, naming how many the thread holds.
 `google_mail_get_message` returns a message over the cap as its first 64 KB with a note:
 `include_html=False` leaves the HTML out, and the rest is read in a mail client.
+`google_mail_get_label` reads one label with its message and thread counts and its colour,
+which `google_mail_list_labels` leaves out.
 `google_mail_get_attachment` reads one attachment that `google_mail_get_message` lists, by its
 `attachment_id`: a text file as text, a PDF as its pages' text and anything else as base64,
 `form` naming which, and over the cap its first 64 KB with a note.
@@ -210,19 +213,24 @@ a loopback `--host` over `--http` unless `--allow-remote` is passed:
 Its refresh tokens come from `xippios-google-mail-auth --scopes write`; a deployment that
 only reads keeps the default `read` grant, which cannot change a mailbox.
 
-Seven write tools store a draft (`google_mail_create_draft`), replace its message
+Ten write tools store a draft (`google_mail_create_draft`), replace its message
 (`google_mail_update_draft`), send it (`google_mail_send_draft`), delete it
 (`google_mail_delete_draft`), send a message (`google_mail_send_message`), change a
-message's labels (`google_mail_modify_message`) and move a message to the trash
-(`google_mail_trash_message`). Every one returns a preview and changes nothing unless it
-is called with `confirm=true`: a message's preview shows its To, Cc, Bcc, Subject,
-In-Reply-To and References and the body's first 10 lines, the others name the draft or
+message's labels (`google_mail_modify_message`), move a message to the trash
+(`google_mail_trash_message`), and make, change and delete a label
+(`google_mail_create_label`, `google_mail_update_label`, `google_mail_delete_label`). Every
+one returns a preview and changes nothing unless it is called with `confirm=true`: a
+message's preview shows its To, Cc, Bcc, Subject, In-Reply-To and References and the body's
+first 10 lines, a label's the fields that the call would send, the others name the draft or
 the message and the labels, and `reads` names what the preview read. The three tools that
 take a draft's `id` read the draft first, as `google_mail_get_draft` does, and refuse an id
 that names no draft before any write; the read server's `google_mail_list_drafts` lists the
-drafts' ids. Confirmed, a tool sends its write once and returns Gmail's answer: the draft,
-or the message with its labels; `google_mail_delete_draft`, which Gmail answers without a body,
-returns the package's acknowledgement, `{"performed": true, "id": "<the draft's id>"}`.
+drafts' ids. The tools that change and delete a label read it first, as `google_mail_get_label`
+does, show it in the preview and refuse an id that names no label, and
+`google_mail_update_label` changes only the fields that it is given. Confirmed, a tool sends its write once and returns Gmail's answer: the draft,
+or the message with its labels, or the label; `google_mail_delete_draft` and
+`google_mail_delete_label`, which Gmail answers without a body, return the package's
+acknowledgement, `{"performed": true, "id": "<the draft's or the label's id>"}`.
 A message is plain text in UTF-8, with an HTML version beside it in `html` and files in
 `attachments`, each a `filename`, a `mime_type` and its `data` in base64, which the preview
 names with its type and size; the preview of `google_mail_send_draft` names a stored draft's
@@ -247,6 +255,7 @@ exactly tasks.__all__ and tasks_write.__all__. -->
 | none: the declared accounts | `list_accounts` | `google_mail_list_accounts` | available; names only, no request |
 | `GET gmail/v1/users/{userId}/profile` (`users.getProfile`) | `get_profile(account)` | `google_mail_get_profile` | available; `userId` `me`, the account's own |
 | `GET gmail/v1/users/{userId}/labels` (`users.labels.list`) | `list_labels(account)` | `google_mail_list_labels` | available; the label ids `label_ids` takes |
+| `GET gmail/v1/users/{userId}/labels/{id}` (`users.labels.get`) | `get_label(account, id)` | `google_mail_get_label` | available; one label with its message and thread counts and its colour |
 | `GET gmail/v1/users/{userId}/messages` (`users.messages.list`) | `list_messages(account, *, q=None, label_ids=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_messages` | available; ids only, one page; `q` in Gmail's search syntax, verbatim; `result_size_estimate` upstream's estimate, `meta.total` `None` |
 | `users.messages.list`, then `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=metadata`) per id | `search_messages(account, q, *, label_ids=None, max_results=20, page_token=None, include_spam_trash=False)` | `google_mail_search_messages` | available; one page: From, To, Cc, Subject, Date, labels, time, size and snippet per message, and `next_page_token`; `max_results` from 1 to 23 (5 quota units for the list, 20 a message) |
 | `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=full`) | `get_message(account, id, *, include_html=False)` | `google_mail_get_message` | available; the decoded view: thirteen headers, the plain text, the HTML on request, the attachments' metadata (no content) |
@@ -261,6 +270,9 @@ exactly tasks.__all__ and tasks_write.__all__. -->
 | `POST gmail/v1/users/{userId}/messages/send` (`users.messages.send`) | `send_message(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_send_message` (write server) | available; a preview unless `confirm=True`; plain text in UTF-8, an HTML part and attachments on request, 500 recipients at most, From set by Gmail |
 | `POST gmail/v1/users/{userId}/messages/{id}/modify` (`users.messages.modify`) | `modify_message(account, id, *, add_label_ids=None, remove_label_ids=None, confirm=False)` | `google_mail_modify_message` (write server) | available; a preview unless `confirm=True`; label ids only, 100 each at most |
 | `POST gmail/v1/users/{userId}/messages/{id}/trash` (`users.messages.trash`) | `trash_message(account, id, *, confirm=False)` | `google_mail_trash_message` (write server) | available; a preview unless `confirm=True` |
+| `POST gmail/v1/users/{userId}/labels` (`users.labels.create`) | `create_label(account, *, name, message_list_visibility=None, label_list_visibility=None, color=None, confirm=False)` | `google_mail_create_label` (write server) | available; a preview unless `confirm=True`, which reads nothing |
+| `PATCH gmail/v1/users/{userId}/labels/{id}` (`users.labels.patch`) | `update_label(account, id, *, name=None, message_list_visibility=None, label_list_visibility=None, color=None, confirm=False)` | `google_mail_update_label` (write server) | available; only the fields given change; without `confirm=True` a preview that reads the label (`users.labels.get`) and refuses an unknown id |
+| `DELETE gmail/v1/users/{userId}/labels/{id}` (`users.labels.delete`) | `delete_label(account, id, *, confirm=False)` | `google_mail_delete_label` (write server) | available; without `confirm=True` a preview that reads the label (`users.labels.get`) and refuses an unknown id; deleted permanently and removed from every message |
 
 ## Upstream terms and attribution
 

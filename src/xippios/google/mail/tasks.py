@@ -26,7 +26,8 @@ stays on the wrapper's ``Message``, ``get_draft`` a ``DecodedDraft``, the draft'
 that view of its message, ``search_messages`` a ``SearchPage`` of one ``SearchRow`` per
 message, and ``get_attachment`` an ``AttachmentContent``, one attachment's content as
 ``_decode.decode_attachment`` reads it (this package's ADR-0001, decision 3, as amended).
-``list_drafts`` and ``list_messages`` return upstream's page as it comes.
+``list_drafts`` and ``list_messages`` return upstream's page as it comes, ``list_labels``
+upstream's labels and ``get_label`` upstream's label with its counts.
 """
 
 from collections.abc import Mapping
@@ -41,6 +42,7 @@ from xippios.google.mail._decode import decode_attachment, decode_message, heade
 from xippios.google.mail.api.drafts_get import ENDPOINT as DRAFTS_GET
 from xippios.google.mail.api.drafts_list import ENDPOINT as DRAFTS_LIST
 from xippios.google.mail.api.get_profile import ENDPOINT as GET_PROFILE
+from xippios.google.mail.api.labels_get import ENDPOINT as LABELS_GET
 from xippios.google.mail.api.labels_list import ENDPOINT as LABELS_LIST
 from xippios.google.mail.api.messages_attachments_get import ENDPOINT as ATTACHMENTS_GET
 from xippios.google.mail.api.messages_get import ENDPOINT as MESSAGES_GET
@@ -61,6 +63,7 @@ from xippios.google.mail.models import (
 __all__ = [
     "get_attachment",
     "get_draft",
+    "get_label",
     "get_message",
     "get_profile",
     "get_thread",
@@ -188,7 +191,8 @@ MESSAGE_ID = "a message's id, e.g. '19a0b0c0d0e0f001'"
 THREAD_ID = "a thread's id, e.g. '19a0b0c0d0e0f001'"
 DRAFT_ID = "a draft's id, e.g. 'r-1234567890123456789'"
 ATTACHMENT_ID = "an attachment's id, the attachment_id that google_mail_get_message lists"
-"""What a refusal says of an ``id`` that names no message, thread, draft or attachment
+LABEL_ID = "a label's id, e.g. 'Label_1' or 'INBOX'"
+"""What a refusal says of an ``id`` that names no message, thread, draft, attachment or label
 (``_check_id``)."""
 
 
@@ -258,6 +262,43 @@ async def list_labels_async(account: str) -> Result[list[Label]]:
 
 
 list_labels = sync(list_labels_async)
+
+
+async def _read_label(account: str, id: str) -> tuple[Label, datetime]:
+    """The label ``id`` of ``account`` as ``get_label`` shows it, and when it was read.
+
+    One ``labels.get``, 1 quota unit, which the previews of ``update_label`` and
+    ``delete_label`` send too, so a label that does not exist is refused there as here, by
+    Gmail's answer (sdk-core ADR-0050, decision 2).
+    """
+    answer = await api.labels_get(client_for(account), id)
+    return answer.payload, answer.retrieved_at
+
+
+async def get_label_async(account: str, id: str) -> Result[Label]:
+    """Read one label of an account: its name, its message and thread counts, its colour.
+
+    ``messages_total`` and ``messages_unread`` count the messages that carry the label,
+    ``threads_total`` and ``threads_unread`` its conversations; ``color`` is a user label's
+    text and background colour, ``None`` where it has none; ``type`` is ``system`` or
+    ``user``. ``google_mail_list_labels`` lists every label without its counts. One call, one
+    quota unit.
+
+    Args:
+        account: A declared account's name, e.g. ``demo`` or ``work``;
+            ``google_mail_list_accounts`` lists them.
+        id: The label's ``id``, e.g. ``"Label_1"``, or a system label's, e.g. ``"INBOX"``
+            or ``"UNREAD"``, as ``google_mail_list_labels`` lists them; not its name.
+
+    Raises:
+        InvalidRequestError: ``id`` is empty, ``.`` or ``..``, before any request.
+    """
+    _check_id("id", id, LABEL_ID)
+    label, read_at = await _read_label(account, id)
+    return Result(data=label, meta=_meta(account, LABELS_GET, {"id": id}, retrieved_at=read_at))
+
+
+get_label = sync(get_label_async)
 
 
 async def list_messages_async(

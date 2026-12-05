@@ -1,4 +1,4 @@
-"""Write tasks for Gmail: drafts stored, changed, sent and deleted, messages sent and changed.
+"""Write tasks for Gmail: drafts and labels written and deleted, messages sent and changed.
 
 Served only by ``xippios-google-mail-mcp-write``, never by the read server and never on
 the HTTP router (conventions §8; sdk-core ADR-0026: read and write never mix). ``__all__`` lists
@@ -19,33 +19,42 @@ and ``0`` into ``False``, and refuses anything else.
   of the stored draft, as Gmail gives it, so a draft of HTML alone shows no line and says
   that it has no plain text; for ``delete_draft``, ``modify_message`` and
   ``trash_message`` an ``ActionPreview``, the id, for a draft its message's headers and,
-  for a modify, the labels. Each says in ``action`` what the confirmed call does, and names
-  in ``reads`` the operations it read (sdk-core ADR-0050). The previews of the three tasks
-  that take a draft's ``id`` read the draft first, as ``tasks.get_draft`` does
-  (``drafts.get``, ``format=full``, 60 quota units), so a draft that does not exist is
-  refused there by Gmail's answer, before any write; the confirmed call does not read it.
+  for a modify, the labels; for ``create_label``, ``update_label`` and ``delete_label`` a
+  ``LabelPreview``, the fields the call would send and, for a change or a deletion, the label
+  as it stands. Each says in ``action`` what the confirmed call does, and names in ``reads``
+  the operations it read (sdk-core ADR-0050). The previews of the three tasks that take a
+  draft's ``id`` read the draft first, as ``tasks.get_draft`` does (``drafts.get``,
+  ``format=full``, 60 quota units), so a draft that does not exist is refused there by
+  Gmail's answer, before any write; the confirmed call does not read it. The previews of
+  ``update_label`` and ``delete_label`` read the label the same way, as ``tasks.get_label``
+  does (``labels.get``, 1 quota unit).
   A reply's headers are the original's, so its preview reads the original once
   (``messages.get``, ``format=metadata`` with Message-ID, References and Subject, 20 quota
   units), and the confirmed call reads it again. The previews of ``create_draft``,
-  ``send_message``, ``modify_message`` and ``trash_message`` read nothing else.
+  ``send_message``, ``modify_message``, ``trash_message`` and ``create_label`` read nothing
+  else.
 - **Confirmed.** With ``confirm=True`` a task sends the write and returns upstream's
-  answer: the ``Draft`` stored or changed, the ``Message`` sent, modified or trashed, as
-  Gmail answers them (ids and labels), and for a draft's deletion, which upstream answers
-  without a body, ``DraftDeleted``.
+  answer: the ``Draft`` stored or changed, the ``Message`` sent, modified or trashed, the
+  ``Label`` made or changed, as Gmail answers them, and for a draft's or a label's deletion,
+  which upstream answers without a body, ``DraftDeleted`` or ``LabelDeleted``.
 - **Before any request** every argument is checked (``_compose.addresses``,
   ``check_recipients``, ``check_subject``, ``check_html``, ``check_attachments``, ``_check_id``,
-  ``_labels``) and the account looked up: an undeclared account, a recipient that is not one
-  address, more than 500 recipients in To, Cc and Bcc together, a header value with a line
-  break, an attachment that is no file in base64 or an empty modify is an
-  ``InvalidRequestError`` and nothing is sent, not even the token request. A recipient's
-  domain outside ASCII goes out in its IDNA form.
+  ``_labels``, ``_label_fields``) and the account looked up: an undeclared account, a
+  recipient that is not one address, more than 500 recipients in To, Cc and Bcc together, a
+  header value with a line break, an attachment that is no file in base64, an empty modify,
+  a blank label name, a visibility outside upstream's values, a colour without both of its
+  hex strings or a label change that names no field is an ``InvalidRequestError`` and
+  nothing is sent, not even the token request. A recipient's domain outside ASCII goes out in
+  its IDNA form.
 
 ``meta.endpoint`` is the write operation's id in the discovery document
 (``gmail.users.messages.send``), for the preview as for the confirmed call, and
 ``meta.tenant`` the account. ``meta.request`` is ``account`` and the parameters: a draft's
 ``id``, ``to``, ``cc``, ``bcc``, ``subject``, ``in_reply_to_message_id`` and each
 attachment's ``filename`` and ``mime_type`` under the task's names and the ``threadId``
-sent, for a modify ``id``, ``addLabelIds`` and ``removeLabelIds`` under upstream's; never
+sent, for a modify ``id``, ``addLabelIds`` and ``removeLabelIds`` under upstream's, for a
+label its ``id`` and the fields sent, ``name``, ``messageListVisibility``,
+``labelListVisibility`` and ``color``, under upstream's; never
 the message's ``body``, its ``html`` or an attachment's ``data``, which go to upstream
 inside ``raw`` and nowhere else (sdk-core ADR-0017; conventions §4). ``meta.retrieved_at``
 is the time of the oldest answer that the call read: of a preview that read a draft the
@@ -55,8 +64,11 @@ none. ``published_at`` and ``vintage`` stay empty.
 
 Quota units (``docs/upstream/pages/quota.md``): ``create_draft`` 10, ``update_draft`` 15,
 ``send_draft`` 100, ``send_message`` 100, ``delete_draft`` 10, ``modify_message`` 5,
-``trash_message`` 20; a reply 20 more for the original's read, and its preview 20; the
-preview of ``update_draft``, ``send_draft`` and ``delete_draft`` 60 for the draft's read.
+``trash_message`` 20, ``create_label`` 5, ``delete_label`` 5 and ``update_label`` 5, those of
+``labels.update``, since the page names none for ``labels.patch``; a reply 20 more for the
+original's read, and its preview 20; the preview of ``update_draft``, ``send_draft`` and
+``delete_draft`` 60 for the draft's read, that of ``update_label`` and ``delete_label`` 1 for
+the label's.
 """
 
 from collections.abc import Sequence
@@ -64,8 +76,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from email.headerregistry import Address
 from email.message import EmailMessage
+from enum import StrEnum
 from typing import Any
 
+from pydantic import ValidationError
 from xippios.core import Result, sync
 
 from xippios.google.mail import api
@@ -90,6 +104,10 @@ from xippios.google.mail.api.drafts_delete import ENDPOINT as DRAFTS_DELETE
 from xippios.google.mail.api.drafts_get import ENDPOINT as DRAFTS_GET
 from xippios.google.mail.api.drafts_send import ENDPOINT as DRAFTS_SEND
 from xippios.google.mail.api.drafts_update import ENDPOINT as DRAFTS_UPDATE
+from xippios.google.mail.api.labels_create import ENDPOINT as LABELS_CREATE
+from xippios.google.mail.api.labels_delete import ENDPOINT as LABELS_DELETE
+from xippios.google.mail.api.labels_get import ENDPOINT as LABELS_GET
+from xippios.google.mail.api.labels_patch import ENDPOINT as LABELS_PATCH
 from xippios.google.mail.api.messages_get import ENDPOINT as MESSAGES_GET
 from xippios.google.mail.api.messages_modify import ENDPOINT as MESSAGES_MODIFY
 from xippios.google.mail.api.messages_send import ENDPOINT as MESSAGES_SEND
@@ -100,19 +118,37 @@ from xippios.google.mail.models import (
     ComposePreview,
     Draft,
     DraftDeleted,
+    Label,
+    LabelColor,
+    LabelDeleted,
+    LabelFields,
+    LabelListVisibility,
+    LabelPreview,
     Message,
+    MessageListVisibility,
     OutgoingAttachment,
 )
-from xippios.google.mail.tasks import DRAFT_ID, MESSAGE_ID, _check_id, _meta, _read_draft
+from xippios.google.mail.tasks import (
+    DRAFT_ID,
+    LABEL_ID,
+    MESSAGE_ID,
+    _check_id,
+    _meta,
+    _read_draft,
+    _read_label,
+)
 
 __all__ = [
     "create_draft",
+    "create_label",
     "delete_draft",
+    "delete_label",
     "modify_message",
     "send_draft",
     "send_message",
     "trash_message",
     "update_draft",
+    "update_label",
 ]
 
 MCP_INSTRUCTIONS = (
@@ -142,6 +178,10 @@ DeleteOutcome = ActionPreview | DraftDeleted
 """``delete_draft``'s data: the preview (``performed`` false) or the acknowledgement."""
 ChangeOutcome = ActionPreview | Message
 """``modify_message``'s and ``trash_message``'s data: the preview or the message changed."""
+LabelOutcome = LabelPreview | Label
+"""``create_label``'s and ``update_label``'s data: the preview or the label made or changed."""
+LabelDeleteOutcome = LabelPreview | LabelDeleted
+"""``delete_label``'s data: the preview (``performed`` false) or the acknowledgement."""
 
 
 def _labels(name: str, values: object) -> list[str]:
@@ -743,3 +783,228 @@ async def trash_message_async(
 
 
 trash_message = sync(trash_message_async)
+
+
+def _label_fields(
+    name: object, message_list_visibility: object, label_list_visibility: object, color: object
+) -> LabelFields:
+    """A label's fields that a call gives, checked in this order before any request.
+
+    ``None`` is a field not given. A visibility is one of upstream's values, and a colour holds
+    both of its hex strings, which the discovery document's ``LabelColor`` requires "in order
+    to set the color of a label"; which hex strings Gmail's palette takes is Gmail's to answer.
+    """
+    if name is not None and (not isinstance(name, str) or not name.strip()):
+        raise refused(f"name is the label's display name, e.g. 'Invoices', not {name!r}")
+    visibilities: dict[str, str] = {}
+    kinds: tuple[tuple[str, object, type[StrEnum]], ...] = (
+        ("message_list_visibility", message_list_visibility, MessageListVisibility),
+        ("label_list_visibility", label_list_visibility, LabelListVisibility),
+    )
+    for key, value, kind in kinds:
+        allowed = [member.value for member in kind]
+        if value is None:
+            continue
+        if not isinstance(value, str) or value not in allowed:
+            raise refused(f"{key} is one of {', '.join(allowed)}, not {value!r}")
+        visibilities[key] = value
+    colors: LabelColor | None = None
+    if color is not None:
+        example = "e.g. {'textColor': '#ffffff', 'backgroundColor': '#16a766'}"
+        try:
+            colors = LabelColor.model_validate(color)
+        except ValidationError:
+            colors = None
+        if colors is None or colors.text_color is None or colors.background_color is None:
+            raise refused(f"color takes both textColor and backgroundColor, {example}")
+    return LabelFields.model_validate({"name": name, **visibilities, "color": colors})
+
+
+def _label_body(fields: LabelFields) -> dict[str, Any]:
+    """What a call sends of ``fields``: each field given, under upstream's names."""
+    return {key: value for key, value in fields.dump_upstream().items() if value is not None}
+
+
+def _named(label: Label, id: str) -> str:
+    """``the label "<name>" (<id>)``, how an action names the label that the preview read."""
+    return f'the label "{label.name}" ({id})'
+
+
+async def create_label_async(
+    account: str,
+    *,
+    name: str,
+    message_list_visibility: MessageListVisibility | None = None,
+    label_list_visibility: LabelListVisibility | None = None,
+    color: LabelColor | None = None,
+    confirm: bool = False,
+) -> Result[LabelOutcome]:
+    """Make a new label in an account's mailbox, for ``google_mail_modify_message`` to apply.
+
+    Gmail gives the label its ``id``, e.g. ``Label_12``, which the answer carries and
+    ``add_label_ids`` of ``google_mail_modify_message`` takes. Without ``confirm=true``
+    nothing is made: the answer is a preview (``performed`` false) of the fields the call
+    would send; call again with ``confirm=true``. 5 quota units. The preview sends no
+    request, and its ``reads`` is empty. If the confirmed call fails,
+    ``google_mail_list_labels`` on the read server, by the label's ``name``, shows whether it
+    was applied.
+
+    Args:
+        account: A declared account's name, e.g. ``demo`` or ``work``;
+            ``google_mail_list_accounts`` on the read server lists them.
+        name: The label's display name, e.g. ``"Invoices"``.
+        message_list_visibility: Whether Gmail's web interface shows the label in its list of
+            messages: ``show`` or ``hide``; omitted, it is not sent.
+        label_list_visibility: Whether Gmail's web interface shows the label in its list of
+            labels: ``labelShow``, ``labelShowIfUnread`` or ``labelHide``; omitted, it is not
+            sent.
+        color: The label's colours, both hex strings from Gmail's palette, e.g.
+            ``{"textColor": "#ffffff", "backgroundColor": "#16a766"}``; omitted, none.
+        confirm: ``true`` makes the label; ``false`` (the default) only previews it.
+    """
+    if name is None:
+        raise refused("name is the label's display name, e.g. 'Invoices', not None")
+    fields = _label_fields(name, message_list_visibility, label_list_visibility, color)
+    body = _label_body(fields)
+    client = client_for(account)
+    if confirm is not True:
+        preview = LabelPreview(
+            endpoint=LABELS_CREATE,
+            action=f'make the label "{name}" in the mailbox of account {account}',
+            reads=[],
+            id=None,
+            label=None,
+            fields=fields,
+        )
+        return Result[LabelOutcome](
+            data=preview, meta=_meta(account, LABELS_CREATE, body, retrieved_at=None)
+        )
+    made = await api.labels_create(client, label=body)
+    return Result[LabelOutcome](
+        data=made, meta=_meta(account, LABELS_CREATE, body, retrieved_at=None)
+    )
+
+
+create_label = sync(create_label_async)
+
+
+async def update_label_async(
+    account: str,
+    id: str,
+    *,
+    name: str | None = None,
+    message_list_visibility: MessageListVisibility | None = None,
+    label_list_visibility: LabelListVisibility | None = None,
+    color: LabelColor | None = None,
+    confirm: bool = False,
+) -> Result[LabelOutcome]:
+    """Change a label of an account's mailbox: its name, where it is shown or its colours.
+
+    Only what is given changes; the label keeps its ``id``, its other fields and the messages
+    that carry it (``labels.patch``). A system label, such as ``INBOX``, cannot be changed.
+    Without ``confirm=true`` nothing changes: the answer is a preview (``performed`` false)
+    with the label as it stands and the fields the call would send; call again with
+    ``confirm=true``. 5 quota units, those of ``labels.update``, the same change, since the
+    quota page names none for ``labels.patch``. The preview reads the label first, as
+    ``google_mail_get_label`` does, 1 unit, and refuses an id that names no label: it sends 1
+    request in 4 attempts, retries counted, and the confirmed call 1; the preview's ``reads``
+    names that read. If the confirmed call fails, ``google_mail_get_label`` on the read
+    server, by the label's ``id``, shows whether it was applied.
+
+    Args:
+        account: A declared account's name, e.g. ``demo`` or ``work``;
+            ``google_mail_list_accounts`` on the read server lists them.
+        id: The label's ``id``, e.g. ``"Label_1"``, as ``google_mail_list_labels`` on the
+            read server lists it; not its name.
+        name: The label's new display name, e.g. ``"Invoices paid"``; omitted, it stays.
+        message_list_visibility: ``show`` or ``hide``, whether Gmail's web interface shows
+            the label in its list of messages; omitted, it stays.
+        label_list_visibility: ``labelShow``, ``labelShowIfUnread`` or ``labelHide``,
+            whether it shows the label in its list of labels; omitted, it stays.
+        color: The label's new colours, both hex strings from Gmail's palette, e.g.
+            ``{"textColor": "#ffffff", "backgroundColor": "#16a766"}``; omitted, they stay.
+        confirm: ``true`` changes the label; ``false`` (the default) only previews it.
+    """
+    _check_id("id", id, LABEL_ID)
+    fields = _label_fields(name, message_list_visibility, label_list_visibility, color)
+    body = _label_body(fields)
+    if not body:
+        raise refused(
+            "name, message_list_visibility, label_list_visibility and color are all omitted; "
+            "name one change at least, e.g. name='Invoices paid'"
+        )
+    client = client_for(account)
+    sent = {"id": id, **body}
+    if confirm is not True:
+        label, read_at = await _read_label(account, id)
+        preview = LabelPreview(
+            endpoint=LABELS_PATCH,
+            action=(
+                f"change {', '.join(body)} of {_named(label, id)} of account {account}; "
+                "the label keeps every other field"
+            ),
+            reads=[LABELS_GET],
+            id=id,
+            label=label,
+            fields=fields,
+        )
+        return Result[LabelOutcome](
+            data=preview, meta=_meta(account, LABELS_PATCH, sent, retrieved_at=read_at)
+        )
+    changed = await api.labels_patch(client, id, label=body)
+    return Result[LabelOutcome](
+        data=changed, meta=_meta(account, LABELS_PATCH, sent, retrieved_at=None)
+    )
+
+
+update_label = sync(update_label_async)
+
+
+async def delete_label_async(
+    account: str, id: str, *, confirm: bool = False
+) -> Result[LabelDeleteOutcome]:
+    """Delete a label of an account's mailbox immediately and permanently.
+
+    Gmail removes the label from every message and thread that carries it
+    (``labels.delete``). A system label, such as ``INBOX``, cannot be deleted. Without
+    ``confirm=true`` nothing is deleted: the answer is a preview (``performed`` false) with
+    the label as it stands, its name and how many messages carry it; call again with
+    ``confirm=true``. 5 quota units. The preview reads the label first, as
+    ``google_mail_get_label`` does, 1 unit, and refuses an id that names no label: it sends 1
+    request in 4 attempts, retries counted, and the confirmed call 1; the preview's ``reads``
+    names that read. If the confirmed call fails, ``google_mail_get_label`` on the read
+    server, by the label's ``id``, shows whether it was applied.
+
+    Args:
+        account: A declared account's name, e.g. ``demo`` or ``work``;
+            ``google_mail_list_accounts`` on the read server lists them.
+        id: The label's ``id``, e.g. ``"Label_1"``, as ``google_mail_list_labels`` on the
+            read server lists it; not its name.
+        confirm: ``true`` deletes the label; ``false`` (the default) only previews it.
+    """
+    _check_id("id", id, LABEL_ID)
+    client = client_for(account)
+    sent = {"id": id}
+    if confirm is not True:
+        label, read_at = await _read_label(account, id)
+        preview = LabelPreview(
+            endpoint=LABELS_DELETE,
+            action=(
+                f"delete {_named(label, id)} of account {account} immediately and permanently, "
+                "and remove it from every message and thread that carries it"
+            ),
+            reads=[LABELS_GET],
+            id=id,
+            label=label,
+            fields=None,
+        )
+        return Result[LabelDeleteOutcome](
+            data=preview, meta=_meta(account, LABELS_DELETE, sent, retrieved_at=read_at)
+        )
+    await api.labels_delete(client, id)
+    return Result[LabelDeleteOutcome](
+        data=LabelDeleted(id=id), meta=_meta(account, LABELS_DELETE, sent, retrieved_at=None)
+    )
+
+
+delete_label = sync(delete_label_async)

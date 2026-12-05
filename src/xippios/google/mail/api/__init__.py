@@ -6,11 +6,12 @@ module and its function carry the operation's id in the discovery document minus
 prefix every method shares, ``gmail.users.``, in snake case (conventions §2):
 ``gmail.users.messages.attachments.get`` is ``messages_attachments_get``.
 
-The eight wrappers that read return core's ``Answer``: ``payload`` the model, ``retrieved_at``
-the time that the task's ``meta`` states (conventions §4). The seven that write,
-``drafts_create``, ``drafts_update``, ``drafts_send``, ``drafts_delete``, ``messages_send``,
-``messages_modify`` and ``messages_trash``, serve ``tasks_write`` only and return what
-upstream answers, parsed, for core's ``post_json`` gives no time.
+The nine wrappers that read return core's ``Answer``: ``payload`` the model, ``retrieved_at``
+the time that the task's ``meta`` states (conventions §4). The ten that write,
+``drafts_create``, ``drafts_update``, ``drafts_send``, ``drafts_delete``, ``labels_create``,
+``labels_patch``, ``labels_delete``, ``messages_send``, ``messages_modify`` and
+``messages_trash``, serve ``tasks_write`` only and return what upstream answers, parsed, for
+core's ``post_json`` gives no time.
 """
 
 from xippios.google.mail.api.drafts_create import drafts_create
@@ -20,7 +21,11 @@ from xippios.google.mail.api.drafts_list import drafts_list
 from xippios.google.mail.api.drafts_send import drafts_send
 from xippios.google.mail.api.drafts_update import drafts_update
 from xippios.google.mail.api.get_profile import get_profile
+from xippios.google.mail.api.labels_create import labels_create
+from xippios.google.mail.api.labels_delete import labels_delete
+from xippios.google.mail.api.labels_get import labels_get
 from xippios.google.mail.api.labels_list import labels_list
+from xippios.google.mail.api.labels_patch import labels_patch
 from xippios.google.mail.api.messages_attachments_get import messages_attachments_get
 from xippios.google.mail.api.messages_get import messages_get
 from xippios.google.mail.api.messages_list import messages_list
@@ -37,7 +42,11 @@ __all__ = [
     "drafts_send",
     "drafts_update",
     "get_profile",
+    "labels_create",
+    "labels_delete",
+    "labels_get",
     "labels_list",
+    "labels_patch",
     "messages_attachments_get",
     "messages_get",
     "messages_list",
