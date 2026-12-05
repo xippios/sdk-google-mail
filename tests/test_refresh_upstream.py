@@ -83,12 +83,17 @@ def test_every_statement_is_checked_on_a_page_the_script_reads(script: ModuleTyp
 
 
 def test_each_page_cited_without_a_copy_has_its_reason(script: ModuleType) -> None:
-    """The REST reference and the terms that the attribution cites are pages the capture never
-    requests, so ``FETCHED.md`` lists each under ``Not fetched`` (conventions §3)."""
+    """The REST reference, the terms that the attribution cites and the page on usage tiers
+    that the README cites are pages the capture never requests, so ``FETCHED.md`` lists each
+    under ``Not fetched`` (conventions §3; sdk-core ADR-0028, decision 6)."""
     read = {page.url for page in script.SNAPSHOT.pages}
     left_out = {entry.url: entry.reason for entry in script.SNAPSHOT.not_fetched}
     linked = {entry.link for entry in script.SNAPSHOT.attribution if entry.link}
-    assert {script.DOCS_URL, script.SITE_POLICIES_URL, *linked} == left_out.keys()
+    cited = {script.USAGE_TIERS_URL}
+    assert {script.DOCS_URL, script.SITE_POLICIES_URL, *linked, *cited} == left_out.keys()
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert all(url in readme for url in cited), "the README cites it"
+    assert all("the README cites" in left_out[url] for url in cited)
     assert not read & left_out.keys()
     assert f"`{script.SPEC_FILE}`" in left_out[script.DOCS_URL], "what is kept in its place"
     assert all("no API documentation" in left_out[url] for url in linked)
