@@ -332,6 +332,11 @@ def test_a_reply_takes_the_original_s_thread_ids_and_subject() -> None:
         (["eve@example.com\u2028"], r"^to: an address holds no line break"),
         (["Eve <eve@example.com\x85>"], r"^to: an address holds no line break"),
         (["eve@\u2029example.com"], r"^to: an address holds no line break"),
+        # 0.3.0 composed these two with the line break and the space before it dropped.
+        (["Eve \u2028<eve@example.com>"], r"^to: an address holds no line break"),
+        (["eve@example.com \x0b"], r"^to: an address holds no line break"),
+        # 0.3.0 raised a bare ValueError for this one.
+        (['"Eve \x0c" <eve@example.com>'], r"^to: an address holds no line break"),
         ([""], r"^to: each item is an address"),
         ([3], r"^to: each item is an address"),
         (
@@ -815,6 +820,15 @@ W: Any = tasks_write
         ),
         (
             lambda: W.send_message(DEMO, to=[OWN], subject="a\u2028b", body="b", confirm=True),
+            r"^subject holds no line break",
+        ),
+        # 0.3.0 sent these two with the line break.
+        (
+            lambda: W.create_draft(DEMO, to=[OWN], subject="a\u2028", body="b"),
+            r"^subject holds no line break",
+        ),
+        (
+            lambda: W.send_message(DEMO, to=[OWN], subject="a \x1e", body="b", confirm=True),
             r"^subject holds no line break",
         ),
         (lambda: W.create_draft(DEMO, to=[OWN], subject=3, body="b"), r"^subject is text, e\.g\. "),
