@@ -139,7 +139,6 @@ from xippios.google.mail.models import (
     Message,
     MessageListVisibility,
     OutgoingAttachment,
-    SearchRow,
 )
 from xippios.google.mail.tasks import (
     DRAFT_ID,
@@ -719,11 +718,6 @@ async def send_draft_async(account: str, id: str, *, confirm: bool = False) -> R
 send_draft = sync(send_draft_async)
 
 
-def _message(row: SearchRow, id: str) -> str:
-    """``the message "<subject>" (<id>)``, how an action names the message the preview read."""
-    return f'the message "{row.subject}" ({id})' if row.subject else f"the message {id}"
-
-
 def _change(add: list[str], remove: list[str]) -> str:
     """``add the labels A to and remove the labels B from``, the parts that apply."""
     parts = []
@@ -784,18 +778,18 @@ async def modify_message_async(
         labels, labels_at = await _read_labels(account)
         held = {label.id for label in labels}
         for name, ids in (("add_label_ids", add), ("remove_label_ids", remove)):
-            lacking = [each for each in ids if each not in held]
-            if lacking:
+            lacking = next((each for each in ids if each not in held), None)
+            if lacking is not None:
                 raise refused_after(
-                    f"{name} holds {', '.join(lacking)}, which no label of account {account} "
-                    "has; list_labels (over MCP, the tool google_mail_list_labels) lists the "
+                    f"{name} holds {lacking}, which no label of account {account} has; "
+                    "list_labels (over MCP, the tool google_mail_list_labels) lists the "
                     "label ids",
                     "The message and the mailbox's labels were read, a messages.get of 20 "
                     "quota units and a labels.list of 1, and nothing was changed.",
                 )
         preview = ActionPreview(
             endpoint=MESSAGES_MODIFY,
-            action=f"{_change(add, remove)} {_message(row, id)} of account {account}",
+            action=f"{_change(add, remove)} the message {id} of account {account}",
             id=id,
             reads=[MESSAGES_GET, LABELS_LIST],
             message=row,
@@ -844,7 +838,7 @@ async def trash_message_async(
         row, read_at = await _read_row(account, id)
         preview = ActionPreview(
             endpoint=MESSAGES_TRASH,
-            action=f"move {_message(row, id)} of account {account} to the trash",
+            action=f"move the message {id} of account {account} to the trash",
             id=id,
             reads=[MESSAGES_GET],
             message=row,
@@ -892,7 +886,7 @@ async def untrash_message_async(
         row, read_at = await _read_row(account, id)
         preview = ActionPreview(
             endpoint=MESSAGES_UNTRASH,
-            action=f"take {_message(row, id)} of account {account} out of the trash",
+            action=f"take the message {id} of account {account} out of the trash",
             id=id,
             reads=[MESSAGES_GET],
             message=row,
