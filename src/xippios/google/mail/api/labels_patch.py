@@ -15,7 +15,6 @@ from typing import Any
 from urllib.parse import quote
 
 from xippios.core import AsyncClient, parse
-from xippios.core.client._core import decode_json
 
 from xippios.google.mail._client import SOURCE
 from xippios.google.mail.models import Label
@@ -29,16 +28,14 @@ ENDPOINT = "gmail.users.labels.patch"
 async def labels_patch(client: AsyncClient, id: str, *, label: dict[str, Any]) -> Label:
     """gmail.users.labels.patch: change the fields of a label that ``label`` names.
 
-    Sends ``label`` as the body, as given. A ``PATCH`` is sent once: core repeats no write
-    after a 429, a 5xx or a transport failure (sdk-core ADR-0011). Core has no
-    ``patch_json``, so the answer is decoded with core's ``decode_json``, the decoder
-    ``post_json`` uses, which refuses a body that is not JSON (sdk-core ADR-0059, decision 3).
+    Sends ``label`` as the body, as given, through core's ``patch_json``, which decodes the
+    answer. A ``PATCH`` is sent once: core repeats no write after a 429, a 5xx or a transport
+    failure (sdk-core ADR-0011).
 
     Args:
         client: The account's client, ``_client.client_for(account)``.
         id: ``id``, the label's id, e.g. ``"Label_1"``; sent as one path segment.
         label: The fields to change under upstream's names, e.g. ``{"name": "Paid"}``.
     """
-    response = await client.request("PATCH", f"labels/{quote(id, safe='')}", json=label)
-    answer = decode_json(response, source=SOURCE)
+    answer = await client.patch_json(f"labels/{quote(id, safe='')}", json=label)
     return parse(Label, answer, source=SOURCE, endpoint=ENDPOINT)
