@@ -1323,18 +1323,21 @@ def test_a_draft_whose_file_is_refused_is_named_by_its_id(
 ) -> None:
     """The line ``sent:`` names the draft that Gmail stored, which ``delete_draft`` takes.
 
-    NOT RECORDED: ``create_draft/ok``'s answer with a made-up access token's shape in its
-    message's snippet, which Gmail was not seen to send (conventions §10, kind 5).
+    NOT RECORDED: ``create_draft/ok``'s recorded answer with a made-up access token's shape
+    set in its message's ``snippet`` in memory, a form Gmail was not seen to send
+    (conventions §10, kind 4).
     """
-    message = {"id": "m1", "threadId": "m1", "labelIds": ["DRAFT"], "snippet": ACCESS}
-    answer = httpx.Response(200, json={"id": "r-made-up-1", "message": message})
+    recorded = load_fixture(fixture_path(ROOT / "tests" / "fixtures", "create_draft", "ok"))
+    stored = json.loads(recorded.response.body)
+    stored["message"]["snippet"] = ACCESS
+    answer = httpx.Response(recorded.response.status, json=stored)
     status, lines, _ = record_a_draft(
         recorder, replay_fixture, respx_mock, monkeypatch, tmp_path, capsys, answer
     )
     assert status == 1
     assert lines[:2] == [
         "checked: GET profile (1 quota unit)",
-        "sent: POST 200 (10 quota units), id r-made-up-1",
+        f"sent: POST 200 (10 quota units), id {stored['id']}",
     ]
     assert lines[2].startswith("nothing written: fixtures/create_draft/ok.json: the fixture")
     assert len(lines) == 3

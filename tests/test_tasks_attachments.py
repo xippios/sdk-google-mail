@@ -273,6 +273,21 @@ def test_get_attachment_has_a_cap_of_its_own_with_a_note() -> None:
     assert "no start to resume with" in (cap.note or "")
 
 
+def test_an_empty_attachment_id_names_the_task_that_lists_one_and_its_tool(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """A Python caller reads the task that lists the ids, and an MCP client its tool
+    (conventions §8; https://github.com/xippios/sdk-google-mail/issues/112)."""
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_attachment(DEMO, MESSAGE, "")
+    assert info.value.message == (
+        "id is an attachment's id, the attachment_id that get_message lists (over MCP, the "
+        "tool google_mail_get_message), not ''. Nothing was sent."
+    )
+    assert info.value.source == SOURCE
+    assert not respx_mock.calls
+
+
 # The composed message: its parts -----------------------------------------------------
 
 NOTE = {"filename": "note.txt", "mime_type": "text/plain", "data": b64url(b"See you!\n")}

@@ -85,14 +85,14 @@ once and listed under Not fetched.
 
 | File | URL | Fetched | HTTP | Bytes | sha256 | ETag | Last-Modified | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| pages/quota.md | https://developers.google.com/workspace/gmail/api/guides/quotas | 2026-12-02T13:34:23Z | 200 | - | - | - | 2026-12-01T18:08:23Z | the body changes on every request, so no size, sha256 or ETag; converted to Markdown; 1 table with merged cells or a nested table kept as HTML |
-| pages/handle-errors.md | https://developers.google.com/workspace/gmail/api/guides/handle-errors | 2026-12-02T13:34:23Z | 200 | - | - | - | 2026-11-27T03:40:48Z | the body changes on every request, so no size, sha256 or ETag; converted to Markdown |
-| pages/auth-scopes.md | https://developers.google.com/workspace/gmail/api/auth/scopes | 2026-12-02T13:34:23Z | 200 | - | - | - | 2026-09-10T20:27:43Z | the body changes on every request, so no size, sha256 or ETag; converted to Markdown |
-| pages/search-operators.md | https://support.google.com/mail/answer/7190 | 2026-12-02T13:34:23Z | 200 | - | - | - | - | the body changes on every request, so no size, sha256 or ETag; converted to Markdown |
-| pages/oauth2.md | https://developers.google.com/identity/protocols/oauth2 | 2026-12-02T13:34:23Z | 200 | - | - | - | 2026-11-19T17:43:18Z | the body changes on every request, so no size, sha256 or ETag; converted to Markdown |
-| pages/oauth2-native-app.md | https://developers.google.com/identity/protocols/oauth2/native-app | 2026-12-02T13:34:23Z | 200 | - | - | - | 2026-11-19T18:04:24Z | the body changes on every request, so no size, sha256 or ETag; converted to Markdown; 4 tables with merged cells or a nested table kept as HTML |
-| pages/oauth2-web-server.md | https://developers.google.com/identity/protocols/oauth2/web-server | 2026-12-02T13:34:23Z | 200 | - | - | - | 2026-11-19T18:04:24Z | the body changes on every request, so no size, sha256 or ETag; converted to Markdown; 4 tables with merged cells or a nested table kept as HTML |
-| discovery.json | https://gmail.googleapis.com/$discovery/rest?version=v1 | 2026-12-02T13:34:23Z | 200 | - | - | - | - | the body changes on every request, so no size, sha256 or ETag; SPEC_URL, the discovery document, its keys sorted: the service serves the members of every object in a new order on each request |
+| pages/quota.md | https://developers.google.com/workspace/gmail/api/guides/quotas | 2026-12-05T06:17:30Z | 200 | - | - | - | 2026-12-01T18:08:23Z | the body changes on every request, so no size, sha256 or ETag; converted to Markdown; 1 table with merged cells or a nested table kept as HTML |
+| pages/handle-errors.md | https://developers.google.com/workspace/gmail/api/guides/handle-errors | 2026-12-05T06:17:30Z | 200 | - | - | - | 2026-11-27T03:40:48Z | the body changes on every request, so no size, sha256 or ETag; converted to Markdown |
+| pages/auth-scopes.md | https://developers.google.com/workspace/gmail/api/auth/scopes | 2026-12-05T06:17:30Z | 200 | - | - | - | 2026-09-10T20:27:43Z | the body changes on every request, so no size, sha256 or ETag; converted to Markdown |
+| pages/search-operators.md | https://support.google.com/mail/answer/7190 | 2026-12-05T06:17:30Z | 200 | - | - | - | - | the body changes on every request, so no size, sha256 or ETag; converted to Markdown |
+| pages/oauth2.md | https://developers.google.com/identity/protocols/oauth2 | 2026-12-05T06:17:30Z | 200 | - | - | - | 2026-11-19T17:43:18Z | the body changes on every request, so no size, sha256 or ETag; converted to Markdown |
+| pages/oauth2-native-app.md | https://developers.google.com/identity/protocols/oauth2/native-app | 2026-12-05T06:17:30Z | 200 | - | - | - | 2026-11-19T18:04:24Z | the body changes on every request, so no size, sha256 or ETag; converted to Markdown; 4 tables with merged cells or a nested table kept as HTML |
+| pages/oauth2-web-server.md | https://developers.google.com/identity/protocols/oauth2/web-server | 2026-12-05T06:17:30Z | 200 | - | - | - | 2026-11-19T18:04:24Z | the body changes on every request, so no size, sha256 or ETag; converted to Markdown; 4 tables with merged cells or a nested table kept as HTML |
+| discovery.json | https://gmail.googleapis.com/$discovery/rest?version=v1 | 2026-12-05T06:17:30Z | 200 | - | - | - | - | the body changes on every request, so no size, sha256 or ETag; SPEC_URL, the discovery document, its keys sorted: the service serves the members of every object in a new order on each request |
 | OBSERVED.md | - | - | - | - | - | - | - | written by hand: what upstream does but never documents; not fetched or checked |
 
 ## Not fetched
@@ -104,6 +104,7 @@ once and listed under Not fetched.
 | https://developers.google.com/workspace/terms | (not requested) | - | the Terms of Service that the site footer of the Gmail API pages links: terms, no API documentation; cited under Attribution |
 | https://developers.google.com/terms | (not requested) | - | the Terms of Service that the site footer of the Google Identity pages links: terms, no API documentation; cited under Attribution |
 | https://www.google.com/intl/en/policies/terms/ | (not requested) | - | the Terms of Service that the Gmail Help article's footer links: terms, no API documentation; cited under Attribution |
+| https://developers.google.com/workspace/guides/quota-usage-tiers | (not requested) | - | Google Workspace's page on usage tiers and quotas, which the quota page names for the details of its policy on AI agents: a guide across the Workspace APIs, not the Gmail API's own documentation, which the README cites by its URL; which linked pages the snapshot keeps is open (https://github.com/xippios/sdk-core/issues/638) |
 
 Regenerate: `uv run scripts/refresh_upstream.py`
 
