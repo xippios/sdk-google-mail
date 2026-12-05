@@ -1525,10 +1525,10 @@ dev = [
 requires-dist = [
     { name = "idna", specifier = ">=3.10" },
     { name = "pypdf", extras = ["crypto"], specifier = ">=6.21" },
-    { name = "xippios-core", specifier = "~=0.5.0" },
-    { name = "xippios-core", extras = ["http"], marker = "extra == 'http'", specifier = "~=0.5.0" },
-    { name = "xippios-core", extras = ["mcp"], marker = "extra == 'mcp'", specifier = "~=0.5.0" },
-    { name = "xippios-core", extras = ["testing"], marker = "extra == 'testing'", specifier = "~=0.5.0" },
+    { name = "xippios-core", specifier = "~=0.5.2" },
+    { name = "xippios-core", extras = ["http"], marker = "extra == 'http'", specifier = "~=0.5.2" },
+    { name = "xippios-core", extras = ["mcp"], marker = "extra == 'mcp'", specifier = "~=0.5.2" },
+    { name = "xippios-core", extras = ["testing"], marker = "extra == 'testing'", specifier = "~=0.5.2" },
 ]
 provides-extras = ["mcp", "http", "testing"]
 

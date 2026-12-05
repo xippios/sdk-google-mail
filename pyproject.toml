@@ -20,13 +20,13 @@ classifiers = [
 dependencies = [
   "idna>=3.10",
   "pypdf[crypto]>=6.21",
-  "xippios-core~=0.5.0",
+  "xippios-core~=0.5.2",
 ]
 
 [project.optional-dependencies]
-mcp = ["xippios-core[mcp]~=0.5.0"]
-http = ["xippios-core[http]~=0.5.0"]
-testing = ["xippios-core[testing]~=0.5.0"]
+mcp = ["xippios-core[mcp]~=0.5.2"]
+http = ["xippios-core[http]~=0.5.2"]
+testing = ["xippios-core[testing]~=0.5.2"]
 
 [project.scripts]
 # The servers' entry points, the template's; a script of the package's own goes after them.
