@@ -13,6 +13,7 @@ and names its kind (conventions §10).
 import base64
 import email
 import email.policy
+import importlib
 import json
 from email.message import EmailMessage
 from pathlib import Path
@@ -21,7 +22,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from xippios.core import NotFoundError, Result
+from xippios.core import AsyncClient, NotFoundError, Result
 from xippios.core.testing import (
     ReplayFixture,
     fixture_path,
@@ -346,6 +347,33 @@ def test_update_draft_puts_the_new_message_under_the_draft_s_id(
     assert_meta(
         result, "gmail.users.drafts.update", {"id": draft_id, "to": [OWN], "subject": subject}
     )
+
+
+def test_update_draft_writes_through_core_s_put_json(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new message goes through the client's public ``put_json``, which decodes the
+    answer, and the wrapper holds no private reader of core (conventions §6)."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("update_draft", "ok")
+    draft_id = answer("update_draft", "ok")["id"]
+    sent: list[tuple[str, Any]] = []
+    put_json = AsyncClient.put_json
+
+    async def spy(self: AsyncClient, path: str, **kwargs: Any) -> Any:
+        sent.append((path, kwargs.get("json")))
+        return await put_json(self, path, **kwargs)
+
+    monkeypatch.setattr(AsyncClient, "put_json", spy)
+    result = tasks_write.update_draft(
+        DEMO, draft_id, to=[OWN], subject=f"{MARK} draft updated", body=BODY, confirm=True
+    )
+    assert isinstance(result.data, Draft)
+    assert [path for path, _ in sent] == [f"drafts/{draft_id}"]
+    assert sent[0][1]["id"] == draft_id
+    assert set(sent[0][1]["message"]) == {"raw"}
+    wrapper = importlib.import_module("xippios.google.mail.api.drafts_update")
+    assert not hasattr(wrapper, "decode_json"), "no private reader of core"
 
 
 def test_send_draft_posts_the_draft_s_id(
