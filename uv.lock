@@ -1462,15 +1462,15 @@ wheels = [
 
 [[package]]
 name = "xippios-core"
-version = "0.5.0"
+version = "0.5.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/92/2e/3558ab4a8797125e6e38a2b5aaec7a87c99804770a31c51fda32278cffbf/xippios_core-0.5.0.tar.gz", hash = "sha256:1fcf19d1e06d257bfc300d145e33ea77dc7d7980ed2859d0fbea592ddfb02884", size = 992440, upload-time = "2026-11-25T18:31:04.597Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/48/77/60036822468f180f1b2af69e38d1e59be8b01f7d1d8e7ab5c67d7f0ac1c9/xippios_core-0.5.2.tar.gz", hash = "sha256:600e389f559d571b697f922ba4bca916c5c03dd79ff485c4ddb6ffc2fc2e98b8", size = 998586, upload-time = "2026-12-05T02:43:55.755Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/89/51/71ace202ce5bb078ab96d0b68838b911949e0a5457a77488d25f2a7a41db/xippios_core-0.5.0-py3-none-any.whl", hash = "sha256:0aba40c76a21b8cb60fb2c973339fbd75ed20011dc619816d05dd9accd01811a", size = 290139, upload-time = "2026-11-25T18:31:03.107Z" },
+    { url = "https://files.pythonhosted.org/packages/08/40/4c43f231bc26178ddbab9336f5545fc20bc44182e484553ef4663085b223/xippios_core-0.5.2-py3-none-any.whl", hash = "sha256:5865894bdcb90a933ce13fd22de827b5cfc0ca9c5c5abb649476343e0c29ed09", size = 290695, upload-time = "2026-12-05T02:43:54.477Z" },
 ]
 
 [package.optional-dependencies]
