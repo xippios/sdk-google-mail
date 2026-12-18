@@ -735,6 +735,75 @@ def test_an_update_warns_of_a_subject_that_stays_empty(respx_mock: respx.MockRou
     )
 
 
+@pytest.mark.usefixtures("profile")
+def test_an_update_that_names_another_original_answers_that_one(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The draft answers the message of ``create_draft/thread``'s conversation, and the update
+    names ``create_draft/reply``'s message: the new message answers that one, its thread, its
+    Message-ID and ``Re: `` its subject, and keeps nothing of the draft's conversation.
+
+    NOT RECORDED: ``reply_draft``'s draft, served at its path (conventions §10, kind 4).
+    """
+    draft = reply_draft(html=False, files=())
+    serve(respx_mock, draft)
+    replay_fixture("create_draft", "reply")
+    original = answer("create_draft", "reply")
+    assert original["threadId"] != draft["message"]["threadId"]
+    preview = tasks_write.update_draft(
+        DEMO,
+        draft["id"],
+        to=[OWN],
+        subject="",
+        body=BODY,
+        in_reply_to_message_id=original["id"],
+    ).data
+    assert isinstance(preview, ComposePreview)
+    assert preview.thread_id == original["threadId"]
+    assert shown(preview) == [
+        ("To", OWN),
+        ("Subject", f"Re: {MARK} send"),
+        ("In-Reply-To", "<1@example.com>"),
+        ("References", "<1@example.com>"),
+    ]
+    assert preview.reads == [DRAFTS_GET, MESSAGES_GET, GET_PROFILE]
+    assert preview.action == (
+        f"replace the message of the draft {draft['id']} of account demo with this message; "
+        "nothing is sent"
+    )
+
+
+def test_the_confirmed_update_that_names_an_original_reads_it_and_not_the_draft(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The original's read is all that the call needs, as for a reply's ``create_draft``.
+
+    NOT RECORDED as such: ``update_draft/ok``, recorded for a message sent without a
+    ``threadId``, served for the reply in a test that asserts only what was sent
+    (conventions §10, kind 3).
+    """
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("create_draft", "reply")
+    write = replay_fixture("update_draft", "ok")
+    original = answer("create_draft", "reply")
+    draft_id = answer("update_draft", "ok")["id"]
+    result = tasks_write.update_draft(
+        DEMO,
+        draft_id,
+        to=[OWN],
+        subject="",
+        body=BODY,
+        in_reply_to_message_id=original["id"],
+        confirm=True,
+    )
+    assert isinstance(result.data, Draft)
+    assert gmail_calls(respx_mock) == [f"GET messages/{original['id']}", f"PUT drafts/{draft_id}"]
+    sent = sent_bodies(write)[-1]
+    assert sent["message"]["threadId"] == original["threadId"]
+    message = decoded(sent["message"]["raw"])
+    assert (message["Subject"], message["In-Reply-To"]) == (f"Re: {MARK} send", "<1@example.com>")
+
+
 @pytest.mark.anyio
 @pytest.mark.usefixtures("profile")
 async def test_update_draft_s_preview_over_mcp_carries_its_warnings(
