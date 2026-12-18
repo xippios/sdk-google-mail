@@ -16,9 +16,10 @@ and ``0`` into ``False``, and refuses anything else.
   the standard library renders them (``_compose``), the body's first ``PREVIEW_LINES``
   (10) lines and its line count, whether it carries a plain-text and an HTML part, each
   attachment's name, media type and size, the ``threadId`` and ``warnings``, a sentence for
-  each thing the confirmed call would lose: a file, an HTML part or, by their count, the Cc
-  and Bcc recipients of the draft that an update does not give again, a kept conversation
-  under another subject, and a subject that stays empty; for ``send_draft`` the same
+  each thing the confirmed call would lose: a file or an HTML part of the draft that an update
+  does not give again, by their count the Cc and Bcc recipients of the draft that it gives in
+  none of ``to``, ``cc`` and ``bcc``, a kept conversation under another subject, and a
+  subject that stays empty; for ``send_draft`` the same
   of the stored draft, as Gmail gives it, so a draft of HTML alone shows no line and says
   that it has no plain text; for ``delete_draft``, ``modify_message``, ``trash_message``
   and ``untrash_message`` an ``ActionPreview``, the id, for a draft its message's headers,
@@ -418,9 +419,10 @@ def _lost(stored: DecodedMessage, given: _Given) -> list[str]:
 
     Each file of the draft that ``given`` does not give again, a file of the same name, the
     draft's HTML part where ``given`` holds no ``html``, and the recipients of its Cc and of
-    its Bcc that ``given`` does not give again, by their address without regard to case and
-    counted, never named: the new message is the call's whole message
-    (https://github.com/xippios/sdk-google-mail/issues/119).
+    its Bcc that ``given`` holds in none of ``to``, ``cc`` and ``bcc``, by their address
+    without regard to case and counted, never named: the new message is the call's whole
+    message (https://github.com/xippios/sdk-google-mail/issues/119). A recipient moved to
+    another header stays in the draft and is no loss.
     """
     left = Counter(file.filename for file in given.files)
     lost = []
@@ -438,33 +440,30 @@ def _lost(stored: DecodedMessage, given: _Given) -> list[str]:
             "The draft's HTML part is not given again in html, so the update removes it from "
             "the draft."
         )
-    for header, field, chosen in (("Cc", "cc", given.cc), ("Bcc", "bcc", given.bcc)):
-        dropped = _not_given_again(header_value(stored.headers, header), chosen)
+    kept = {address.addr_spec.lower() for address in (*given.to, *given.cc, *given.bcc)}
+    for header in ("Cc", "Bcc"):
+        dropped = _not_given_again(header_value(stored.headers, header), kept)
         if dropped == 1:
             lost.append(
-                f"1 recipient of the draft's {header} is not given again in {field}, so the "
-                "update removes it from the draft."
+                f"1 recipient of the draft's {header} is not given again in to, cc or bcc, so "
+                "the update removes it from the draft."
             )
         elif dropped:
             lost.append(
-                f"{dropped} recipients of the draft's {header} are not given again in {field}, "
-                "so the update removes them from the draft."
+                f"{dropped} recipients of the draft's {header} are not given again in to, cc "
+                "or bcc, so the update removes them from the draft."
             )
     return lost
 
 
-def _not_given_again(stored: str | None, chosen: Sequence[Address]) -> int:
-    """How many addresses of the header value ``stored`` ``chosen`` does not hold again."""
-    left = Counter(address.addr_spec.lower() for address in chosen)
-    dropped = 0
-    for _, address in getaddresses([stored or ""]):
-        if not address:
-            continue
-        if left[address.lower()] > 0:
-            left[address.lower()] -= 1
-        else:
-            dropped += 1
-    return dropped
+def _not_given_again(stored: str | None, kept: set[str]) -> int:
+    """How many addresses of the header value ``stored`` stand in none of ``kept``.
+
+    ``kept`` holds the call's addresses of ``to``, ``cc`` and ``bcc`` in lower case.
+    """
+    return sum(
+        1 for _, address in getaddresses([stored or ""]) if address and address.lower() not in kept
+    )
 
 
 def _changes_subject(joined: Reply | Kept | None, given: _Given) -> bool:
@@ -765,9 +764,11 @@ async def update_draft_async(
             holds no recording of what Gmail does then.
         body: The message's plain text, e.g. ``"Hi Alice,\n\nsee you on Friday."``.
         cc: Copy recipients, a list of addresses, e.g. ``["carol@example.com"]``. A Cc
-            recipient of the draft not given again is removed, which the preview counts.
+            recipient of the draft given in none of ``to``, ``cc`` and ``bcc`` is removed,
+            which the preview counts.
         bcc: Blind copy recipients, a list of addresses, e.g. ``["dave@example.com"]``. A
-            Bcc recipient of the draft not given again is removed, which the preview counts.
+            Bcc recipient of the draft given in none of ``to``, ``cc`` and ``bcc`` is removed,
+            which the preview counts.
         in_reply_to_message_id: The id of the message this answers, e.g.
             ``"19a0b0c0d0e0f001"``, from ``google_mail_search_messages`` on the read server;
             the reply joins the original's conversation as for ``google_mail_create_draft``.

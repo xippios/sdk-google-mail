@@ -246,7 +246,7 @@ a kept conversation is a risk, since Gmail's threading rule asks the Subject hea
 match: the preview warns of it, and the package holds no recording of what Gmail does then.
 A new draft leaves the conversation. The update's message is the call's whole message: a
 file or an HTML part of the draft that the call does not give again is removed, and so is a
-Cc or Bcc recipient of the draft that it does not give again. The preview's `warnings` names
+Cc or Bcc recipient of the draft that it gives in none of `to`, `cc` and `bcc`. The preview's `warnings` names
 each, the recipients by their count, as the previews of the three tools that compose name a
 subject that stays empty. The tools that
 change and delete a label read it first, as `google_mail_get_label` does, show it in the
