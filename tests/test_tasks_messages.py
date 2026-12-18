@@ -331,6 +331,31 @@ def test_an_answer_with_messages_reads_no_labels(
     assert gmail_calls(respx_mock) == ["GET messages"], "one request, no read of the labels"
 
 
+@pytest.mark.parametrize(
+    ("case", "label"),
+    [("label_lowercase", "inbox"), ("label_name", "Receipts")],
+    ids=["a system label in lowercase", "a word that no label has as its id"],
+)
+def test_gmail_refuses_some_label_ids_itself_and_no_labels_are_read(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, case: str, label: str
+) -> None:
+    """The recordings of 2026-12-18: Gmail answered ``inbox`` and ``Receipts`` with HTTP 400
+    ``Invalid label``, where it answers ``Label_0000000000`` with an empty list
+    (``docs/upstream/OBSERVED.md``), so the refusal is Gmail's, with what to check after it."""
+    replay_fixture("oauth2_token", "ok")
+    route = replay_fixture("messages_list", case, match_params=["labelIds"])
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.list_messages(DEMO, label_ids=[label], max_results=1)
+    assert info.value.message == (
+        f"GET /gmail/v1/users/me/messages answered HTTP 400 invalidArgument: Invalid label: "
+        f"{label}. A label is named by its id, not by its name, a system label's in capitals "
+        "such as INBOX, and list_labels (over MCP, the tool google_mail_list_labels) lists the "
+        "account's labels by id."
+    )
+    assert sent_urls(route) == [recorded("messages_list", case).request.url]
+    assert gmail_calls(respx_mock) == ["GET messages"], "a 400 reads no labels"
+
+
 @pytest.mark.parametrize("max_results", [0, 501])
 def test_list_messages_refuses_a_page_size_outside_gmail_s_bound(
     respx_mock: respx.MockRouter, max_results: int

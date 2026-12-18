@@ -170,6 +170,25 @@ def test_a_pdf_replays_as_its_pages_text(replay_fixture: ReplayFixture) -> None:
     assert read.content.startswith(b"%PDF-1.4\n")
 
 
+def test_an_attachment_id_of_no_attachment_is_gmail_s_400_with_what_to_check(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """The recording of 2026-12-18: an invented message id and an invented attachment id,
+    which the recorder wrote as ``att-1``, answered HTTP 400 ``Invalid attachment token``,
+    not a 404 (``docs/upstream/OBSERVED.md``)."""
+    replay_fixture("oauth2_token", "ok")
+    route = replay_fixture("get_attachment", "missing")
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_attachment(DEMO, "1000000000000000", "att-1")
+    assert info.value.message == (
+        "GET /gmail/v1/users/me/messages/1000000000000000/attachments/att-1 answered HTTP 400 "
+        "invalidArgument: Invalid attachment token. An attachment is named by its message's id "
+        "and the attachment_id that get_message (over MCP, the tool google_mail_get_message) "
+        "lists for that message."
+    )
+    assert route.call_count == 1, "a 400 is not sent again"
+
+
 def test_anything_else_comes_back_as_gmail_s_base64(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
