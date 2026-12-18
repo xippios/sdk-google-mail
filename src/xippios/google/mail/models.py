@@ -681,8 +681,8 @@ Gmail's base64url as it came in ``data``."""
 class AttachmentContent(UpstreamModel):
     r"""One attachment's content, as ``get_attachment`` reads it.
 
-    The form is the maintainer's decision of 2026-12-04 (this package's ADR-0001, decision
-    3, as amended). ``messages.attachments.get`` answers a ``MessagePartBody`` with the
+    The form is the maintainer's decision of 2026-12-04, which this package's ADR-0002,
+    decision 3 (a), carries. ``messages.attachments.get`` answers a ``MessagePartBody`` with the
     content in ``data``, base64url, and no media type, so the form follows the content: text
     where it is text, the text of a PDF by pypdf, and Gmail's base64 for the rest
     (``AttachmentForm``). ``content`` holds the bytes whole for a Python caller and is never
@@ -712,7 +712,7 @@ class Attachment(UpstreamModel):
 
     A part of the MIME tree that carries a ``filename`` or whose body is held as an
     attachment (``body.attachmentId``). ``get_attachment`` reads its content by
-    ``attachment_id`` (this package's ADR-0001, decision 3).
+    ``attachment_id`` (this package's ADR-0002, decision 3 (a)).
 
     Attributes:
         part_id: The part's ``partId``.
@@ -790,7 +790,7 @@ class DecodedDraft(UpstreamModel):
 
     ``id`` is the draft's own, which ``update_draft``, ``send_draft`` and ``delete_draft``
     take; ``message`` the view that ``get_message`` gives of a message, its HTML left out
-    (this package's ADR-0001, decision 3), built by ``_decode.decode_message`` from the
+    (this package's ADR-0002, decision 3 (a)), built by ``_decode.decode_message`` from the
     draft's ``message`` as ``drafts.get`` answers it with ``format=full``.
 
     Attributes:

@@ -30,7 +30,7 @@ the decoded view of sdk-core ADR-0025 and this package's ADR-0002
 ``get_draft`` a ``DecodedDraft``, the draft's id beside
 that view of its message, ``search_messages`` a ``SearchPage`` of one ``SearchRow`` per
 message, and ``get_attachment`` an ``AttachmentContent``, one attachment's content as
-``_decode.decode_attachment`` reads it (this package's ADR-0001, decision 3, as amended).
+``_decode.decode_attachment`` reads it (this package's ADR-0002, decision 3 (a)).
 ``list_drafts`` and ``list_messages`` return upstream's page as it comes, ``list_labels``
 upstream's labels and ``get_label`` upstream's label with its counts.
 """

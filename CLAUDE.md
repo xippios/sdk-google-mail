@@ -138,9 +138,9 @@ still means a new consent, by hand, with `--scopes write`.
 ### The decoded view
 
 `get_message` makes one `messages.get` call with `format=full` and returns a
-`DecodedMessage`, the decoded view (decision 3 of this package's ADR-0002, the record that
-supersedes ADR-0001), built by `_decode.decode_message`: decoding the MIME tree is parsing a value,
-conventions §3's one permitted override, and the view picks the parts by MIME role; the
+`DecodedMessage`, the decoded view (decision 3 of this package's ADR-0002), built by
+`_decode.decode_message`: decoding the MIME tree is parsing a value, conventions §3's one
+permitted override, and the view picks the parts by MIME role; the
 faithful tree stays on the wrapper's `Message.payload`. `headers` keeps the top-level part's
 From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To, References, Reply-To, Sender,
 List-Id and List-Unsubscribe (`_decode.HEADERS`), compared without regard to case, in
