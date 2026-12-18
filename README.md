@@ -194,9 +194,11 @@ last row.
 `google_mail_get_thread` reads a long thread in parts with `start` and `limit`: a part that
 ends before the thread does says in `meta.notes` how many messages the thread holds, the part
 asked for and the `start` to resume with, which a cut answer's note replaces: it ends with
-where to resume. A message's text that its row cannot carry is cut, with a note that names the
-message and the `start` from which `google_mail_get_message` reads the rest. A `start` past the
-thread's last message is refused, naming how many the thread holds.
+where to resume. A thread whose answer fits the cap comes whole. Past it, a message's text
+that its row cannot carry is cut, with a note that names the message and the `start` from which
+`google_mail_get_message` reads the rest, and a message whose headers or attachments' list
+alone pass the cap is read in a mail client. A `start` past the thread's last message is
+refused, naming how many the thread holds.
 `google_mail_get_message` returns a message whose answer fits the cap whole, and a longer text
 in parts, the most that fits, which `start` and `limit` pick: each part's note names the
 text's length and the `start` to resume with. Only a message whose headers or attachments'

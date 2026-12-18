@@ -124,11 +124,16 @@ MCP_CAPS: Mapping[str, ResultCap] = {
     ),
     # A thread's messages can pass the default 64 KB; the note names the two parameters
     # that page through it, and core's cut ends "; resume with start=<start + shown>"
-    # from meta.request's start (conventions §8, sdk-core ADR-0038, decision 3).
+    # from meta.request's start (conventions §8, sdk-core ADR-0038, decision 3). The task
+    # cuts a text to what its row carries, so a row passes the cap alone only where its
+    # headers or attachments' list leave no room for a part of its text (this package's
+    # ADR-0002, decision 3 (e)).
     "get_thread": ResultCap(
         note=(
-            "page through the thread with start and limit; a message too long for the cap "
-            "reads alone with google_mail_get_message"
+            "page through the thread with start and limit; a message's text cut to what its "
+            "row carries reads on with google_mail_get_message from the start that meta.notes "
+            "names, and a message whose headers or list of attachments alone pass the cap, "
+            "leaving no room for a part of its text, is read in a mail client"
         )
     ),
     # A search's page returns whole, since a cut by its rows would keep the next_page_token
@@ -757,10 +762,11 @@ def _fit_rows(
 ) -> tuple[list[DecodedMessage], list[str]]:
     """``views`` with each text cut to what its row carries, and the notes that say so.
 
-    A row carries what fits the thread's cap beside the answer's ``meta``, the notes of the
-    rows cut among them, and ``CUT_NOTE_ROOM``, measured as core counts it: the answer with
-    no row, ``envelope`` of the notes, plus the row's own bytes, since a list's JSON grows by
-    its rows' JSON. The notes are counted first with each text's whole length, which no cut
+    Called for an answer past the thread's cap alone, which core cuts by its rows. A row
+    carries what fits the cap beside the answer's ``meta``, the notes of the rows cut among
+    them, and ``CUT_NOTE_ROOM``, measured as core counts it: the answer with no row,
+    ``envelope`` of the notes, plus the row's own bytes, since a list's JSON grows by its
+    rows' JSON. The notes are counted first with each text's whole length, which no cut
     length passes, so each row still fits beside the notes as they come out. A row that does
     not fit with even one character of its text stays whole, as core's note then says.
     """
@@ -794,8 +800,8 @@ async def get_thread_async(
     long thread in parts; a part that ends before the thread does says in ``meta.notes`` how
     many messages the thread holds, the part asked for and the ``start`` to resume with, a
     cut answer's note says where to resume in its place, and a ``start`` past the last
-    message is refused, naming how many the thread holds. A message whose row fits the
-    result cap, 65,536 bytes of JSON, comes whole; a longer text is cut to what its row
+    message is refused, naming how many the thread holds. A thread whose answer fits the
+    result cap, 65,536 bytes of JSON, comes whole; past it, a text is cut to what its row
     carries, with a note that names ``google_mail_get_message`` and the ``start`` for the
     rest. One call, 120 quota units, whatever part is shown.
 
@@ -856,9 +862,13 @@ async def get_thread_async(
         )
         return Result(data=[], meta=meta)
 
-    # Each row fits the cap alone, so core's cut by rows shows at least one a call, and a
-    # text cut to what its row carries is named by its message, after the part's note
+    # An answer that fits the cap comes whole, as in 0.4.0. Past it, each row fits the cap
+    # alone beside the room for core's note, so core's cut by rows shows at least one a call,
+    # and a text cut to what its row carries is named by its message, after the part's note
     # (this package's ADR-0002, decision 3 (e)).
+    whole: Result[list[DecodedMessage]] = Result(data=views, meta=envelope([]).meta)
+    if _size(whole) <= MCP_CAPS["get_thread"].max_bytes:
+        return whole
     rows, cut = _fit_rows(views, envelope)
     return Result(data=rows, meta=envelope(cut).meta)
 
