@@ -882,6 +882,20 @@ def test_an_update_warns_of_another_subject_in_a_kept_conversation(
 
 
 @pytest.mark.usefixtures("profile")
+def test_another_subject_for_a_draft_that_answers_nothing_is_no_risk(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """``get_draft/ok``'s draft answers no message, so the update keeps no conversation that
+    another subject could leave."""
+    draft_id, _ = stored(replay_fixture)
+    preview = tasks_write.update_draft(
+        DEMO, draft_id, to=[OWN], subject=f"{MARK} draft changed", body=BODY
+    ).data
+    assert isinstance(preview, ComposePreview)
+    assert (preview.thread_id, preview.warnings) == (None, [])
+
+
+@pytest.mark.usefixtures("profile")
 def test_an_update_s_preview_warns_of_the_cc_and_bcc_recipients_that_it_drops(
     respx_mock: respx.MockRouter,
 ) -> None:

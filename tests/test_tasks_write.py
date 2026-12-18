@@ -1037,10 +1037,13 @@ async def test_create_draft_over_mcp(replay_fixture: ReplayFixture) -> None:
     assert "performed" not in payload["data"], "upstream's answer, no preview"
 
 
-def test_delete_draft_deletes_the_draft(replay_fixture: ReplayFixture) -> None:
+@pytest.mark.parametrize("case", ["ok", "kept"])
+def test_delete_draft_deletes_the_draft(replay_fixture: ReplayFixture, case: str) -> None:
+    """``delete_draft/ok`` of 2026-12-04 and ``delete_draft/kept`` of 2026-12-18, the reply
+    draft that the update recordings of that day changed."""
     replay_fixture("oauth2_token", "write")
-    route = replay_fixture("delete_draft", "ok")
-    fixture = recorded("delete_draft", "ok")
+    route = replay_fixture("delete_draft", case)
+    fixture = recorded("delete_draft", case)
     draft_id = fixture.request.url.rsplit("/", 1)[-1]
     assert fixture.response.status in (200, 204)
     result = tasks_write.delete_draft(DEMO, draft_id, confirm=True)
@@ -1095,10 +1098,13 @@ async def test_send_message_over_mcp(replay_fixture: ReplayFixture) -> None:
     assert payload["data"]["id"] == answer("send_message", "ok")["id"]
 
 
-def test_trash_message_moves_it_to_the_trash(replay_fixture: ReplayFixture) -> None:
+@pytest.mark.parametrize("case", ["ok", "kept"])
+def test_trash_message_moves_it_to_the_trash(replay_fixture: ReplayFixture, case: str) -> None:
+    """``trash_message/ok`` of 2026-12-04 and ``trash_message/kept`` of 2026-12-18, the marked
+    message that the reply draft of that day's update recordings answered."""
     replay_fixture("oauth2_token", "write")
-    route = replay_fixture("trash_message", "ok")
-    expected = answer("trash_message", "ok")
+    route = replay_fixture("trash_message", case)
+    expected = answer("trash_message", case)
     result = tasks_write.trash_message(DEMO, expected["id"], confirm=True)
     assert isinstance(result.data, Message)
     assert result.data.id == expected["id"]
