@@ -15,9 +15,10 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from urllib.parse import parse_qsl
 
+import httpx
 import pytest
 import respx
-from xippios.core import AsyncClient, AuthError, ConfigError, ValidationError
+from xippios.core import AsyncClient, AuthError, ConfigError, UpstreamError, ValidationError
 from xippios.core.testing import (
     Fixture,
     ReplayFixture,
@@ -39,9 +40,15 @@ from xippios.google.mail._client import DEMO, SOURCE, TENANTS, account_config
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
+SCOPE_SETS_NAMED = (
+    "--scopes write for an account that the write tools serve, or --scopes read for one that "
+    "only reads"
+)
+"""The consent tool asks for ``--scopes read`` by default, so every message that names its
+re-run names the write set for an account that writes, as the scope refusal of a write does."""
 REVOKED = (
     "account demo: refresh token revoked or expired; re-run xippios-google-mail-auth "
-    "--account demo and set GOOGLE_DEMO_REFRESH_TOKEN"
+    f"--account demo {SCOPE_SETS_NAMED}, and set GOOGLE_DEMO_REFRESH_TOKEN"
 )
 
 
@@ -184,6 +191,80 @@ def test_invalid_client_is_a_config_error_naming_the_client_variables(
     assert CLIENT_SECRET_ENV in info.value.message
     assert "invalid_client" in info.value.message
     assert (token.call_count, profile.call_count) == (1, 0)
+
+
+DELETED = "The OAuth client being used to make the request has been deleted."
+"""The first sentence under ``deleted_client`` in ``docs/upstream/pages/oauth2-web-server.md``."""
+
+
+def token_refusal(status: int, code: str, description: str) -> httpx.Response:
+    """A refusal of the token endpoint in the shape of ``oauth2_token/invalid_client``.
+
+    NOT RECORDED: composed from the codes that ``docs/upstream/pages/oauth2-web-server.md``
+    documents, ``deleted_client`` and ``invalid_request``, at a status that the page does not
+    give, in the recorded shape of an ``error`` and an ``error_description`` (conventions §10,
+    kind 2).
+    """
+    return httpx.Response(status, json={"error": code, "error_description": description})
+
+
+@pytest.mark.parametrize("status", [400, 401])
+def test_a_deleted_client_is_a_config_error_with_the_way_to_restore_it(
+    respx_mock: respx.MockRouter, replay_fixture: ReplayFixture, status: int
+) -> None:
+    """The operator mends it in the configuration, as ``invalid_client``: the message names the
+    code, Google's restore within 30 days, both variables and each account's consent with its
+    scope set. Google gives the code no status, and 0.4.0 raised core's error for the status,
+    ``AuthError`` ``401 from POST /token: Unauthorized`` at a 401 and ``UpstreamError`` ``400
+    from POST /token: Bad Request`` at a 400."""
+    token = respx_mock.post(TOKEN_URL).mock(
+        return_value=token_refusal(status, "deleted_client", DELETED)
+    )
+    profile = replay_fixture("get_profile", "ok")
+    with pytest.raises(ConfigError) as info:
+        tasks.get_profile(DEMO)
+    assert info.value.message == (
+        f"the token endpoint refused the OAuth client (HTTP {status} deleted_client from POST "
+        "/token): the client that GOOGLE_CLIENT_ID names was deleted, by hand or as unused, and "
+        "can be restored within 30 days of its deletion "
+        "(https://support.google.com/cloud/answer/15549257); else set GOOGLE_CLIENT_ID and "
+        "GOOGLE_CLIENT_SECRET to a new Desktop-app client and, for each account, re-run "
+        "xippios-google-mail-auth --account <name> --scopes write for an account that the write "
+        "tools serve, or --scopes read for one that only reads, and set "
+        "GOOGLE_<NAME>_REFRESH_TOKEN"
+    )
+    assert SCOPE_SETS_NAMED in info.value.message, "the scope sets in the lapsed grant's words"
+    assert DELETED not in info.value.message, "nothing of the answer but its code"
+    assert (token.call_count, profile.call_count) == (1, 0), "no retry, no Gmail request"
+
+
+def test_another_refusal_of_the_token_endpoint_carries_its_code(
+    respx_mock: respx.MockRouter, replay_fixture: ReplayFixture
+) -> None:
+    respx_mock.post(TOKEN_URL).mock(
+        return_value=token_refusal(400, "invalid_request", "Missing required parameter")
+    )
+    replay_fixture("get_profile", "ok")
+    with pytest.raises(UpstreamError) as info:
+        tasks.get_profile(DEMO)
+    assert str(info.value) == "400 from POST /token: Bad Request (error invalid_request)"
+    assert info.value.body == ""
+
+
+@pytest.mark.parametrize("code", ["ya29.not-a-code", "Invalid Request", "", "x" * 65])
+def test_an_error_field_of_another_shape_is_not_shown(
+    respx_mock: respx.MockRouter, replay_fixture: ReplayFixture, code: str
+) -> None:
+    """The answer may echo what it was sent, so only a code's shape is shown.
+
+    NOT RECORDED: an ``error`` field of no shape the token endpoint documents (conventions
+    §10, kind 5).
+    """
+    respx_mock.post(TOKEN_URL).mock(return_value=httpx.Response(400, json={"error": code}))
+    replay_fixture("get_profile", "ok")
+    with pytest.raises(UpstreamError) as info:
+        tasks.get_profile(DEMO)
+    assert str(info.value) == "400 from POST /token: Bad Request"
 
 
 @pytest.mark.parametrize("variable", [CLIENT_ID_ENV, CLIENT_SECRET_ENV])

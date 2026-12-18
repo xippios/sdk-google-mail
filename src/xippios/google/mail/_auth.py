@@ -32,6 +32,7 @@ grant's scopes; ``_client.classify`` turns its refusal into the re-consent ``Aut
 naming the scopes this auth was granted.
 """
 
+import re
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -131,14 +132,33 @@ def _token_answer(content: bytes) -> _TokenAnswer | None:
         return None
 
 
+_OAUTH_CODE = re.compile(r"[a-z][a-z_]{0,63}")
+"""An OAuth error code as the token endpoint writes them, ``invalid_grant`` or
+``deleted_client``: lowercase letters joined by ``_``
+(``docs/upstream/pages/oauth2-web-server.md``). A code of another shape is not shown, since the
+answer may echo what it was sent."""
+RESTORE_CLIENT = "https://support.google.com/cloud/answer/15549257"
+"""Google's help on OAuth clients, which says that a deleted client can be restored within 30
+days of its deletion, as ``oauth2-web-server.md`` says under ``deleted_client``."""
+SCOPE_SETS_NAMED = (
+    "--scopes write for an account that the write tools serve, or --scopes read for one that "
+    "only reads"
+)
+"""The scope set of each kind of account, in every message that names the consent tool's
+re-run: the tool asks for ``--scopes read`` by default, which serves no write."""
+
+
 def _oauth_error(response: httpx.Response) -> str | None:
-    """The ``error`` code of the token endpoint's JSON error answer, e.g. ``invalid_grant``."""
+    """The ``error`` code of the token endpoint's JSON error answer, e.g. ``invalid_grant``.
+
+    ``None`` without one, or where it has not the shape of a code (``_OAUTH_CODE``).
+    """
     try:
         payload = response.json()
     except ValueError:
         return None
     code = payload.get("error") if isinstance(payload, dict) else None
-    return code if isinstance(code, str) else None
+    return code if isinstance(code, str) and _OAUTH_CODE.fullmatch(code) else None
 
 
 class RefreshTokenAuth(RenewingBearerAuth):
@@ -179,15 +199,17 @@ class RefreshTokenAuth(RenewingBearerAuth):
     Raises:
         ConfigError: From a request: ``env_var``, ``GOOGLE_CLIENT_ID`` or
             ``GOOGLE_CLIENT_SECRET`` is unset or empty, or the token endpoint refused the
-            client (HTTP 401 ``invalid_client``); the message names the variables.
+            client (HTTP 401 ``invalid_client``) or named it deleted (``deleted_client``);
+            the message names the variables.
         AuthError: From a request: the token endpoint answered HTTP 400 ``invalid_grant``,
             a refresh token revoked, expired or never valid; the message names the
-            account and the re-run of the consent tool.
+            account, the re-run of the consent tool and the scope set of each kind of
+            account.
         ValidationError: From a request: the token endpoint's HTTP 200 is not the
             documented answer; nothing of it is quoted.
         XippiosError: From a request, for any other answer of the token endpoint: core's
             error for its status (``RateLimitError`` for a 429, ``UpstreamError`` for a
-            5xx), which quotes nothing of the answer.
+            5xx), which quotes nothing of the answer but its ``error`` code.
     """
 
     def __init__(
@@ -294,17 +316,28 @@ class RefreshTokenAuth(RenewingBearerAuth):
             ``AuthError`` for HTTP 400 ``invalid_grant``: the refresh token was revoked,
             expired (unused for six months, or a seven-day grant of an app in Testing
             status, ``oauth2.md``) or never valid; the message names the account, the
-            consent tool's re-run and the variable to set. ``ConfigError`` for HTTP 401
-            ``invalid_client``: the token endpoint refused the OAuth client; the message
-            names ``GOOGLE_CLIENT_ID`` and ``GOOGLE_CLIENT_SECRET``. Core's error for its
-            status otherwise, which quotes nothing of the answer.
+            consent tool's re-run with the scope set of each kind of account, ``--scopes
+            write`` for one that the write tools serve and ``--scopes read`` for one that only
+            reads, since the tool asks for ``read`` by default, and the variable to set.
+            ``ConfigError`` for HTTP 401 ``invalid_client``: the token endpoint refused the
+            OAuth client; the message names ``GOOGLE_CLIENT_ID`` and ``GOOGLE_CLIENT_SECRET``.
+            ``ConfigError`` for ``deleted_client`` at any status of 4xx, which the guide
+            documents and gives no status (``oauth2-web-server.md``): the operator mends it in
+            the configuration, as ``invalid_client``; the message names the code, the restore
+            of a deleted client within 30 days (``RESTORE_CLIENT``) and both variables, and
+            the consent of each account that a new client takes, since a refresh token is
+            issued to one client (RFC 6749, section 6), with each scope set in the words of
+            ``invalid_grant``'s (``SCOPE_SETS_NAMED``). Core's error for its status otherwise,
+            which quotes nothing of the answer but its ``error`` code,
+            ``(error invalid_request)``.
         """
         status = response.status_code
         code = _oauth_error(response)
         if status == 400 and code == "invalid_grant":
             return AuthError(
                 f"account {self.account}: refresh token revoked or expired; re-run "
-                f"{CONSENT_COMMAND} --account {self.account} and set {self.env_var}",
+                f"{CONSENT_COMMAND} --account {self.account} {SCOPE_SETS_NAMED}, and set "
+                f"{self.env_var}",
                 status=status,
                 source=self.source,
             )
@@ -315,4 +348,19 @@ class RefreshTokenAuth(RenewingBearerAuth):
                 f"{CLIENT_SECRET_ENV} hold the operator's Desktop-app client id and secret",
                 source=self.source,
             )
-        return super().token_refused(response)
+        if code == "deleted_client" and 400 <= status < 500:
+            return ConfigError(
+                f"the token endpoint refused the OAuth client (HTTP {status} deleted_client "
+                f"from {request_description(response)}): the client that {CLIENT_ID_ENV} names "
+                "was deleted, by hand or as unused, and can be restored within 30 days of its "
+                f"deletion ({RESTORE_CLIENT}); else set {CLIENT_ID_ENV} and {CLIENT_SECRET_ENV} "
+                f"to a new Desktop-app client and, for each account, re-run {CONSENT_COMMAND} "
+                f"--account <name> {SCOPE_SETS_NAMED}, and set GOOGLE_<NAME>_REFRESH_TOKEN",
+                source=self.source,
+            )
+        error = super().token_refused(response)
+        if code is not None:
+            # Core's error is made here for this answer alone, so its words take the code.
+            error.message = f"{error.message} (error {code})"
+            error.args = (error.message,)
+        return error

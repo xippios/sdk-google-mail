@@ -170,6 +170,23 @@ ADR-0061, decision 8)."""
 # (sdk-core ADR-0001: no logic in an adapter).
 SEARCH_HEADERS = ["From", "To", "Cc", "Subject", "Date"]
 """The ``metadataHeaders`` ``search_messages`` asks for, the five a ``SearchRow`` shows."""
+LIST_MAX_RESULTS = 500
+"""The most ids a page of ``list_messages`` or ``list_drafts`` holds: ``maxResults`` of
+``users.messages.list`` and ``users.drafts.list`` in ``docs/upstream/discovery.json``, "The
+maximum allowed value for this field is 500"."""
+
+
+def _check_page_size(task: str, max_results: int | None, items: str) -> None:
+    """Refuse a ``max_results`` outside 1 to ``LIST_MAX_RESULTS`` before any request.
+
+    0.4.0 sent any value on (https://github.com/xippios/sdk-core/issues/657: a call refused now
+    and answered before is breaking).
+    """
+    if max_results is not None and not 1 <= max_results <= LIST_MAX_RESULTS:
+        raise refused(
+            f"max_results is {max_results}; {task} takes 1 to {LIST_MAX_RESULTS} {items} a "
+            "page, Gmail's bound, or none for Gmail's default of 100"
+        )
 
 
 def _meta(
@@ -294,6 +311,37 @@ async def _read_labels(account: str) -> tuple[list[Label], datetime]:
     return answer.payload.labels, answer.retrieved_at
 
 
+async def _check_label_ids(account: str, label_ids: list[str], listed: str) -> None:
+    """After an answer without messages, refuse a label id that no label of ``account`` has.
+
+    Gmail answers some label ids that no label has as it answers a label without messages,
+    with no ``messages``, ``Label_0000000000`` among them, and refuses others itself, with HTTP
+    400, ``inbox`` and ``Receipts`` among them (``docs/upstream/OBSERVED.md``). After the empty
+    answer the labels are read once, one ``labels.list`` of 1 quota unit, and compared with the
+    ids as given. No label is looked up by its name.
+
+    Args:
+        account: The account the list was read from.
+        label_ids: The ids the list was sent, e.g. ``["INBOX", "Label_1"]``.
+        listed: What the list request was, a clause, e.g. ``"The messages were listed"``.
+
+    Raises:
+        InvalidRequestError: An id that no label has, the first, after both requests.
+    """
+    labels, _ = await _read_labels(account)
+    held = {label.id for label in labels}
+    lacking = next((each for each in label_ids if each not in held), None)
+    if lacking is not None:
+        raise refused_after(
+            f"label_ids holds {lacking!r}, which no label of account {account} has as its id; "
+            "a label is named by its id, not by its name, a system label's in capitals such as "
+            "INBOX, and list_labels (over MCP, the tool google_mail_list_labels) lists the "
+            "label ids",
+            f"{listed}, a messages.list of 5 quota units that matched no message, and the "
+            "mailbox's labels read, a labels.list of 1.",
+        )
+
+
 async def _read_label(account: str, id: str) -> tuple[Label, datetime]:
     """The label ``id`` of ``account`` as ``get_label`` shows it, and when it was read.
 
@@ -347,7 +395,8 @@ async def list_messages_async(
     ``google_mail_search_messages`` shows sender, subject and date too. It returns one
     page; pass ``page_token`` from ``next_page_token`` for the next; the mailbox is
     unbounded, so no call collects every page. ``result_size_estimate`` is upstream's
-    estimate of the matches, not a count. One call, five quota units.
+    estimate of the matches, not a count. One call, five quota units; where ``label_ids`` is
+    given and the page holds no message, a second, the labels read for 1 unit.
     ``google_mail_get_label`` reads a label's true count of messages and threads.
 
     Args:
@@ -357,11 +406,21 @@ async def list_messages_async(
             ``"from:alice@example.com newer_than:7d"``, ``"is:unread has:attachment"`` or
             ``"subject:invoice after:2026/01/01"``; omitted, every message matches.
         label_ids: Label ids every message must carry, e.g. ``["INBOX"]`` or
-            ``["INBOX", "UNREAD"]``; ``google_mail_list_labels`` lists them.
-        max_results: Ids per page, e.g. ``10``; upstream's default 100, at most 500.
+            ``["INBOX", "UNREAD"]``: ids, not names, a system label's in capitals, as
+            ``google_mail_list_labels`` lists them. Gmail refuses some ids that no label has
+            itself, a system label's in lowercase among them; others it answers as a page
+            without messages, and there the labels are read once more, one request of 1 quota
+            unit, and an id that no label has is refused.
+        max_results: Ids per page, from 1 to 500, e.g. ``10``; upstream's default 100.
         page_token: The ``next_page_token`` of the previous page, for the next page.
         include_spam_trash: ``True`` lists messages in SPAM and TRASH too.
+
+    Raises:
+        InvalidRequestError: ``max_results`` is below 1 or above 500, before any request;
+            Gmail refused a label id, by its answer; or the page holds no message and a label
+            id names no label of the account, after the read of the labels.
     """
+    _check_page_size("list_messages", max_results, "ids")
     answer = await api.messages_list(
         client_for(account),
         q=q,
@@ -370,6 +429,8 @@ async def list_messages_async(
         page_token=page_token,
         include_spam_trash=include_spam_trash or None,
     )
+    if label_ids and not answer.payload.messages:
+        await _check_label_ids(account, label_ids, "The messages were listed")
     sent = {
         "q": q,
         "labelIds": label_ids,
@@ -444,8 +505,11 @@ async def search_messages_async(
         q: A query in Gmail's own search syntax, sent verbatim, e.g.
             ``"from:alice@example.com newer_than:7d"``, ``"subject:invoice"`` or
             ``"is:unread label:work"``.
-        label_ids: Label ids every message must carry, e.g. ``["INBOX"]``;
-            ``google_mail_list_labels`` lists them.
+        label_ids: Label ids every message must carry, e.g. ``["INBOX"]``: ids, not
+            names, a system label's in capitals, as ``google_mail_list_labels`` lists them.
+            Gmail refuses some ids that no label has itself, a system label's in lowercase
+            among them; where the search finds no message, the labels are read once more, one
+            request of 1 quota unit, and an id that no label has is refused.
         max_results: How many messages to show, from 1 to 23, e.g. ``10``; default 20,
             smaller than upstream's default of 100, since each message shown takes one more
             request.
@@ -453,7 +517,9 @@ async def search_messages_async(
         include_spam_trash: ``True`` searches the messages in SPAM and TRASH too.
 
     Raises:
-        InvalidRequestError: ``max_results`` is below 1 or above 23, before any request.
+        InvalidRequestError: ``max_results`` is below 1 or above 23, before any request;
+            Gmail refused a label id, by its answer; or the search finds no message and a
+            label id names no label of the account, after the read of the labels.
     """
     if not 1 <= max_results <= SEARCH_MAX_RESULTS:
         raise refused(
@@ -471,6 +537,8 @@ async def search_messages_async(
         page_token=page_token,
         include_spam_trash=include_spam_trash or None,
     )
+    if label_ids and not found.payload.messages:
+        await _check_label_ids(account, label_ids, "The messages were searched")
     oldest = found.retrieved_at
     rows = []
     for ref in found.payload.messages:
@@ -629,10 +697,14 @@ async def list_drafts_async(
         q: A query in Gmail's own search syntax, sent verbatim, e.g.
             ``"subject:invoice"`` or ``"to:alice@example.com"``; omitted, every draft
             matches.
-        max_results: Drafts per page, e.g. ``10``; upstream's default 100, at most 500.
+        max_results: Drafts per page, from 1 to 500, e.g. ``10``; upstream's default 100.
         page_token: The ``next_page_token`` of the previous page, for the next page.
         include_spam_trash: ``True`` lists drafts in SPAM and TRASH too.
+
+    Raises:
+        InvalidRequestError: ``max_results`` is below 1 or above 500, before any request.
     """
+    _check_page_size("list_drafts", max_results, "drafts")
     answer = await api.drafts_list(
         client_for(account),
         q=q,

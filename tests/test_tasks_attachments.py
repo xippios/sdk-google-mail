@@ -170,6 +170,25 @@ def test_a_pdf_replays_as_its_pages_text(replay_fixture: ReplayFixture) -> None:
     assert read.content.startswith(b"%PDF-1.4\n")
 
 
+def test_an_attachment_id_of_no_attachment_is_gmail_s_400_with_what_to_check(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """The recording of 2026-12-18: an invented message id and an invented attachment id,
+    which the recorder wrote as ``att-1``, answered HTTP 400 ``Invalid attachment token``,
+    not a 404 (``docs/upstream/OBSERVED.md``)."""
+    replay_fixture("oauth2_token", "ok")
+    route = replay_fixture("get_attachment", "missing")
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_attachment(DEMO, "1000000000000000", "att-1")
+    assert info.value.message == (
+        "GET /gmail/v1/users/me/messages/1000000000000000/attachments/att-1 answered HTTP 400 "
+        "invalidArgument: Invalid attachment token. An attachment is named by its message's id "
+        "and the attachment_id that get_message (over MCP, the tool google_mail_get_message) "
+        "lists for that message."
+    )
+    assert route.call_count == 1, "a 400 is not sent again"
+
+
 def test_anything_else_comes_back_as_gmail_s_base64(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
@@ -459,7 +478,7 @@ def _send(**given: Any) -> Callable[[], Any]:
         (_send(attachments=[NOTE | {"filename": " "}]), r"^attachments\[0\]\.filename is the"),
         (
             _send(attachments=[NOTE, NOTE | {"filename": "a\r\nBcc: x"}]),
-            r"^attachments\[1\]\.filename holds no line break",
+            r"^attachments\[1\]\.filename must not hold a line break",
         ),
         (_send(attachments=[NOTE | {"mime_type": "pdf"}]), r"^attachments\[0\]\.mime_type is a"),
         (
@@ -496,7 +515,9 @@ def test_a_file_name_with_any_line_break_is_refused_before_any_request(
     composer and, for a reply, before the read of the original."""
     file = NOTE | {"filename": f"a{brk}b.txt"}
     for reply in ({}, {"in_reply_to_message_id": MESSAGE}):
-        with pytest.raises(InvalidRequestError, match=r"^attachments\[0\]\.filename holds no line"):
+        with pytest.raises(
+            InvalidRequestError, match=r"^attachments\[0\]\.filename must not hold a line"
+        ):
             W.send_message(DEMO, to=[OWN], subject="s", body="b", attachments=[file], **reply)
     assert not respx_mock.calls
 
@@ -559,7 +580,9 @@ def test_the_idna_form_is_uts_46_and_idna_2008() -> None:
 def test_a_domain_that_is_no_internationalized_name_is_refused(
     respx_mock: respx.MockRouter,
 ) -> None:
-    with pytest.raises(InvalidRequestError, match=r"^bcc: the domain of an address is not a valid"):
+    with pytest.raises(
+        InvalidRequestError, match=r"^bcc\[0\]: the domain of an address is not a valid"
+    ):
         W.send_message(DEMO, to=[OWN], subject="s", body="b", bcc=["j@bücher-.example"])
     assert not respx_mock.calls
 

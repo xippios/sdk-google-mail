@@ -225,8 +225,15 @@ def test_a_label_that_does_not_exist_is_refused_by_gmail_s_404(
     """
     replay_fixture("oauth2_token", "write")
     replay_fixture("get_label", "missing")
-    with pytest.raises(NotFoundError, match=rf"^404 from GET /gmail/v1/users/me/labels/{LABEL_ID}"):
+    with pytest.raises(NotFoundError) as info:
         call()
+    assert info.value.message == (
+        f"GET /gmail/v1/users/me/labels/{LABEL_ID} answered HTTP 404 notFound: Requested entity "
+        "was not found. No label of this id stands in account demo: a label is named by its id, "
+        "not by its name, a system label's in capitals such as INBOX, and the id may belong to "
+        "another account; list_labels (over MCP, the tool google_mail_list_labels) lists the "
+        "account's labels by id."
+    )
     assert gmail_calls(respx_mock) == [f"GET labels/{LABEL_ID}"], "a 404 is not sent again"
 
 

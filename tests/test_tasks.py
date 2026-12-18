@@ -18,7 +18,7 @@ from typing import Any, Literal
 import httpx
 import pytest
 import respx
-from xippios.core import AuthError, InvalidRequestError, RateLimitError
+from xippios.core import AuthError, InvalidRequestError, NotFoundError, RateLimitError
 from xippios.core.mcp import tool_name
 from xippios.core.testing import (
     Fixture,
@@ -386,9 +386,7 @@ def test_the_domain_policy_is_an_auth_error() -> None:
     "response",
     [
         documented(429, "rateLimitExceeded", "Too many requests"),
-        with_reason("messages_modify", "insufficient_permissions", "forbidden"),
         with_reason("get_profile", "unauthenticated", "required"),
-        documented(404, "notFound", "Not Found"),
         documented(500, "backendError", "Backend Error"),
         httpx.Response(200, json={}, request=httpx.Request("GET", PROFILE_URL)),
         another_400("<html>Bad Request</html>"),
@@ -396,12 +394,12 @@ def test_the_domain_policy_is_an_auth_error() -> None:
         another_400('{"error": {"errors": [{"reason": "badRequest"}], "code": 400}}'),
         another_400('{"error": {"errors": [{"reason": "badRequest"}], "message": " "}}'),
         another_400('{"error": {"message": "Bad Request", "code": 400}}'),
+        httpx.Response(404, text="Not Found", request=httpx.Request("GET", f"{BASE}/messages/m1")),
+        httpx.Response(403, json={}, request=httpx.Request("GET", f"{BASE}/messages/m1")),
     ],
     ids=[
         "429",
-        "403-other",
         "401-other",
-        "404",
         "500",
         "200",
         "400-text",
@@ -409,14 +407,113 @@ def test_the_domain_policy_is_an_auth_error() -> None:
         "400-no-message",
         "400-blank-message",
         "400-no-reason",
+        "404-text",
+        "403-no-reason",
     ],
 )
 def test_everything_else_is_core_s_mapping(response: httpx.Response) -> None:
-    """NOT RECORDED, all eleven: the recorded 403 and 401 refusals, each with a reason
-    ``classify`` does not name (kind 4), the page's 429, 404 and 500 (kind 2), and a 200
-    ``{}`` and five 400s of no shape upstream sends (conventions §10, kind 5). Each is
+    """NOT RECORDED, all eleven: the recorded 401 refusal with a reason ``classify`` does not
+    name (kind 4), the page's 429 and 500 (kind 2), and a 200 ``{}``, five 400s, a 404 and a
+    403 of no shape upstream sends, without a ``reason`` (conventions §10, kind 5). Each is
     core's to map."""
     assert classify(response, auth=refresh_auth(DEMO)) is None
+
+
+def test_a_403_of_another_reason_keeps_gmail_s_reason_and_message_whole() -> None:
+    """0.4.0 left it to core, whose message cut the answer's JSON at 200 characters."""
+    response = with_reason("messages_modify", "insufficient_permissions", "forbidden")
+    error = classify(response, auth=refresh_auth(DEMO))
+    assert isinstance(error, AuthError)
+    assert error.status == 403
+    said = json.loads(response.content)["error"]["message"]
+    path = httpx.URL(recorded("messages_modify", "insufficient_permissions").request.url).path
+    assert error.message == f"POST {path} answered HTTP 403 forbidden: {said}"
+
+
+NO_RECORD = {
+    "message": (
+        "No message of this id stands in account demo: the id may belong to another account, "
+        "and a draft's id is not the id of its message; list_messages (over MCP, the tool "
+        "google_mail_list_messages) lists the account's messages."
+    ),
+    "thread": (
+        "No thread of this id stands in account demo: the id may belong to another account, and "
+        "a thread is named by the thread_id that its messages carry; list_messages (over MCP, "
+        "the tool google_mail_list_messages) lists them."
+    ),
+    "draft": (
+        "No draft of this id stands in account demo: the id may belong to another account, a "
+        "draft's id is not the id of its message, and a draft sent or deleted stands no more; "
+        "list_drafts (over MCP, the tool google_mail_list_drafts) lists the account's drafts."
+    ),
+    "deletion": (
+        "No draft of this id stands in account demo: a deletion sent twice meets this, as do an "
+        "id of another account and the id of a draft's message; list_drafts (over MCP, the tool "
+        "google_mail_list_drafts) lists the account's drafts."
+    ),
+    "label": (
+        "No label of this id stands in account demo: a label is named by its id, not by its "
+        "name, a system label's in capitals such as INBOX, and the id may belong to another "
+        "account; list_labels (over MCP, the tool google_mail_list_labels) lists the account's "
+        "labels by id."
+    ),
+    "attachment": (
+        "No such message or attachment stands in account demo: the message's id may belong to "
+        "another account, and an attachment's id is the attachment_id that get_message (over "
+        "MCP, the tool google_mail_get_message) lists for its message."
+    ),
+}
+"""What a 404 on a record's path adds after Gmail's words, by the record."""
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "record"),
+    [
+        ("GET", "messages/m1", "message"),
+        ("POST", "messages/m1/modify", "message"),
+        ("POST", "messages/m1/trash", "message"),
+        ("POST", "messages/m1/untrash", "message"),
+        ("GET", "threads/t1", "thread"),
+        ("GET", "drafts/r1", "draft"),
+        ("PUT", "drafts/r1", "draft"),
+        ("POST", "drafts/send", "draft"),
+        ("DELETE", "drafts/r1", "deletion"),
+        ("GET", "labels/Label_1", "label"),
+        ("PATCH", "labels/Label_1", "label"),
+        ("DELETE", "labels/Label_1", "label"),
+        ("GET", "messages/m1/attachments/a1", "attachment"),
+    ],
+)
+def test_a_404_on_an_id_keeps_gmail_s_words_and_says_what_to_check(
+    method: str, path: str, record: str
+) -> None:
+    """The class stays core's ``NotFoundError``; the message keeps Gmail's ``reason`` and
+    ``message`` whole and names the causes that the caller can check, since Gmail's 404 cannot
+    tell a record that is gone from an id that never named one."""
+    response = documented(404, "notFound", "Not Found", method=method, path=path)
+    error = classify(response, auth=refresh_auth(DEMO))
+    assert isinstance(error, NotFoundError)
+    assert error.source == SOURCE
+    assert error.message == (
+        f"{method} /gmail/v1/users/me/{path} answered HTTP 404 notFound: Not Found. "
+        f"{NO_RECORD[record]}"
+    )
+
+
+@pytest.mark.parametrize("path", ["profile", "messages", "drafts", "labels"])
+def test_a_404_on_a_path_that_names_no_record_keeps_gmail_s_words_alone(path: str) -> None:
+    error = classify(documented(404, "notFound", "Not Found", path=path), auth=refresh_auth(DEMO))
+    assert isinstance(error, NotFoundError)
+    assert error.message == f"GET /gmail/v1/users/me/{path} answered HTTP 404 notFound: Not Found"
+
+
+def test_a_404_without_an_auth_names_the_account_in_words() -> None:
+    error = classify(documented(404, "notFound", "Not Found.", path="labels/Label_1"))
+    assert isinstance(error, NotFoundError)
+    assert error.message.startswith(
+        "GET /gmail/v1/users/me/labels/Label_1 answered HTTP 404 notFound: Not Found. No label of "
+        "this id stands in the account: "
+    )
 
 
 def test_the_quota_policy_reads_the_403_of_a_spent_minute() -> None:

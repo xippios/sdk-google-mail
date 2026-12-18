@@ -357,29 +357,33 @@ def test_a_reply_takes_the_original_s_thread_ids_and_subject() -> None:
     [
         ("alice@example.com", r"^to takes a list of addresses"),
         ([], r"^to takes one address at least"),
-        (["alice"], r"^to: each item is one address with a domain"),
-        (["alice@example.com, bob@example.com"], r"^to: each item is one address"),
-        (["alice@example.com\r\nBcc: eve@example.com"], r"^to: an address holds no line break"),
-        (["Eve\u2028Bcc <eve@example.com>"], r"^to: an address holds no line break"),
-        (["Eve\x85 <eve@example.com>"], r"^to: an address holds no line break"),
+        (["alice"], r"^to\[0\]: each item is one address with a domain"),
+        (["alice@example.com, bob@example.com"], r"^to\[0\]: each item is one address"),
+        (
+            ["alice@example.com\r\nBcc: eve@example.com"],
+            r"^to\[0\]: an address must not hold a line break",
+        ),
+        (["Eve\u2028Bcc <eve@example.com>"], r"^to\[0\]: an address must not hold a line break"),
+        (["Eve\x85 <eve@example.com>"], r"^to\[0\]: an address must not hold a line break"),
         # 0.3.0 composed these three with the line break dropped.
-        (["eve@example.com\u2028"], r"^to: an address holds no line break"),
-        (["Eve <eve@example.com\x85>"], r"^to: an address holds no line break"),
-        (["eve@\u2029example.com"], r"^to: an address holds no line break"),
+        (["eve@example.com\u2028"], r"^to\[0\]: an address must not hold a line break"),
+        (["Eve <eve@example.com\x85>"], r"^to\[0\]: an address must not hold a line break"),
+        (["eve@\u2029example.com"], r"^to\[0\]: an address must not hold a line break"),
         # 0.3.0 composed these two with the line break and the space before it dropped.
-        (["Eve \u2028<eve@example.com>"], r"^to: an address holds no line break"),
-        (["eve@example.com \x0b"], r"^to: an address holds no line break"),
+        (["Eve \u2028<eve@example.com>"], r"^to\[0\]: an address must not hold a line break"),
+        (["eve@example.com \x0b"], r"^to\[0\]: an address must not hold a line break"),
         # 0.3.0 raised a bare ValueError for this one.
-        (['"Eve \x0c" <eve@example.com>'], r"^to: an address holds no line break"),
-        ([""], r"^to: each item is an address"),
-        ([3], r"^to: each item is an address"),
+        (['"Eve \x0c" <eve@example.com>'], r"^to\[0\]: an address must not hold a line break"),
+        ([""], r"^to\[0\]: each item is an address"),
+        ([3], r"^to\[0\]: each item is an address"),
         (
             ["j@bücher-.example"],
-            r"^to: the domain of an address is not a valid internationalized domain name\. Nothing",
+            r"^to\[0\]: the domain of an address is not a valid internationalized domain name\. "
+            "Nothing",
         ),
-        (["Jürgen <j@bücher-.example>"], r"^to: the domain of an address is not a valid"),
-        (["j@\u2488.example"], r"^to: the domain of an address is not a valid"),
-        (["j@a\u200dbü.example"], r"^to: the domain of an address is not a valid"),
+        (["Jürgen <j@bücher-.example>"], r"^to\[0\]: the domain of an address is not a valid"),
+        (["j@\u2488.example"], r"^to\[0\]: the domain of an address is not a valid"),
+        (["j@a\u200dbü.example"], r"^to\[0\]: the domain of an address is not a valid"),
     ],
     ids=str,
 )
@@ -393,6 +397,59 @@ def test_addresses_are_refused_by_name_never_by_value(values: Any, message: str)
     assert "eve@" not in info.value.message
     assert "bücher" not in info.value.message
     assert "example" not in info.value.message.replace("alice@example.com", "")
+
+
+@pytest.mark.parametrize(
+    ("name", "values", "message"),
+    [
+        (
+            "to",
+            ["alice@example.com", "bob@example.com", "eve@example.com\r\nBcc: x@example.com"],
+            "to[2]: an address must not hold a line break. Nothing was sent.",
+        ),
+        (
+            "cc",
+            ["alice@example.com", "bob", "carol@example.com"],
+            "cc[1]: each item is one address with a domain, e.g. 'alice@example.com' or "
+            "'Alice <alice@example.com>'; several addresses are several items. Nothing was sent.",
+        ),
+        (
+            "bcc",
+            ["alice@example.com", "bob@example.com", "j@bücher-.example"],
+            "bcc[2]: the domain of an address is not a valid internationalized domain name. "
+            "Nothing was sent.",
+        ),
+    ],
+    ids=["line-break", "no-domain", "idna"],
+)
+def test_a_refused_address_names_its_place_in_its_list(
+    name: str, values: list[str], message: str
+) -> None:
+    """A caller with many recipients learns which one is refused, by its place counted from 0,
+    as a refused file names its place in ``attachments``, and never by the address."""
+    with pytest.raises(InvalidRequestError) as info:
+        addresses(name, values, required=False)
+    assert info.value.message == message
+
+
+def test_the_three_line_break_refusals_say_what_the_value_must_not_hold(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """A subject, an address and a file's name: each refusal names the rule that the call
+    broke, not a fact about the value, before any request."""
+    with pytest.raises(InvalidRequestError) as info:
+        W.create_draft(DEMO, to=[OWN], subject="a\nb", body="b")
+    assert info.value.message == "subject must not hold a line break. Nothing was sent."
+    with pytest.raises(InvalidRequestError) as info:
+        W.create_draft(DEMO, to=["a\nb@example.com"], subject="s", body="b")
+    assert info.value.message == "to[0]: an address must not hold a line break. Nothing was sent."
+    note = {"filename": "a\nb.txt", "mime_type": "text/plain", "data": "aGVsbG8="}
+    with pytest.raises(InvalidRequestError) as info:
+        W.create_draft(DEMO, to=[OWN], subject="s", body="b", attachments=[note])
+    assert info.value.message == (
+        "attachments[0].filename must not hold a line break. Nothing was sent."
+    )
+    assert not respx_mock.calls
 
 
 def test_a_non_ascii_display_name_with_an_ascii_domain_is_accepted() -> None:
@@ -785,10 +842,15 @@ def test_a_preview_refuses_an_unknown_message_by_gmail_s_404(
     replay_fixture("oauth2_token", "write")
     replay_fixture("get_message", "missing")
     task, _, kwargs = PREVIEWS[name]
-    with pytest.raises(
-        NotFoundError, match=rf"^404 from GET /gmail/v1/users/me/messages/{UNKNOWN_MESSAGE}"
-    ):
+    with pytest.raises(NotFoundError) as info:
         task(DEMO, UNKNOWN_MESSAGE, **kwargs)
+    assert info.value.message == (
+        f"GET /gmail/v1/users/me/messages/{UNKNOWN_MESSAGE} answered HTTP 404 notFound: "
+        "Requested entity was not found. No message of this id stands in account demo: the id "
+        "may belong to another account, and a draft's id is not the id of its message; "
+        "list_messages (over MCP, the tool google_mail_list_messages) lists the account's "
+        "messages."
+    )
     assert gmail_calls(respx_mock) == [f"GET messages/{UNKNOWN_MESSAGE}"]
 
 
@@ -860,24 +922,24 @@ W: Any = tasks_write
         (lambda: W.send_message(DEMO, to=OWN, subject="s", body="b"), r"^to takes a list"),
         (
             lambda: W.create_draft(DEMO, to=[OWN], subject="a\nBcc: x", body="b"),
-            r"^subject holds no",
+            r"^subject must not hold",
         ),
         (
             lambda: W.create_draft(DEMO, to=[OWN], subject="a\x0bb", body="b"),
-            r"^subject holds no line break",
+            r"^subject must not hold a line break",
         ),
         (
             lambda: W.send_message(DEMO, to=[OWN], subject="a\u2028b", body="b", confirm=True),
-            r"^subject holds no line break",
+            r"^subject must not hold a line break",
         ),
         # 0.3.0 sent these two with the line break.
         (
             lambda: W.create_draft(DEMO, to=[OWN], subject="a\u2028", body="b"),
-            r"^subject holds no line break",
+            r"^subject must not hold a line break",
         ),
         (
             lambda: W.send_message(DEMO, to=[OWN], subject="a \x1e", body="b", confirm=True),
-            r"^subject holds no line break",
+            r"^subject must not hold a line break",
         ),
         (lambda: W.create_draft(DEMO, to=[OWN], subject=3, body="b"), r"^subject is text, e\.g\. "),
         (lambda: W.create_draft(DEMO, to=[OWN], subject="s", body=3), r"^body is the message's"),
@@ -885,7 +947,7 @@ W: Any = tasks_write
             lambda: W.send_message(
                 DEMO, to=[OWN], subject="s", body="b", cc=["a@example.com, b@x.org"]
             ),
-            r"^cc: each item is one address",
+            r"^cc\[0\]: each item is one address",
         ),
         (
             lambda: W.send_message(

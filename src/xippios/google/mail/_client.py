@@ -45,6 +45,7 @@ from xippios.core import (
     ConfigError,
     EnvVar,
     InvalidRequestError,
+    NotFoundError,
     QuotaPolicy,
     RateLimit,
     RateLimitError,
@@ -210,6 +211,133 @@ def _reason(response: httpx.Response) -> str | None:
     return reason if isinstance(reason, str) else None
 
 
+def _gmail_said(response: httpx.Response, where: str) -> str | None:
+    """``<where> answered HTTP <status> <reason>: <message>``, Gmail's words whole.
+
+    ``None`` where the answer names no ``reason``, so that core's mapping words it; the
+    ``message`` is left out where the answer holds none.
+    """
+    reason = _reason(response)
+    if reason is None:
+        return None
+    message = (_error(response) or {}).get("message")
+    said = f": {message.strip()}" if isinstance(message, str) and message.strip() else ""
+    return f"{where} answered HTTP {response.status_code} {reason}{said}"
+
+
+_GMAIL_PATH = httpx.URL(BASE_URL).path + "/"
+"""The path that every Gmail request of the package starts with, ``/gmail/v1/users/me/``."""
+_LIST_DRAFTS = "list_drafts (over MCP, the tool google_mail_list_drafts) lists the account's drafts"
+_UNKNOWN: dict[str, tuple[str, str]] = {
+    "message": (
+        "No message of this id",
+        "the id may belong to another account, and a draft's id is not the id of its message; "
+        "list_messages (over MCP, the tool google_mail_list_messages) lists the account's "
+        "messages",
+    ),
+    "thread": (
+        "No thread of this id",
+        "the id may belong to another account, and a thread is named by the thread_id that its "
+        "messages carry; list_messages (over MCP, the tool google_mail_list_messages) lists them",
+    ),
+    "draft": (
+        "No draft of this id",
+        "the id may belong to another account, a draft's id is not the id of its message, and "
+        f"a draft sent or deleted stands no more; {_LIST_DRAFTS}",
+    ),
+    "deletion": (
+        "No draft of this id",
+        "a deletion sent twice meets this, as do an id of another account and the id of a "
+        f"draft's message; {_LIST_DRAFTS}",
+    ),
+    "label": (
+        "No label of this id",
+        "a label is named by its id, not by its name, a system label's in capitals such as "
+        "INBOX, and the id may belong to another account; list_labels (over MCP, the tool "
+        "google_mail_list_labels) lists the account's labels by id",
+    ),
+    "attachment": (
+        "No such message or attachment",
+        "the message's id may belong to another account, and an attachment's id is the "
+        "attachment_id that get_message (over MCP, the tool google_mail_get_message) lists for "
+        "its message",
+    ),
+}
+"""What a 404 on a record's path says after Gmail's words, by the record: its subject, then
+``stands in <account>: `` and what to check. Gmail's 404 cannot tell a record that is gone from
+an id that never named one, so each names every cause that a caller can check."""
+
+
+def _record_of(request: httpx.Request) -> str | None:
+    """The key of ``_UNKNOWN`` for the record that ``request``'s path names by an id, if any.
+
+    A message's attachment, a message, a thread, a draft, its deletion apart, and a label; the
+    send of a draft names the draft in its body. Lists and the profile name none.
+    """
+    path = request.url.path
+    if not path.startswith(_GMAIL_PATH):
+        return None
+    match path.removeprefix(_GMAIL_PATH).split("/"):
+        case ["messages", _, "attachments", _]:
+            return "attachment"
+        case ["messages", "send"]:
+            return None
+        case ["messages", _] | ["messages", _, "modify" | "trash" | "untrash"]:
+            return "message"
+        case ["threads", _, *_]:
+            return "thread"
+        case ["drafts", "send"]:
+            return "draft"
+        case ["drafts", _]:
+            return "deletion" if request.method == "DELETE" else "draft"
+        case ["labels", _]:
+            return "label"
+    return None
+
+
+_ATTACHMENT_NAMED = (
+    "An attachment is named by its message's id and the attachment_id that get_message (over "
+    "MCP, the tool google_mail_get_message) lists for that message"
+)
+_LABEL_NAMED = (
+    "A label is named by its id, not by its name, a system label's in capitals such as INBOX, "
+    "and list_labels (over MCP, the tool google_mail_list_labels) lists the account's labels "
+    "by id"
+)
+
+
+def _what_to_check(request: httpx.Request, message: str) -> str | None:
+    """What a 400 of Gmail on ``request`` says after Gmail's words, where the package knows it.
+
+    Gmail answered an attachment id that names no attachment with HTTP 400 ``Invalid attachment
+    token``, and ``labelIds`` of ``inbox`` and of ``Receipts``, which no label has as its id,
+    with HTTP 400 ``Invalid label: <value>`` (``docs/upstream/OBSERVED.md``).
+    ``messages.attachments.get`` takes no parameter but the two ids, so a 400 on its path is
+    about them; a 400 of ``messages.list`` is about a label where Gmail's message says so.
+    """
+    if _record_of(request) == "attachment":
+        return _ATTACHMENT_NAMED
+    if request.url.path == f"{_GMAIL_PATH}messages" and message.startswith("Invalid label"):
+        return _LABEL_NAMED
+    return None
+
+
+def _not_found(response: httpx.Response, where: str, named: str) -> NotFoundError | None:
+    """Gmail's 404 in its own words, and what to check where the path names a record by id.
+
+    ``None`` where the answer names no ``reason``, for core's mapping.
+    """
+    said = _gmail_said(response, where)
+    if said is None:
+        return None
+    record = _record_of(response.request)
+    if record is None:
+        return NotFoundError(said, source=SOURCE)
+    subject, check = _UNKNOWN[record]
+    sentence = said if said.endswith((".", "!", "?")) else f"{said}."
+    return NotFoundError(f"{sentence} {subject} stands in {named}: {check}.", source=SOURCE)
+
+
 def _accepted_scopes(response: httpx.Response) -> list[str]:
     """The scopes a refused method accepts, from its ``WWW-Authenticate`` challenge.
 
@@ -282,7 +410,9 @@ def classify(
     - HTTP 400 with both, whatever the reason: ``InvalidRequestError`` with upstream's own
       message, which the page says to adjust the call by. The page names ``badRequest`` alone
       and says of the causes it lists there that "This list isn't exhaustive; other issues
-      can cause a 400 error", so the shape decides.
+      can cause a 400 error", so the shape decides. On an attachment's path, and on
+      ``messages.list`` where Gmail's message starts ``Invalid label``, a sentence after
+      Gmail's words says how the attachment or the label is named (``_what_to_check``).
     - HTTP 403 ``rateLimitExceeded`` or ``userRateLimitExceeded``: ``RateLimitError``
       with ``retry_after`` ``RATE_LIMIT_WAIT`` (60 s), the per-minute quota's window;
       the quota policy marks the account's quota spent for as long (``quota_spent``).
@@ -308,12 +438,22 @@ def classify(
       Gmail refused the token before it acted, the call can be sent again, and the next call
       refreshes first. The message says which, by the method.
 
+    - HTTP 403 of any other reason: ``AuthError`` with Gmail's ``reason`` and ``message``
+      whole, ``<method> <path> answered HTTP 403 <reason>: <message>``.
+    - HTTP 404: ``NotFoundError`` with Gmail's ``reason`` and ``message`` whole, and, where
+      the path names a message, a thread, a draft, an attachment or a label by its id, a
+      sentence that no such record stands in the account and what to check: the id may
+      belong to another account, a draft's id is not its message's, a label is named by its
+      id (``_UNKNOWN``). A draft's deletion says that a deletion sent twice meets it, since
+      Gmail's 404 cannot tell a draft deleted from an id that never named one.
+
     A 429 keeps core's mapping, ``RateLimitError`` with upstream's ``Retry-After`` when
     it sends one; without one the quota policy holds the account's requests back for its
     ``QUOTA_WINDOW`` (60 s), the fallback. Everything else falls through (``None``): a 400
-    in another shape is core's ``UpstreamError``, a 401 or 403 of another reason its
-    ``AuthError``, a 404 its ``NotFoundError``. Messages name the method and the path,
-    never the host or the query (conventions §5), and the account by name, never a token.
+    in another shape is core's ``UpstreamError``, a 401 of another reason, or a 403 or 404
+    that names no ``reason``, its ``AuthError`` or ``NotFoundError``. Messages name the
+    method and the path, never the host or the query (conventions §5), and the account by
+    name, never a token; the package's own words add no value of the mailbox.
 
     The granted scopes come from the account's auth: each account's client is built on
     ``account_config(auth)``, whose ``classify`` is this function bound to that client's
@@ -327,7 +467,7 @@ def classify(
         auth: The account's auth, bound by ``account_config``.
     """
     status = response.status_code
-    if status not in (400, 401, 403):
+    if status not in (400, 401, 403, 404):
         return None
     reason = _reason(response)
     where = request_description(response)
@@ -335,8 +475,15 @@ def classify(
         message = (_error(response) or {}).get("message")
         if reason is None or not isinstance(message, str) or not message.strip():
             return None
-        return InvalidRequestError(f"{where} answered HTTP 400 {reason}: {message}", source=SOURCE)
+        answered = f"{where} answered HTTP 400 {reason}: {message}"
+        check = _what_to_check(response.request, message)
+        if check is not None:
+            sentence = answered if answered.endswith((".", "!", "?")) else f"{answered}."
+            answered = f"{sentence} {check}."
+        return InvalidRequestError(answered, source=SOURCE)
     named = f"account {auth.account}" if auth is not None else "the account"
+    if status == 404:
+        return _not_found(response, where, named)
     if status == 403 and reason in QUOTA_REASONS:
         return RateLimitError(
             f"{where} answered HTTP 403 {reason}: {named} spent Gmail's per-minute quota; "
@@ -378,6 +525,9 @@ def classify(
             status=status,
             source=SOURCE,
         )
+    if status == 403:
+        said = _gmail_said(response, where)
+        return None if said is None else AuthError(said, status=status, source=SOURCE)
     return None
 
 

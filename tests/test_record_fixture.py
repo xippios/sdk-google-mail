@@ -1511,6 +1511,68 @@ def test_a_read_s_5xx_is_not_recorded(
     assert not (tmp_path / "fixtures").exists()
 
 
+def gmail_403(reason: str, message: str) -> dict[str, Any]:
+    """The sample for ``reason`` of ``docs/upstream/pages/handle-errors.md``, an HTTP 403."""
+    error = {"domain": "global", "reason": reason, "message": message}
+    return {"error": {"errors": [error], "code": 403, "message": message}}
+
+
+def test_a_read_s_403_is_recorded_as_a_404_and_a_400_are(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A refusal of the read that is no spent quota is written as the task's fixture, so that a
+    replay holds its class, ``AuthError``.
+
+    NOT RECORDED: the sample for ``domainPolicy`` of ``docs/upstream/pages/handle-errors.md``,
+    which no read of the demo account was seen to send (conventions §10, kind 2).
+    """
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "ok")
+    body = gmail_403("domainPolicy", "The domain administrators have disabled Gmail apps.")
+    read = respx_mock.get(f"{GMAIL}/messages/1000000000000000").respond(403, json=body)
+    assert recorder.main(["get_message", "refused", "id=1000000000000000"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "sent: GET 403 (60 quota units)"
+    assert lines[1].startswith("get_message raised AuthError: ")
+    assert lines[1].endswith("; its answer is recorded")
+    assert lines[2].endswith("-> fixtures/get_message/refused.json")
+    written = load_fixture(tmp_path / "fixtures" / "get_message" / "refused.json")
+    assert written.response.status == 403
+    assert json.loads(written.response.body) == body
+    assert read.call_count == 1
+
+
+def test_a_read_s_403_of_a_spent_quota_is_not_recorded(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A spent quota is no refusal of the read as asked: the line ``sent:`` and the error,
+    nothing written, as for a 5xx.
+
+    NOT RECORDED: the sample for ``userRateLimitExceeded`` of
+    ``docs/upstream/pages/handle-errors.md`` (conventions §10, kind 2).
+    """
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "ok")
+    body = gmail_403("userRateLimitExceeded", "User Rate Limit Exceeded")
+    respx_mock.get(f"{GMAIL}/messages/1000000000000000").respond(403, json=body)
+    assert recorder.main(["get_message", "refused", "id=1000000000000000"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "sent: GET 403 (60 quota units)"
+    assert lines[1].startswith("nothing written: get_message raised RateLimitError: ")
+    assert not (tmp_path / "fixtures").exists()
+
+
 @pytest.mark.parametrize(
     ("method", "path", "units"),
     [
