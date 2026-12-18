@@ -138,14 +138,14 @@ _OAUTH_CODE = re.compile(r"[a-z][a-z_]{0,63}")
 (``docs/upstream/pages/oauth2-web-server.md``). A code of another shape is not shown, since the
 answer may echo what it was sent."""
 RESTORE_CLIENT = "https://support.google.com/cloud/answer/15549257"
+"""Google's help on OAuth clients, which says that a deleted client can be restored within 30
+days of its deletion, as ``oauth2-web-server.md`` says under ``deleted_client``."""
 SCOPE_SETS_NAMED = (
     "--scopes write for an account that the write tools serve, or --scopes read for one that "
     "only reads"
 )
 """The scope set of each kind of account, in every message that names the consent tool's
 re-run: the tool asks for ``--scopes read`` by default, which serves no write."""
-"""Google's help on OAuth clients, which says that a deleted client can be restored within 30
-days of its deletion, as ``oauth2-web-server.md`` says under ``deleted_client``."""
 
 
 def _oauth_error(response: httpx.Response) -> str | None:
