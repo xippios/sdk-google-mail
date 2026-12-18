@@ -66,11 +66,21 @@ and, under demo's write grant (``gmail.modify``), in this order::
     R untrash_message ok id=<the message search_messages/trashed.json found> confirm=true
     R trash_message again id=<that id> confirm=true
     R modify_message trash_label id=<that id> remove_label_ids=TRASH confirm=true
+    R send_message kept subject="xippios-live kept" body=<text> confirm=true
+    R create_draft kept subject="Re: xippios-live kept" body=<text> html=<HTML>
+      attachments=<a text file> in_reply_to_message_id=<the id send_message/kept.json
+      answered> confirm=true
+    R update_draft preview id=<the id create_draft/kept_2.json answered> subject= body=<text>
+    R update_draft kept id=<that id> subject= body=<text> confirm=true
+    R get_draft kept id=<that id>
+    R delete_draft kept id=<that id> confirm=true
+    R trash_message kept id=<the id send_message/kept.json answered> confirm=true
 
 the reads of the drafts, the sent draft and its reply's thread, those of the attached
 message and its two files, the reads of the label between its making and its change and
-after its deletion, and the search of a marked message in the trash before its restore, among
-the writes, as each needs the one before it. A recording keeps ``att-<n>`` in the place of an
+after its deletion, the search of a marked message in the trash before its restore, and the
+read of the reply draft after an update that kept its conversation, among the writes, as each
+needs the one before it. A recording keeps ``att-<n>`` in the place of an
 attachment's id, and the recorder prints none, so the id that ``get_attachment`` takes comes
 from Gmail's answer to the ``get_message`` before it, read in the process that records that
 answer, before the scrub; no other read is sent for it.

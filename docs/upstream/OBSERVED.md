@@ -18,7 +18,9 @@ were sent to settle them (https://github.com/xippios/sdk-google-mail/issues/96,
 https://github.com/xippios/sdk-google-mail/issues/21,
 https://github.com/xippios/sdk-google-mail/issues/7,
 https://github.com/xippios/sdk-google-mail/issues/22,
-https://github.com/xippios/sdk-google-mail/issues/24).
+https://github.com/xippios/sdk-google-mail/issues/24). The probe of 2026-12-18 comes from
+the recordings of that day, whose requests were sent for an update that keeps a draft's
+conversation (https://github.com/xippios/sdk-google-mail/issues/131).
 
 ## Refusals
 
@@ -184,11 +186,15 @@ on the message that `gmail.users.messages.trash` had just trashed again; samples
 `discovery.json` says that `drafts.update` "Replaces a draft's content." and names the draft by
 its `id`, but not what becomes of its message's. Gmail's answer kept the draft's `id` and
 gave its `message` a new `id`. The draft had been stored outside any thread, and its
-`threadId` changed with the message's, to the new message's `id`.
+`threadId` changed with the message's, to the new message's `id`. A reply draft, stored in
+the thread of the message that it answers and updated with that `threadId`, its In-Reply-To,
+its References and its subject, kept its thread, and its message took a new `id` too.
 
 Probe: 2026-12-04, `gmail.users.drafts.update` on a draft that `gmail.users.drafts.create`
 had stored just before; samples `tests/fixtures/create_draft/source.json` and
-`tests/fixtures/update_draft/ok.json`.
+`tests/fixtures/update_draft/ok.json`; and 2026-12-18, `gmail.users.drafts.update` on a reply
+draft that `gmail.users.drafts.create` had stored in its original's thread; samples
+`tests/fixtures/create_draft/kept_2.json` and `tests/fixtures/update_draft/kept_2.json`.
 
 ### `drafts.send` answers the sent message under an id of its own
 
