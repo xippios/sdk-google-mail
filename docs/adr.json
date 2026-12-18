@@ -20,6 +20,22 @@
       ],
       "amends": [],
       "supersedes": [],
+      "other": [
+        "Decision 3 changed in part by ADR-0002 (2026-12-18)"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "ADR-0002",
+      "number": 2,
+      "title": "The decoded view of a message",
+      "path": "docs/adr/0002-the-decoded-view-of-a-message.md",
+      "status": "Accepted",
+      "date": "2026-12-18",
+      "decided_by": "https://github.com/xippios/sdk-google-mail/issues/134",
+      "amended": [],
+      "amends": [],
+      "supersedes": [],
       "other": [],
       "superseded_by": null
     }

@@ -1,6 +1,6 @@
 # ADR-0001: Two scope sets, one consent per account, the decoded view and servers on loopback
 
-Status: Accepted · Date: 2026-12-02 · Decided by https://github.com/xippios/sdk-core/issues/484 · Amended 2026-12-04 by https://github.com/xippios/sdk-google-mail/issues/25 · Amended 2026-12-04 by https://github.com/xippios/sdk-google-mail/issues/7
+Status: Accepted · Date: 2026-12-02 · Decided by https://github.com/xippios/sdk-core/issues/484 · Amended 2026-12-04 by https://github.com/xippios/sdk-google-mail/issues/25 · Amended 2026-12-04 by https://github.com/xippios/sdk-google-mail/issues/7 · Decision 3 changed in part by ADR-0002 (2026-12-18)
 
 ## Context
 
