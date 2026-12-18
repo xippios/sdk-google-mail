@@ -111,7 +111,9 @@ message it writes carries ``MARK``, ``xippios-live``, in its Subject.
   records (1 unit, not recorded), never from a file or a variable; ``self_only`` then
   refuses, before the task runs, a To, Cc or Bcc that is not that address.
 - A composing task's ``subject`` carries ``MARK``, or the recording is refused before any
-  request. ``modify_message``, ``trash_message`` and ``untrash_message`` read the message's
+  request; an ``update_draft`` that names no original may take an empty ``subject``, which
+  keeps the draft's own, held to the marker below (``keeps_subject``).
+  ``modify_message``, ``trash_message`` and ``untrash_message`` read the message's
   Subject first (``format=metadata``, 20 units, not recorded) and refuse one without the
   marker.
 - ``update_draft``, ``send_draft`` and ``delete_draft`` read the draft's headers first
@@ -834,7 +836,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             args.task_arguments = task_arguments(args.operation, pairs)
         except ValueError as refused:
             parser.error(str(refused))
-        if args.operation in COMPOSING and MARK not in args.task_arguments["subject"]:
+        if (
+            args.operation in COMPOSING
+            and MARK not in args.task_arguments["subject"]
+            and not keeps_subject(args.operation, args.task_arguments)
+        ):
             parser.error(f"every message demo writes carries {MARK} in its subject")
         named = args.task_arguments.get("name")
         if args.operation in NAMING_LABELS and named is not None and MARK not in named:
@@ -852,6 +858,21 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         if operation.method == "POST" and set(args.params) - set(operation.path_params):
             parser.error(f"{args.operation} sends an empty body and takes only its path's id")
     return args
+
+
+def keeps_subject(name: str, arguments: dict[str, Any]) -> bool:
+    """Whether the task keeps the stored draft's subject, which then needs no ``MARK`` given.
+
+    An ``update_draft`` with an empty ``subject`` that names no original keeps the draft's
+    own subject, and ``prepare_write`` reads the draft and refuses one whose subject carries
+    no ``MARK`` before the task runs. With an original named, an empty subject would take the
+    original's, which no check reads.
+    """
+    return (
+        name == "update_draft"
+        and arguments.get("subject") == ""
+        and arguments.get("in_reply_to_message_id") is None
+    )
 
 
 def self_only(arguments: dict[str, Any], own: str) -> None:

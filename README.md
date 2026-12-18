@@ -236,7 +236,15 @@ as `google_mail_search_messages` shows one, show its sender, subject and labels 
 id that names no message; `google_mail_modify_message` reads the mailbox's labels too and
 refuses a label id that no label has. The three tools that take a draft's `id` read the draft
 first, as `google_mail_get_draft` does, and refuse an id that names no draft before any
-write; the read server's `google_mail_list_drafts` lists the drafts' ids. The tools that
+write; the read server's `google_mail_list_drafts` lists the drafts' ids, and shows whether
+a draft was stored or deleted where a confirmed call failed. `google_mail_update_draft`
+without `in_reply_to_message_id` keeps the draft's conversation, its thread, In-Reply-To and
+References, where the draft answers a message, and an empty `subject` keeps the draft's
+subject; its confirmed call reads the draft's headers first (`format=metadata`, 20 units),
+and a draft leaves its conversation by a new draft alone. The update's message is the call's
+whole message: a file or an HTML part of the draft that the call does not give again is
+removed, and the preview's `warnings` names each, as the previews of the three tools that
+compose name a subject that stays empty. The tools that
 change and delete a label read it first, as `google_mail_get_label` does, show it in the
 preview and refuse an id that names no label, and `google_mail_update_label` changes only the
 fields that it is given; the preview of `google_mail_create_label` shows the fields that the
@@ -305,7 +313,7 @@ exactly tasks.__all__ and tasks_write.__all__. -->
 | `GET gmail/v1/users/{userId}/drafts` (`users.drafts.list`) | `list_drafts(account, *, q=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_drafts` | available; ids only, one page, and `next_page_token`; `q` in Gmail's search syntax, verbatim |
 | `GET gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.get`, `format=full`) | `get_draft(account, id)` | `google_mail_get_draft` | available; the draft's id and its message's decoded view, text only |
 | `POST gmail/v1/users/{userId}/drafts` (`users.drafts.create`) | `create_draft(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_create_draft` (write server) | available; a preview unless `confirm=True`, which reads the account's address (`users.getProfile`); an HTML part and attachments on request, 500 recipients at most; a reply reads the original's headers (`users.messages.get`, `format=metadata`) |
-| `PUT gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.update`) | `update_draft(account, id, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_update_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and the account's address (`users.getProfile`) and refuses an unknown id; an HTML part and attachments on request; a reply reads the original's headers |
+| `PUT gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.update`) | `update_draft(account, id, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_update_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and the account's address (`users.getProfile`) and refuses an unknown id, its `warnings` naming each file and HTML part of the draft that the call drops; an HTML part and attachments on request; a reply reads the original's headers, and without one the draft keeps its conversation and, for an empty `subject`, its subject, which the confirmed call reads first (`users.drafts.get`, `format=metadata`) |
 | `POST gmail/v1/users/{userId}/drafts/send` (`users.drafts.send`) | `send_draft(account, id, *, confirm=False)` | `google_mail_send_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`), shows its headers, first lines and attachments and refuses an unknown id |
 | `DELETE gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.delete`) | `delete_draft(account, id, *, confirm=False)` | `google_mail_delete_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and refuses an unknown id; deleted permanently, not trashed |
 | `POST gmail/v1/users/{userId}/messages/send` (`users.messages.send`) | `send_message(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_send_message` (write server) | available; a preview unless `confirm=True`, which reads the account's address (`users.getProfile`); plain text in UTF-8, an HTML part and attachments on request, 500 recipients at most, From set by Gmail |
