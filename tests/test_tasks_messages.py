@@ -371,10 +371,15 @@ def test_list_messages_refuses_a_page_size_outside_gmail_s_bound(
 
 
 def test_a_page_token_that_no_page_gave_is_refused_by_gmail(replay_fixture: ReplayFixture) -> None:
+    """Gmail's words whole and nothing after them: another 400 of the list than ``Invalid
+    label`` gets no label's hint."""
     replay_fixture("oauth2_token", "ok")
     route = replay_fixture("list_messages", "bad_token")
-    with pytest.raises(InvalidRequestError, match=r"HTTP 400 invalidArgument: Invalid pageToken"):
+    with pytest.raises(InvalidRequestError) as info:
         tasks.list_messages(DEMO, page_token="not-a-page-token")
+    assert info.value.message == (
+        "GET /gmail/v1/users/me/messages answered HTTP 400 invalidArgument: Invalid pageToken"
+    )
     assert sent_urls(route) == [recorded("list_messages", "bad_token").request.url]
 
 
