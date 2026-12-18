@@ -237,25 +237,112 @@ def test_list_messages_takes_its_next_page_by_the_token_of_the_first(
     assert sent_query(second)["pageToken"] == answer("list_messages", "ok")["nextPageToken"]
 
 
-@pytest.mark.parametrize(
-    ("case", "arguments"),
-    [
-        ("unknown_label", {"label_ids": ["Label_0000000000"]}),
-        ("updates", {"q": "category:updates", "max_results": 1}),
-    ],
-)
-def test_an_answer_without_messages_is_an_empty_page(
-    replay_fixture: ReplayFixture, case: str, arguments: dict[str, Any]
-) -> None:
-    """Gmail leaves ``messages`` out where nothing matches, an unknown label id among it,
-    which it does not refuse (``docs/upstream/OBSERVED.md``)."""
+def test_an_answer_without_messages_is_an_empty_page(replay_fixture: ReplayFixture) -> None:
+    """Gmail leaves ``messages`` out where nothing matches (``docs/upstream/OBSERVED.md``)."""
     replay_fixture("oauth2_token", "ok")
-    route = replay_fixture("list_messages", case)
-    result = tasks.list_messages(DEMO, **arguments)
-    assert "messages" not in answer("list_messages", case)
+    route = replay_fixture("list_messages", "updates")
+    result = tasks.list_messages(DEMO, q="category:updates", max_results=1)
+    assert "messages" not in answer("list_messages", "updates")
     assert (result.data.messages, result.data.next_page_token) == ([], None)
     assert result.data.result_size_estimate == 0
-    assert sent_urls(route) == [recorded("list_messages", case).request.url]
+    assert sent_urls(route) == [recorded("list_messages", "updates").request.url]
+
+
+UNKNOWN_LABEL = "Label_0000000000"
+"""The label id of ``list_messages/unknown_label``, which no label of the mailbox has."""
+LACKING = (
+    f"label_ids holds {UNKNOWN_LABEL!r}, which no label of account demo has as its id; a label "
+    "is named by its id, not by its name, a system label's in capitals such as INBOX, and "
+    "list_labels (over MCP, the tool google_mail_list_labels) lists the label ids. "
+)
+"""The first sentence of the refusal of ``UNKNOWN_LABEL``, before what was sent."""
+
+
+def gmail_calls(respx_mock: respx.MockRouter) -> list[str]:
+    """What went to Gmail, by method and path; the token request left out."""
+    return [
+        f"{call.request.method} {call.request.url.path.removeprefix('/gmail/v1/users/me/')}"
+        for call in respx_mock.calls
+        if call.request.url.host == "gmail.googleapis.com"
+    ]
+
+
+def test_a_label_id_that_no_label_has_is_refused_after_the_empty_answer(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """Gmail answers an unknown label id with an empty list (``docs/upstream/OBSERVED.md``),
+    so the task reads the labels once and refuses the id, saying what was sent."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("list_messages", "unknown_label")
+    replay_fixture("list_labels", "ok")
+    assert UNKNOWN_LABEL not in {label["id"] for label in answer("list_labels", "ok")["labels"]}
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.list_messages(DEMO, label_ids=[UNKNOWN_LABEL])
+    assert info.value.message == LACKING + (
+        "The messages were listed, a messages.list of 5 quota units that matched no message, "
+        "and the mailbox's labels read, a labels.list of 1."
+    )
+    assert gmail_calls(respx_mock) == ["GET messages", "GET labels"]
+
+
+def test_a_search_refuses_a_label_id_that_no_label_has_after_the_empty_answer(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """NOT RECORDED as such: ``list_messages/unknown_label``, sent without ``q``, answers the
+    search's list with ``q`` too, as Gmail answers a label id that no label has whatever the
+    query, since every message listed must carry the label (conventions §10, kind 3)."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("list_messages", "unknown_label")
+    replay_fixture("list_labels", "ok")
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.search_messages(DEMO, "newer_than:1y", label_ids=["INBOX", UNKNOWN_LABEL])
+    assert info.value.message == LACKING + (
+        "The messages were searched, a messages.list of 5 quota units that matched no message, "
+        "and the mailbox's labels read, a labels.list of 1."
+    )
+    assert gmail_calls(respx_mock) == ["GET messages", "GET labels"]
+
+
+def test_a_label_that_stands_keeps_the_empty_answer_after_the_read_of_the_labels(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """A label without such messages is no mistake: the empty page comes back as Gmail gave it.
+
+    NOT RECORDED as such: ``list_messages/updates``, the empty answer to
+    ``q=category:updates``, answers the call that adds ``labelIds=INBOX``, as Gmail answers a
+    query that matched no message whatever label narrows it (conventions §10, kind 3).
+    """
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("list_messages", "updates")
+    labels = replay_fixture("list_labels", "ok")
+    result = tasks.list_messages(DEMO, q="category:updates", label_ids=["INBOX"])
+    assert (result.data.messages, result.data.result_size_estimate) == ([], 0)
+    assert labels.call_count == 1
+    assert gmail_calls(respx_mock) == ["GET messages", "GET labels"]
+
+
+def test_an_answer_with_messages_reads_no_labels(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("list_messages", "label")
+    result = tasks.list_messages(DEMO, label_ids=["INBOX"])
+    assert result.data.messages
+    assert gmail_calls(respx_mock) == ["GET messages"], "one request, no read of the labels"
+
+
+@pytest.mark.parametrize("max_results", [0, 501])
+def test_list_messages_refuses_a_page_size_outside_gmail_s_bound(
+    respx_mock: respx.MockRouter, max_results: int
+) -> None:
+    """``discovery.json``: "The maximum allowed value for this field is 500"; 0.4.0 sent both."""
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.list_messages(DEMO, max_results=max_results)
+    assert info.value.message == (
+        f"max_results is {max_results}; list_messages takes 1 to 500 ids a page, Gmail's bound, "
+        "or none for Gmail's default of 100. Nothing was sent."
+    )
+    assert not respx_mock.calls
 
 
 def test_a_page_token_that_no_page_gave_is_refused_by_gmail(replay_fixture: ReplayFixture) -> None:
@@ -520,7 +607,7 @@ def test_the_default_page_names_upstream_s_own_and_why_it_is_smaller() -> None:
     assert f"default {shown}, smaller than upstream's default of {default}, since each" in text
     assert inspect.signature(tasks.list_messages).parameters["max_results"].default is None
     listed = " ".join((tasks.list_messages.__doc__ or "").split())
-    assert f"upstream's default {default}, at most {most}" in listed
+    assert f"from 1 to {most}, e.g. ``10``; upstream's default {default}" in listed
 
 
 @pytest.mark.parametrize("name", ["list_messages", "search_messages", "list_drafts"])
@@ -660,15 +747,47 @@ def test_get_message_returns_the_decoded_view(replay_fixture: ReplayFixture) -> 
 
 
 @pytest.mark.parametrize(
-    ("task", "endpoint"), [(tasks.get_message, "get_message"), (tasks.get_thread, "get_thread")]
+    ("task", "endpoint", "path", "record", "check"),
+    [
+        (
+            tasks.get_message,
+            "get_message",
+            "messages",
+            "message",
+            "the id may belong to another account, and a draft's id is not the id of its "
+            "message; list_messages (over MCP, the tool google_mail_list_messages) lists the "
+            "account's messages",
+        ),
+        (
+            tasks.get_thread,
+            "get_thread",
+            "threads",
+            "thread",
+            "the id may belong to another account, and a thread is named by the thread_id that "
+            "its messages carry; list_messages (over MCP, the tool google_mail_list_messages) "
+            "lists them",
+        ),
+    ],
+    ids=["get_message", "get_thread"],
 )
-def test_an_unknown_id_is_gmail_s_404(
-    replay_fixture: ReplayFixture, task: Callable[..., Result[Any]], endpoint: str
+def test_an_unknown_id_is_gmail_s_404_with_what_to_check(
+    replay_fixture: ReplayFixture,
+    task: Callable[..., Result[Any]],
+    endpoint: str,
+    path: str,
+    record: str,
+    check: str,
 ) -> None:
+    """Gmail's reason and message whole, then what the caller can check: 0.4.0 gave the first
+    200 characters of the answer's JSON, cut inside it."""
     replay_fixture("oauth2_token", "ok")
     route = replay_fixture(endpoint, "missing")
-    with pytest.raises(NotFoundError, match=r"^404 from GET /gmail/v1/users/me/"):
+    with pytest.raises(NotFoundError) as info:
         task(DEMO, "1000000000000000")
+    assert info.value.message == (
+        f"GET /gmail/v1/users/me/{path}/1000000000000000 answered HTTP 404 notFound: Requested "
+        f"entity was not found. No {record} of this id stands in account demo: {check}."
+    )
     assert sent_urls(route) == [recorded(endpoint, "missing").request.url]
     assert route.call_count == 1, "a 404 is not sent again"
 

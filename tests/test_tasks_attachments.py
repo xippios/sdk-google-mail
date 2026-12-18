@@ -459,7 +459,7 @@ def _send(**given: Any) -> Callable[[], Any]:
         (_send(attachments=[NOTE | {"filename": " "}]), r"^attachments\[0\]\.filename is the"),
         (
             _send(attachments=[NOTE, NOTE | {"filename": "a\r\nBcc: x"}]),
-            r"^attachments\[1\]\.filename holds no line break",
+            r"^attachments\[1\]\.filename must not hold a line break",
         ),
         (_send(attachments=[NOTE | {"mime_type": "pdf"}]), r"^attachments\[0\]\.mime_type is a"),
         (
@@ -496,7 +496,9 @@ def test_a_file_name_with_any_line_break_is_refused_before_any_request(
     composer and, for a reply, before the read of the original."""
     file = NOTE | {"filename": f"a{brk}b.txt"}
     for reply in ({}, {"in_reply_to_message_id": MESSAGE}):
-        with pytest.raises(InvalidRequestError, match=r"^attachments\[0\]\.filename holds no line"):
+        with pytest.raises(
+            InvalidRequestError, match=r"^attachments\[0\]\.filename must not hold a line"
+        ):
             W.send_message(DEMO, to=[OWN], subject="s", body="b", attachments=[file], **reply)
     assert not respx_mock.calls
 
@@ -559,7 +561,9 @@ def test_the_idna_form_is_uts_46_and_idna_2008() -> None:
 def test_a_domain_that_is_no_internationalized_name_is_refused(
     respx_mock: respx.MockRouter,
 ) -> None:
-    with pytest.raises(InvalidRequestError, match=r"^bcc: the domain of an address is not a valid"):
+    with pytest.raises(
+        InvalidRequestError, match=r"^bcc\[0\]: the domain of an address is not a valid"
+    ):
         W.send_message(DEMO, to=[OWN], subject="s", body="b", bcc=["j@bücher-.example"])
     assert not respx_mock.calls
 

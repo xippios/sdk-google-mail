@@ -243,18 +243,18 @@ def test_a_thread_cut_whose_first_message_alone_passes_the_cap_names_no_resume()
 @pytest.mark.parametrize(
     ("status", "error", "message"),
     [
-        (400, UpstreamError, "400 from POST /token: Bad Request"),
-        (403, AuthError, "403 from POST /token: Forbidden"),
-        (503, UpstreamError, "503 from POST /token: Service Unavailable"),
+        (400, UpstreamError, "400 from POST /token: Bad Request (error invalid_client)"),
+        (403, AuthError, "403 from POST /token: Forbidden (error invalid_client)"),
+        (503, UpstreamError, "503 from POST /token: Service Unavailable (error invalid_client)"),
     ],
 )
 def test_a_token_answer_the_package_does_not_know_is_quoted_nowhere(
     respx_mock: respx.MockRouter, status: int, error: type[Exception], message: str
 ) -> None:
-    """Not the two the package knows, HTTP 400 ``invalid_grant`` and HTTP 401
-    ``invalid_client``: the status, the request and the reason phrase, and nothing of the
-    answer, which a token endpoint may write from the credentials it was sent; the message
-    and the body quoted it before.
+    """Not the three the package knows, HTTP 400 ``invalid_grant``, HTTP 401
+    ``invalid_client`` and ``deleted_client``: the status, the request, the reason phrase and
+    the answer's ``error`` code, and nothing else of the answer, which a token endpoint may
+    write from the credentials it was sent; the message and the body quoted it before.
 
     NOT RECORDED as such: ``oauth2_token/invalid_client``, the token endpoint's recorded
     refusal of the client, its body and headers as recorded, served in memory at HTTP 400,

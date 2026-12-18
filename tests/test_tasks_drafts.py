@@ -34,12 +34,14 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from xippios.core import AsyncClient, NotFoundError, Result
+from xippios.core import AsyncClient, InvalidRequestError, NotFoundError, Result
 from xippios.core.testing import (
+    Fixture,
     ReplayFixture,
     fixture_path,
     load_fixture,
     mcp_call,
+    response_from_fixture,
     sent_bodies,
     sent_urls,
 )
@@ -54,6 +56,7 @@ from xippios.google.mail.models import (
     ComposePreview,
     DecodedDraft,
     Draft,
+    DraftDeleted,
     ListDraftsResponse,
     Message,
     OutgoingAttachment,
@@ -103,6 +106,11 @@ def assert_meta(result: Result[Any], endpoint: str, request: dict[str, Any]) -> 
     assert (meta.source, meta.endpoint, meta.tenant) == (SOURCE, endpoint, DEMO)
     assert meta.request == {"account": DEMO, **request}
     assert (meta.published_at, meta.vintage, meta.total) == (None, None, None)
+
+
+def recorded_fixture(endpoint: str, case: str) -> Fixture:
+    """The recording ``<endpoint>/<case>.json`` as core loads it."""
+    return load_fixture(fixture_path(FIXTURES, endpoint, case))
 
 
 def stored(replay_fixture: ReplayFixture) -> tuple[str, respx.Route]:
@@ -285,11 +293,21 @@ def test_get_draft_reads_it_whole_and_shows_its_message_as_the_decoded_view(
     assert_meta(result, DRAFTS_GET, {"id": draft_id, "format": "full"})
 
 
+NO_DRAFT = (
+    f"GET /gmail/v1/users/me/drafts/{UNKNOWN} answered HTTP 404 notFound: Requested entity was "
+    "not found. No draft of this id stands in account demo: the id may belong to another "
+    "account, a draft's id is not the id of its message, and a draft sent or deleted stands no "
+    "more; list_drafts (over MCP, the tool google_mail_list_drafts) lists the account's drafts."
+)
+"""What a read of ``get_draft/missing``'s id says: Gmail's words, then what to check."""
+
+
 def test_an_unknown_draft_is_gmail_s_404(replay_fixture: ReplayFixture) -> None:
     replay_fixture("oauth2_token", "ok")
     route = replay_fixture("get_draft", "missing")
-    with pytest.raises(NotFoundError, match=rf"^404 from GET /gmail/v1/users/me/drafts/{UNKNOWN}"):
+    with pytest.raises(NotFoundError) as info:
         tasks.get_draft(DEMO, UNKNOWN)
+    assert info.value.message == NO_DRAFT
     assert route.call_count == 1, "a 404 is not sent again"
 
 
@@ -449,9 +467,56 @@ def test_a_preview_refuses_an_unknown_draft_by_gmail_s_404(
     original."""
     replay_fixture("oauth2_token", "write")
     replay_fixture("get_draft", "missing")
-    with pytest.raises(NotFoundError, match=rf"^404 from GET /gmail/v1/users/me/drafts/{UNKNOWN}"):
+    with pytest.raises(NotFoundError) as info:
         preview()
+    assert info.value.message == NO_DRAFT
     assert gmail_calls(respx_mock) == [f"GET drafts/{UNKNOWN}"]
+
+
+def test_a_deletion_sent_twice_says_that_no_such_draft_stands(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The first deletion is Gmail's recorded answer, and the second meets a 404, which cannot
+    tell a draft deleted from an id that never named one: the refusal says that no such draft
+    stands and that a deletion sent twice meets it, and the class stays ``NotFoundError``.
+
+    NOT RECORDED: the second answer, composed from the row ``404 - Not Found`` of the table of
+    status codes in ``docs/upstream/pages/handle-errors.md``, in the error shape of the recorded
+    404s (conventions §10, kind 2); the first is ``delete_draft/ok`` at its own request.
+    """
+    replay_fixture("oauth2_token", "write")
+    deleted = recorded_fixture("delete_draft", "ok")
+    draft_id = deleted.request.url.rsplit("/", 1)[1]
+    said = "The requested resource couldn't be found."
+    error = {"message": said, "domain": "global", "reason": "notFound"}
+    gone = {"error": {"code": 404, "message": said, "errors": [error], "status": "NOT_FOUND"}}
+    route = respx_mock.delete(deleted.request.url)
+    route.side_effect = [response_from_fixture(deleted), httpx.Response(404, json=gone)]
+    first = tasks_write.delete_draft(DEMO, draft_id, confirm=True)
+    assert first.data == DraftDeleted(id=draft_id)
+    with pytest.raises(NotFoundError) as info:
+        tasks_write.delete_draft(DEMO, draft_id, confirm=True)
+    assert info.value.message == (
+        f"DELETE /gmail/v1/users/me/drafts/{draft_id} answered HTTP 404 notFound: {said} No "
+        "draft of this id stands in account demo: a deletion sent twice meets this, as do an "
+        "id of another account and the id of a draft's message; list_drafts (over MCP, the "
+        "tool google_mail_list_drafts) lists the account's drafts."
+    )
+    assert route.call_count == 2, "each deletion sent once"
+
+
+@pytest.mark.parametrize("max_results", [0, 501])
+def test_list_drafts_refuses_a_page_size_outside_gmail_s_bound(
+    respx_mock: respx.MockRouter, max_results: int
+) -> None:
+    """``discovery.json``: "The maximum allowed value for this field is 500"; 0.4.0 sent both."""
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.list_drafts(DEMO, max_results=max_results)
+    assert info.value.message == (
+        f"max_results is {max_results}; list_drafts takes 1 to 500 drafts a page, Gmail's bound, "
+        "or none for Gmail's default of 100. Nothing was sent."
+    )
+    assert not respx_mock.calls
 
 
 # Confirmed: the write alone ----------------------------------------------------------
