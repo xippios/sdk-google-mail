@@ -279,10 +279,13 @@ check: the id may belong to another account, a draft's id is not the id of its m
 is named by its id, and a draft's deletion sent twice meets the same refusal.
 `google_mail_list_messages` and `google_mail_list_drafts` take a `max_results` from 1 to 500,
 Gmail's bound, and refuse another before any request. `label_ids` takes ids as
-`google_mail_list_labels` lists them, a system label's in capitals (`INBOX`): where
+`google_mail_list_labels` lists them, a system label's in capitals (`INBOX`). Gmail refuses
+some ids that no label has itself, `inbox` among them, and the refusal says how a label is
+named; others it answers as an empty list (`docs/upstream/OBSERVED.md`), so where
 `google_mail_list_messages` or `google_mail_search_messages` finds no message, it reads the
-labels once more, one request of 1 quota unit, and refuses an id that no label has, which Gmail
-answers as an empty list (`docs/upstream/OBSERVED.md`). A refusal of a composed message names a
+labels once more, one request of 1 quota unit, and refuses an id that no label has. An
+attachment's id that names no attachment is refused by Gmail, and the refusal says that
+`google_mail_get_message` lists a message's attachment ids. A refusal of a composed message names a
 recipient by its place in its list, `to[2]`, never by its address, and says that a subject, an
 address or a file's name must not hold a line break.
 

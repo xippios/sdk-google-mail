@@ -18,9 +18,12 @@ were sent to settle them (https://github.com/xippios/sdk-google-mail/issues/96,
 https://github.com/xippios/sdk-google-mail/issues/21,
 https://github.com/xippios/sdk-google-mail/issues/7,
 https://github.com/xippios/sdk-google-mail/issues/22,
-https://github.com/xippios/sdk-google-mail/issues/24). The probe of 2026-12-18 comes from
+https://github.com/xippios/sdk-google-mail/issues/24). The probes of 2026-12-18 come from
 the recordings of that day, whose requests were sent for an update that keeps a draft's
-conversation (https://github.com/xippios/sdk-google-mail/issues/131).
+conversation (https://github.com/xippios/sdk-google-mail/issues/131) and, in three reads, for
+the refusals of an attachment id and of label ids
+(https://github.com/xippios/sdk-google-mail/issues/126,
+https://github.com/xippios/sdk-google-mail/issues/127).
 
 ## Refusals
 
@@ -73,14 +76,51 @@ reason and the message.
 Probe: 2026-12-04, `gmail.users.messages.list` with `pageToken=not-a-page-token`; sample
 `tests/fixtures/list_messages/bad_token.json`.
 
-### A label id that no label has is no refusal
+### An attachment id that names no attachment: HTTP 400 `invalidArgument`
+
+`discovery.json` says of `messages.attachments.get`'s `id` "The ID of the attachment" and of
+its `messageId` "The ID of the message containing the attachment", and nothing of either
+naming nothing. Gmail answered an invented attachment id on an invented message id with HTTP
+400, not 404: in the body, `error.status` is `INVALID_ARGUMENT`, `error.errors[0].reason` is
+`invalidArgument` and `error.message` is "Invalid attachment token". So whether it answers a
+message id that names no message, beside an attachment id that it takes, with a 404 was not
+seen.
+
+The package reads it as every HTTP 400 of a read, an `InvalidRequestError` that names the
+reason and the message, and adds that an attachment is named by its message's id and the
+`attachment_id` that `get_message` lists.
+
+Probe: 2026-12-18, `gmail.users.messages.attachments.get` with the message id
+`1000000000000000` and an invented attachment id, which the recorder wrote as `att-1`; sample
+`tests/fixtures/get_attachment/missing.json`.
+
+### A system label in lowercase and a word that no label has as its id: HTTP 400 `invalidArgument`
+
+`discovery.json` says of `labelIds` "Only return messages with labels that match all of the
+specified label IDs". Gmail answered `labelIds=inbox`, the system label `INBOX` in lowercase,
+and `labelIds=Receipts`, a word that no label of the mailbox has as its id, each with HTTP
+400: in the body, `error.status` is `INVALID_ARGUMENT`, `error.errors[0].reason` is
+`invalidArgument` and `error.message` is "Invalid label: " and the value as sent. What it
+answers to the name of a label that stands was not seen.
+
+The package reads it as every HTTP 400 of a read and adds that a label is named by its id, a
+system label's in capitals, and that `list_labels` lists the ids; it reads no labels after it.
+
+Probe: 2026-12-18, `gmail.users.messages.list` with `labelIds=inbox` and with
+`labelIds=Receipts`, each with `maxResults=1`; samples
+`tests/fixtures/messages_list/label_lowercase.json` and
+`tests/fixtures/messages_list/label_name.json`.
+
+### `Label_0000000000`, which no label has, is no refusal
 
 `discovery.json` says of `labelIds` "Only return messages with labels that match all of the
 specified label IDs", and nothing of an id that names no label. Gmail
 answered a label id that no label of the mailbox has with HTTP 200, a `resultSizeEstimate` of
 0 and no `messages`, as it answered a query that matched no message.
 
-So a wrong label id reads as a label without messages; `list_labels` names the ids that exist.
+So the package reads the labels where such an answer is empty, one `labels.list` of 1 quota
+unit, and refuses an id that no label has, naming it and `list_labels`; a label that stands
+keeps the empty answer.
 
 Probe: 2026-12-04, `gmail.users.messages.list` with `labelIds=Label_0000000000`; samples
 `tests/fixtures/list_messages/unknown_label.json`, and `tests/fixtures/list_messages/updates.json`

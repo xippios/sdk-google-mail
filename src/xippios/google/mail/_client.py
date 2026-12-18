@@ -295,6 +295,33 @@ def _record_of(request: httpx.Request) -> str | None:
     return None
 
 
+_ATTACHMENT_NAMED = (
+    "An attachment is named by its message's id and the attachment_id that get_message (over "
+    "MCP, the tool google_mail_get_message) lists for that message"
+)
+_LABEL_NAMED = (
+    "A label is named by its id, not by its name, a system label's in capitals such as INBOX, "
+    "and list_labels (over MCP, the tool google_mail_list_labels) lists the account's labels "
+    "by id"
+)
+
+
+def _what_to_check(request: httpx.Request, message: str) -> str | None:
+    """What a 400 of Gmail on ``request`` says after Gmail's words, where the package knows it.
+
+    Gmail answered an attachment id that names no attachment with HTTP 400 ``Invalid attachment
+    token``, and ``labelIds`` of ``inbox`` and of ``Receipts``, which no label has as its id,
+    with HTTP 400 ``Invalid label: <value>`` (``docs/upstream/OBSERVED.md``).
+    ``messages.attachments.get`` takes no parameter but the two ids, so a 400 on its path is
+    about them; a 400 of ``messages.list`` is about a label where Gmail's message says so.
+    """
+    if _record_of(request) == "attachment":
+        return _ATTACHMENT_NAMED
+    if request.url.path == f"{_GMAIL_PATH}messages" and message.startswith("Invalid label"):
+        return _LABEL_NAMED
+    return None
+
+
 def _not_found(response: httpx.Response, where: str, named: str) -> NotFoundError | None:
     """Gmail's 404 in its own words, and what to check where the path names a record by id.
 
@@ -383,7 +410,9 @@ def classify(
     - HTTP 400 with both, whatever the reason: ``InvalidRequestError`` with upstream's own
       message, which the page says to adjust the call by. The page names ``badRequest`` alone
       and says of the causes it lists there that "This list isn't exhaustive; other issues
-      can cause a 400 error", so the shape decides.
+      can cause a 400 error", so the shape decides. On an attachment's path, and on
+      ``messages.list`` where Gmail's message starts ``Invalid label``, a sentence after
+      Gmail's words says how the attachment or the label is named (``_what_to_check``).
     - HTTP 403 ``rateLimitExceeded`` or ``userRateLimitExceeded``: ``RateLimitError``
       with ``retry_after`` ``RATE_LIMIT_WAIT`` (60 s), the per-minute quota's window;
       the quota policy marks the account's quota spent for as long (``quota_spent``).
@@ -446,7 +475,12 @@ def classify(
         message = (_error(response) or {}).get("message")
         if reason is None or not isinstance(message, str) or not message.strip():
             return None
-        return InvalidRequestError(f"{where} answered HTTP 400 {reason}: {message}", source=SOURCE)
+        answered = f"{where} answered HTTP 400 {reason}: {message}"
+        check = _what_to_check(response.request, message)
+        if check is not None:
+            sentence = answered if answered.endswith((".", "!", "?")) else f"{answered}."
+            answered = f"{sentence} {check}."
+        return InvalidRequestError(answered, source=SOURCE)
     named = f"account {auth.account}" if auth is not None else "the account"
     if status == 404:
         return _not_found(response, where, named)

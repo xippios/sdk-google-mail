@@ -161,9 +161,10 @@ The account is not a parameter (``--account`` is no option and ``account=`` is r
 The recorder removes ``GOOGLE_ACCOUNTS`` from its own
 environment and records through ``client_for("demo")`` and its configuration only, so it
 cannot reach another mailbox. Each request is sent once, the one of an operation by core's
-``send_once`` and a task's by the client for one attempt: a 5xx is recorded as it came and
-spends no quota on a retry, and core refuses an answer of a 1xx or a 3xx status before
-anything is written (sdk-core ADR-0066, decisions 3 and 4). Three modes send a nonsense
+``send_once`` and a task's by the client for one attempt, but a read answered 401, which the
+bearer renews once, a request to the token endpoint, and sends once more: a 5xx is recorded
+as it came and spends no quota on a retry, and core refuses an answer of a 1xx or a 3xx status
+before anything is written (sdk-core ADR-0066, decisions 3 and 4). Three modes send a nonsense
 value and spend no quota:
 
 - ``--garbage-token`` (``oauth2_token``): the refresh request with ``GARBAGE_TOKEN`` for the
