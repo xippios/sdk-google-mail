@@ -128,9 +128,10 @@ that holds no list (sdk-core ADR-0038, ADR-0047), so the way to the rest is this
      for being large, since the bound is not known before the mail is read. A `start` at or
      past the end of the longer of the text and the HTML is refused after the read, naming
      their lengths, and `start` 0 never, so a message without a text answers as before.
-     `get_draft` cuts a text to what its answer can carry, and `get_thread` a message's text to
-     what its own row can carry beside the answer's `meta` and the room of sdk-core's note on a
-     cut list, measured the same way, each with a note that names the message by its id,
+     `get_draft` cuts a text to what its answer can carry, and `get_thread`, whose answer comes
+     whole where it fits, a message's text to what its own row can carry beside the answer's
+     `meta` and the room of sdk-core's note on a cut list, which only an answer past the cap
+     needs, measured the same way, each with a note that names the message by its id,
      `get_message` and the `start` for the rest, and says nothing of the answer's rows, so it
      stays true when sdk-core's cap drops rows of a thread. Where the headers or the
      attachments' list alone pass the cap, no part of the text fits, and the answer is the
