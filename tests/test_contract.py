@@ -219,6 +219,7 @@ def test_a_thread_cut_whose_first_message_alone_passes_the_cap_names_no_resume()
             "snippet": None,
             "headers": [],
             "text": "x" * 70_000,
+            "text_from": "text/plain",
             "html": None,
             "attachments": [],
         }

@@ -16,6 +16,7 @@ import re
 import typing
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
+from html import unescape
 from pathlib import Path
 from typing import Any
 
@@ -522,6 +523,15 @@ def test_the_default_page_names_upstream_s_own_and_why_it_is_smaller() -> None:
     assert f"upstream's default {default}, at most {most}" in listed
 
 
+@pytest.mark.parametrize("name", ["list_messages", "search_messages", "list_drafts"])
+def test_a_listing_tool_names_get_label_for_a_label_s_true_count(name: str) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/124: ``result_size_estimate`` is
+    Gmail's estimate, no count, so the summary of each description, before its arguments,
+    names the tool that reads a label's count."""
+    summary = (inspect.getdoc(getattr(tasks, f"{name}_async")) or "").split("\nArgs:")[0]
+    assert "google_mail_get_label" in summary
+
+
 @pytest.mark.anyio
 async def test_search_messages_over_mcp(replay_fixture: ReplayFixture) -> None:
     mount_search(replay_fixture)
@@ -624,6 +634,7 @@ def test_get_message_returns_the_decoded_view(replay_fixture: ReplayFixture) -> 
         Message.model_validate(message),
         headers=view.headers,
         text=view.text,
+        text_from="text/plain",
         html=None,
         attachments=[],
     )
@@ -670,6 +681,35 @@ def test_get_message_decodes_the_html_on_request(replay_fixture: ReplayFixture) 
     assert result.data.html == part_text(message, "text/html")
     assert result.data.text == part_text(message, "text/plain")
     assert result.meta.request["include_html"] is True
+
+
+def test_the_decoded_view_reads_a_snippet_s_entities_decoded(replay_fixture: ReplayFixture) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/125 (ADR-0002, decision 4): the
+    recording of 2026-12-04, whose snippet Gmail sent with ``&#39;``, which the recording
+    keeps."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("get_message", "attached")
+    sent = answer("get_message", "attached")
+    assert "&#39;" in sent["snippet"], "as Gmail sent it"
+    view = tasks.get_message(DEMO, sent["id"]).data
+    assert view.snippet == unescape(sent["snippet"])
+    assert "step's networked turn" in (view.snippet or "")
+
+
+def test_a_search_row_reads_a_snippet_s_entities_decoded(replay_fixture: ReplayFixture) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/125: the search of 2026-12-04 in the
+    trash, whose one message's snippet Gmail sent with ``&#39;``, which the recording keeps."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("search_messages", "trashed")
+    replay_fixture("search_messages", "trashed_2")
+    sent = answer("search_messages", "trashed_2")
+    assert "&#39;" in sent["snippet"], "as Gmail sent it"
+    page = tasks.search_messages(
+        DEMO, 'in:trash subject:"xippios-live"', max_results=1, include_spam_trash=True
+    ).data
+    (row,) = page.messages
+    assert row.snippet == unescape(sent["snippet"])
+    assert "step's networked turn" in (row.snippet or "")
 
 
 @pytest.mark.anyio
@@ -781,6 +821,49 @@ def test_a_cut_thread_says_where_to_resume(replay_fixture: ReplayFixture) -> Non
     assert capped["note"] == (
         f"showing 1 of 2 rows (cap: 1 rows or 65536 bytes); {note}; resume with start=1"
     )
+
+
+def test_a_part_short_of_the_thread_s_end_notes_its_length_and_where_to_resume(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/124: ``get_thread/two``, a thread of
+    two, read with ``limit=1``, says in ``meta.notes`` how many messages the thread holds and
+    the ``start`` to resume with, as core's cut note words a resume, and ``meta.total`` stays
+    empty, since Gmail reports no count (sdk-core conventions §4). A part that reaches the
+    thread's end notes nothing."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("get_thread", "two")
+    thread = answer("get_thread", "two")
+    head = tasks.get_thread(DEMO, thread["id"], limit=1)
+    assert [view.id for view in head.data] == [thread["messages"][0]["id"]]
+    assert head.meta.notes == [
+        f"Thread {thread['id']} holds 2 messages, of which this answer shows 1 from start=0; "
+        "resume with start=1."
+    ]
+    assert head.meta.total is None
+    for start, limit in [(0, None), (0, 2), (1, 1), (1, 5)]:
+        whole = tasks.get_thread(DEMO, thread["id"], start=start, limit=limit)
+        assert whole.meta.notes == [], f"start={start}, limit={limit} reaches the end"
+
+
+@pytest.mark.anyio
+async def test_the_note_on_a_part_of_a_thread_reaches_an_agent(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/124, over MCP: the note stands in the
+    answer's ``meta``, beside no cut note of the tool, since the part fits the cap."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("get_thread", "two")
+    thread = answer("get_thread", "two")
+    payload = await mcp_call(
+        server, "google_mail_get_thread", {"account": DEMO, "id": thread["id"], "limit": 1}
+    )
+    assert payload["meta"]["notes"] == [
+        f"Thread {thread['id']} holds 2 messages, of which this answer shows 1 from start=0; "
+        "resume with start=1."
+    ]
+    assert "note" not in payload
+    assert "total" not in payload["meta"] or payload["meta"]["total"] is None
 
 
 @pytest.mark.anyio
@@ -1037,10 +1120,12 @@ def test_the_view_keeps_where_a_reply_goes_and_the_list_a_message_came_from() ->
 def test_the_decoder_s_edges() -> None:
     """A missing part, an empty one, an unknown charset and a ``body.data`` that is no
     base64url (``abcde``): each message is an input of the test, not an answer from Gmail."""
-    html_only = made_up(leaf("", "text/html", b64url("<b>x</b>")))
-    assert decode_message(html_only, endpoint=GET).text is None
-    empty = made_up(leaf("", "text/plain"))
-    assert decode_message(empty, endpoint=GET).text == "", "an empty body"
+    html_only = decode_message(made_up(leaf("", "text/html", b64url("<b>x</b>"))), endpoint=GET)
+    assert (html_only.text, html_only.text_from) == ("x", "text/html"), "ADR-0002, decision 3"
+    empty = decode_message(made_up(leaf("", "text/plain")), endpoint=GET)
+    assert (empty.text, empty.text_from) == ("", "text/plain"), "an empty body"
+    empty_html = decode_message(made_up(leaf("", "text/html")), endpoint=GET)
+    assert (empty_html.text, empty_html.text_from) == ("", "text/html")
     unknown = leaf(
         "",
         "text/plain",
@@ -1059,6 +1144,184 @@ def test_the_decoder_s_edges() -> None:
     no_payload = Message.model_validate({"id": "m1"})
     assert decode_message(no_payload, endpoint=GET).headers == []
     assert decode_message(no_payload, endpoint=GET).text is None
+    assert decode_message(no_payload, endpoint=GET).text_from is None, "neither part"
+
+
+WORD = "Frühstück"
+"""An invented German word with two letters outside ASCII, each two bytes in UTF-8."""
+
+
+def charset(kind: str, declared: str) -> list[dict[str, str]]:
+    """The headers of a ``text/<kind>`` part that declares ``declared`` as its charset."""
+    return [{"name": "Content-Type", "value": f'text/{kind}; charset="{declared}"'}]
+
+
+def b64url_bytes(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+@pytest.mark.parametrize(
+    "declared", ["iso-8859-1", "ISO-8859-1", "latin1", "windows-1252", "cp1252"]
+)
+def test_utf8_bytes_declared_latin1_or_windows1252_read_as_written(declared: str) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/122 (ADR-0002, decision 2): the
+    UTF-8 bytes of a part that declares Latin-1 or Windows-1252, by any of Python's names for
+    them, read as UTF-8, in ``text`` and ``html`` alike, where each letter outside ASCII read
+    as two. The message is an input of the test, not an answer from Gmail."""
+    message = made_up(
+        {
+            **leaf("", "multipart/alternative"),
+            "parts": [
+                leaf(
+                    "0", "text/plain", b64url(f"{WORD} um neun"), headers=charset("plain", declared)
+                ),
+                leaf(
+                    "1",
+                    "text/html",
+                    b64url(f"<p>{WORD} um neun</p>"),
+                    headers=charset("html", declared),
+                ),
+            ],
+        }
+    )
+    view = decode_message(message, endpoint=GET, include_html=True)
+    assert (view.text, view.html) == (f"{WORD} um neun", f"<p>{WORD} um neun</p>")
+
+
+@pytest.mark.parametrize(
+    ("data", "declared", "reads"),
+    [
+        (WORD.encode("iso-8859-1"), "iso-8859-1", WORD),
+        ("5 € netto".encode("cp1252"), "windows-1252", "5 € netto"),
+        (b"plain ASCII", "iso-8859-1", "plain ASCII"),
+        (WORD.encode("utf-8"), "iso-8859-2", WORD.encode("utf-8").decode("iso-8859-2")),
+    ],
+    ids=["latin1", "windows1252", "ascii", "another-charset"],
+)
+def test_a_part_that_declares_its_charset_rightly_reads_as_before(
+    data: bytes, declared: str, reads: str
+) -> None:
+    """ADR-0002, decision 2, its bound: true Latin-1 and Windows-1252 bytes are no valid UTF-8,
+    ASCII reads alike in all three, and a part that declares another charset reads in it,
+    whatever its bytes. The message is an input of the test, not an answer from Gmail."""
+    part = leaf("", "text/plain", b64url_bytes(data), headers=charset("plain", declared))
+    assert decode_message(made_up(part), endpoint=GET).text == reads
+
+
+NEWSLETTER = (
+    "<html><head><title>Wochenpost</title><style>p { color: red; }</style></head><body>\r\n"
+    "<h1>Frühstück &amp; Kaffee</h1>\r\n"
+    "<p>Wir treffen uns\r\n   um <b>neun</b>&nbsp;Uhr.</p>\r\n"
+    "<script>zaehle();</script>\r\n"
+    "<ul><li>Brot</li><li>Käse</li></ul>\r\n"
+    "<table><tr><td>Mo</td> <td>Di</td></tr></table>\r\n"
+    "<pre>\r\n  eins\r\n  zwei</pre>\r\n"
+    "Bis bald<br>Die Bäckerei<br><br>Ende\r\n"
+    "</body></html>"
+)
+"""An invented mail of HTML alone, as a newsletter is written, with CRLF line ends."""
+NEWSLETTER_TEXT = (
+    "Frühstück & Kaffee\n"
+    "Wir treffen uns um neun\xa0Uhr.\n"
+    "Brot\n"
+    "Käse\n"
+    "Mo Di\n"
+    "  eins\n"
+    "  zwei\n"
+    "Bis bald\n"
+    "Die Bäckerei\n"
+    "\n"
+    "Ende"
+)
+"""``NEWSLETTER`` as text: the tags dropped, the entities decoded, the title, the style and the
+script left out, the whitespace collapsed outside ``pre``, a block's start and end and each
+``br`` a line break, the table's cells on one line."""
+
+
+def test_a_mail_of_html_alone_answers_the_text_of_its_html() -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/123 (ADR-0002, decision 3): no
+    ``text/plain`` part, so ``text`` is the first ``text/html`` part's text, and ``text_from``
+    says so; ``html`` stays the markup, on request. The message is an input of the test, not
+    an answer from Gmail."""
+    part = leaf("", "text/html", b64url(NEWSLETTER), headers=charset("html", "utf-8"))
+    view = decode_message(made_up(part), endpoint=GET)
+    assert (view.text, view.text_from, view.html) == (NEWSLETTER_TEXT, "text/html", None)
+    asked = decode_message(made_up(part), endpoint=GET, include_html=True)
+    assert (asked.text, asked.html) == (NEWSLETTER_TEXT, NEWSLETTER)
+
+
+def test_a_mail_of_both_parts_answers_its_plain_text() -> None:
+    """ADR-0002, decision 3: the sender's plain text stands, the HTML beside it is not read
+    for ``text``, and an attached HTML file is no part of the mail's text. The message is an
+    input of the test, not an answer from Gmail."""
+    attached = {**leaf("2", "text/html", b64url("<p>Anhang</p>")), "filename": "seite.html"}
+    both = made_up(
+        {
+            **leaf("", "multipart/mixed"),
+            "parts": [
+                {
+                    **leaf("0", "multipart/alternative"),
+                    "parts": [
+                        leaf("0.0", "text/plain", b64url("Bis morgen")),
+                        leaf("0.1", "text/html", b64url("<p>Bis <i>morgen</i>!</p>")),
+                    ],
+                },
+                attached,
+            ],
+        }
+    )
+    view = decode_message(both, endpoint=GET)
+    assert (view.text, view.text_from) == ("Bis morgen", "text/plain")
+    html_attached = made_up({**leaf("", "multipart/mixed"), "parts": [attached]})
+    alone = decode_message(html_attached, endpoint=GET)
+    assert (alone.text, alone.text_from) == (None, None), "an attachment is no text"
+
+
+GUTEN_MORGEN = "<p>Guten Morgen,</p><p>die Br&ouml;tchen sind fertig.</p>"
+"""An invented mail's HTML, its only text part."""
+
+
+def html_alone_answer() -> dict[str, Any]:
+    """NOT RECORDED: no recorded mail is of HTML alone, and the package composes none, so the
+    message is written in ``schemas.Message``'s shape with one ``text/html`` part, as the
+    recorded messages carry their parts (conventions §10, kind 2)."""
+    return {
+        "id": "19a0b0c0d0e0f002",
+        "threadId": "19a0b0c0d0e0f002",
+        "labelIds": ["INBOX"],
+        "snippet": "Guten Morgen, die Br&ouml;tchen sind fertig.",
+        "payload": leaf("", "text/html", b64url(GUTEN_MORGEN), headers=charset("html", "UTF-8")),
+    }
+
+
+@pytest.mark.parametrize("name", ["get_message", "get_thread", "get_draft"])
+def test_each_task_that_decodes_a_mail_of_html_alone_answers_its_text(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, name: str
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/123: the three tasks that answer the
+    decoded view. NOT RECORDED: ``html_alone_answer``'s message, in a thread and a draft of
+    ``schemas.Thread``'s and ``schemas.Draft``'s shapes (conventions §10, kind 2)."""
+    replay_fixture("oauth2_token", "ok")
+    message = html_alone_answer()
+    thread, draft = message["threadId"], "r-1234567890123456789"
+    served = {
+        "get_message": (f"messages/{message['id']}", message),
+        "get_thread": (f"threads/{thread}", {"id": thread, "messages": [message]}),
+        "get_draft": (f"drafts/{draft}", {"id": draft, "message": message}),
+    }
+    path, body = served[name]
+    respx_mock.get(url__startswith=f"{BASE}/{path}").respond(200, json=body)
+    if name == "get_message":
+        view = tasks.get_message(DEMO, message["id"]).data
+    elif name == "get_thread":
+        (view,) = tasks.get_thread(DEMO, thread).data
+    else:
+        view = tasks.get_draft(DEMO, draft).data.message
+    assert (view.text, view.text_from) == (
+        "Guten Morgen,\ndie Brötchen sind fertig.",
+        "text/html",
+    )
+    assert view.snippet == "Guten Morgen, die Brötchen sind fertig.", "ADR-0002, decision 4"
 
 
 # messages_attachments_get, the wrapper without a task --------------------------------
