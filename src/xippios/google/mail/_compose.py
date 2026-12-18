@@ -136,7 +136,7 @@ def _one_address(name: str, value: object) -> Address:
     if not isinstance(value, str) or not value.strip():
         raise refused(f"{name}: each item is an address, e.g. 'alice@example.com'")
     if _breaks_a_line(value):
-        raise refused(f"{name}: an address holds no line break")
+        raise refused(f"{name}: an address must not hold a line break")
     header = _REGISTRY("To", value)
     # An AddressHeader, which typeshed cannot type as the registry's dynamic class.
     found: tuple[Address, ...] = getattr(header, "addresses", ())
@@ -157,7 +157,8 @@ def addresses(name: str, values: object, *, required: bool) -> list[Address]:
     """The addresses of ``to``, ``cc`` or ``bcc``, checked before any request.
 
     Args:
-        name: The parameter, e.g. ``"to"``, which a refusal names.
+        name: The parameter, e.g. ``"to"``, which a refusal names with the place of the
+            item in its list, counted from 0, ``to[2]``, never the address.
         values: A list of addresses, e.g. ``["alice@example.com", "Bob <bob@example.com>"]``,
             or ``None``.
         required: At least one address must be given (``to``).
@@ -180,7 +181,7 @@ def addresses(name: str, values: object, *, required: bool) -> list[Address]:
         )
     if required and not values:
         raise refused(f"{name} takes one address at least, e.g. ['alice@example.com']")
-    return [_one_address(name, value) for value in values]
+    return [_one_address(f"{name}[{index}]", value) for index, value in enumerate(values)]
 
 
 def check_recipients(*lists: Sequence[Address]) -> None:
@@ -253,7 +254,7 @@ def _file(where: str, item: OutgoingAttachment) -> File:
     if not isinstance(filename, str) or not filename.strip():
         raise refused(f"{where}.filename is the file's name, e.g. 'invoice.pdf'")
     if _breaks_a_line(filename):
-        raise refused(f"{where}.filename holds no line break")
+        raise refused(f"{where}.filename must not hold a line break")
     found = _MEDIA_TYPE.fullmatch(mime_type) if isinstance(mime_type, str) else None
     if found is None:
         raise refused(
@@ -312,7 +313,7 @@ def check_subject(subject: object) -> str:
     if not isinstance(subject, str):
         raise refused(f"subject is text, e.g. 'Lunch on Friday', not {type(subject).__name__}")
     if _breaks_a_line(subject):
-        raise refused("subject holds no line break")
+        raise refused("subject must not hold a line break")
     return subject
 
 

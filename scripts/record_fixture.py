@@ -139,9 +139,10 @@ message it writes carries ``MARK``, ``xippios-live``, in its Subject.
   it reads: a reply's original, the account's profile, a message, the mailbox's labels, a
   draft or a label.
 
-A read task that Gmail refuses with a 400 or a 404 is recorded all the same, its answer
-written as the task's fixture, so that a replay holds the error's class (``missing`` and
-``bad_token`` above); a 5xx is a failure and writes nothing. Every response that came is
+A read task that Gmail refuses with a 400, a 403 or a 404 is recorded all the same, its
+answer written as the task's fixture, so that a replay holds the error's class (``missing``
+and ``bad_token`` above); a 403 of a spent quota, which ``classify`` makes a
+``RateLimitError``, and a 5xx are failures and write nothing. Every response that came is
 printed as ``sent: <method> <status> (<units>)``, those before an error of the task too,
 with ``, id <id>`` where a write's answer names the draft or the message it made: so a write
 that the recorder sent and did not record is named. Where no answer names it and the task's
@@ -266,6 +267,7 @@ import httpx
 from pydantic import BaseModel
 from xippios.core import (
     AsyncClient,
+    AuthError,
     InvalidRequestError,
     NotFoundError,
     RetryPolicy,
@@ -1396,18 +1398,19 @@ LABEL_MAY_BE_APPLIED = (
     f"the write may have been applied: list_labels names a label whose name carries {MARK}"
 )
 """The same sentence for a write on a label, which no search of messages finds."""
-REFUSED_READ = frozenset({400, 404})
+REFUSED_READ = frozenset({400, 403, 404})
 """The statuses of a read task's answer that the recorder writes as the task's fixture."""
 
 
 def is_refused_read(name: str, error: XippiosError, responses: list[httpx.Response]) -> bool:
-    """Whether the read task ``name`` raised for Gmail's refusal, a 400 or a 404, its last answer.
+    """Whether the read task ``name`` raised for Gmail's refusal, its last answer a 400, 403 or 404.
 
-    Such an answer is recorded, so that a replay holds its class; a 5xx is a failure and is not.
+    Such an answer is recorded, so that a replay holds its class. A 403 of a spent quota is
+    ``classify``'s ``RateLimitError`` and a 5xx core's ``UpstreamError``, failures that are not.
     """
     return (
         name in TASKS
-        and isinstance(error, NotFoundError | InvalidRequestError)
+        and isinstance(error, NotFoundError | InvalidRequestError | AuthError)
         and bool(responses)
         and responses[-1].status_code in REFUSED_READ
     )
@@ -1418,7 +1421,7 @@ def record_task(args: argparse.Namespace) -> int:
 
     A write task passes ``prepare_write`` first, the write safety rule. Each response that came
     is printed by ``sent_line``, the id of a write's answer among it, those before the task's
-    error too. A read task's 400 or 404 is written as its fixture (``is_refused_read``); any
+    error too. A read task's 400, 403 or 404 is written as its fixture (``is_refused_read``); any
     other error writes nothing, and a confirmed write whose error leaves its outcome unknown
     prints ``MAY_BE_APPLIED``.
     """

@@ -84,6 +84,12 @@ uvx --from xippios-google-mail xippios-google-mail-auth --account work --scopes 
 xippios-google-mail-auth --account work   # the same, where xippios-google-mail is installed
 ```
 
+Where Google refuses a refresh token as revoked or expired, the error names the consent to run
+again with `--scopes write` for an account that the write tools serve, or `--scopes read` for
+one that only reads. A deleted OAuth client is a configuration error that says the client can
+be restored within 30 days of its deletion, and any other refusal of Google's token endpoint
+names its `error` code.
+
 ## 30-second example
 
 ```python
@@ -267,6 +273,18 @@ domain outside ASCII is sent in its IDNA form (`xn--bcher-kva.example` for
 headers first, its preview too. A message taken out of the trash gets back no label that the
 trash took, `INBOX` among them (`docs/upstream/OBSERVED.md`), which
 `google_mail_modify_message` adds again. The write tools are no HTTP routes.
+
+An id that names nothing in the account is refused with Gmail's reason and message and what to
+check: the id may belong to another account, a draft's id is not the id of its message, a label
+is named by its id, and a draft's deletion sent twice meets the same refusal.
+`google_mail_list_messages` and `google_mail_list_drafts` take a `max_results` from 1 to 500,
+Gmail's bound, and refuse another before any request. `label_ids` takes ids as
+`google_mail_list_labels` lists them, a system label's in capitals (`INBOX`): where
+`google_mail_list_messages` or `google_mail_search_messages` finds no message, it reads the
+labels once more, one request of 1 quota unit, and refuses an id that no label has, which Gmail
+answers as an empty list (`docs/upstream/OBSERVED.md`). A refusal of a composed message names a
+recipient by its place in its list, `to[2]`, never by its address, and says that a subject, an
+address or a file's name must not hold a line break.
 
 ## Google's rule on AI agents
 
