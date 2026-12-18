@@ -1515,6 +1515,55 @@ async def test_a_cut_text_s_note_stays_true_when_core_cuts_the_thread_s_rows(
     assert "note" not in second, "the second row fits alone"
 
 
+def one_message_thread(text: str) -> dict[str, Any]:
+    """NOT RECORDED: ``get_thread/two``'s answer with its first message alone, whose one
+    ``text/plain`` part holds ``text``, a thread whose answer reaches the cap (conventions §10,
+    kind 4)."""
+    thread = long_thread([text, ""])
+    thread["messages"] = thread["messages"][:1]
+    return thread
+
+
+@pytest.mark.anyio
+async def test_a_thread_whose_answer_fits_the_cap_comes_whole_and_one_byte_more_is_cut(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/pull/146, the review's first finding
+    (ADR-0002, decision 3 (e)): a thread whose answer fits the cap comes whole and without a
+    note, as in 0.4.0, up to its last byte, and the room for core's note on a cut list is
+    kept only beside an answer past the cap. One message of ``a``s, which JSON writes in one
+    byte each, whose answer is the cap's size and then one byte more, over MCP and from
+    Python. NOT RECORDED: ``one_message_thread``'s answer (conventions §10, kind 4)."""
+    replay_fixture("oauth2_token", "ok")
+    route = respx_mock.get(url__startswith=f"{BASE}/threads/")
+
+    async def read(length: int) -> tuple[int, dict[str, Any], Result[list[DecodedMessage]]]:
+        thread = one_message_thread("a" * length)
+        route.respond(200, json=thread)
+        raw = await mcp_call_text(
+            server, "google_mail_get_thread", {"account": DEMO, "id": thread["id"]}
+        )
+        return len(raw.encode()), json.loads(raw), await tasks.get_thread_async(DEMO, thread["id"])
+
+    size, _, _ = await read(1_000)
+    fits = 1_000 + CAP - size
+    size, whole, result = await read(fits)
+    assert size == CAP, "the cap's size, to the byte"
+    assert not {"note", "preview"} & set(whole)
+    assert "notes" not in whole["meta"]
+    assert [view["text"] for view in whole["data"]] == ["a" * fits]
+    assert (result.data[0].text, result.meta.notes) == ("a" * fits, [])
+    size, over, result = await read(fits + 1)
+    assert size <= CAP
+    assert not {"note", "preview"} & set(over)
+    (view,) = over["data"]
+    shown = len(view["text"])
+    assert view["text"] == "a" * shown
+    assert shown < fits, "cut beside the room for core's note"
+    assert over["meta"]["notes"] == [cut_note(view["id"], fits + 1, "get_thread", shown)]
+    assert result.meta.notes == over["meta"]["notes"]
+
+
 def test_the_room_kept_for_core_s_note_holds_its_longest_note() -> None:
     """``get_thread`` cuts a row's text so that the row fits the cap beside ``meta`` and
     ``CUT_NOTE_ROOM`` bytes, where core writes its note on a cut list, so a page of one row
@@ -1556,8 +1605,13 @@ def test_mcp_caps_name_five_tools_and_the_search_alone_passes_the_default_bytes(
     for name in ("get_message", "get_draft", "get_attachment", "get_thread"):
         cap = tasks.MCP_CAPS[name]
         assert (cap.max_rows, cap.max_bytes) == (ResultCap().max_rows, ResultCap().max_bytes)
-    assert "start and limit" in (tasks.MCP_CAPS["get_thread"].note or "")
-    for name in ("get_message", "get_draft"):
+    assert tasks.MCP_CAPS["get_thread"].note == (
+        "page through the thread with start and limit; a message's text cut to what its row "
+        "carries reads on with google_mail_get_message from the start that meta.notes names, and "
+        "a message whose headers or list of attachments alone pass the cap, leaving no room for "
+        "a part of its text, is read in a mail client"
+    )
+    for name in ("get_message", "get_draft", "get_thread"):
         assert "alone pass the cap" in (tasks.MCP_CAPS[name].note or ""), name
     search = tasks.MCP_CAPS["search_messages"]
     assert (search.max_rows, search.max_bytes) == (ResultCap().max_rows, 160 * 1024)
