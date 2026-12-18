@@ -524,9 +524,12 @@ class ComposePreview(UpstreamModel):
             message's order; ``[]`` for none.
         warnings: What the confirmed call would lose, one sentence each, ``[]`` where it
             loses nothing: for ``update_draft`` each file of the draft that the call does not
-            give again, named as ``attachments`` names a file, and the draft's HTML part where
-            the call gives no ``html``; for the three tasks that compose a subject that stays
-            empty. ``[]`` for ``send_draft``, which sends the draft as it stands.
+            give again, named as ``attachments`` names a file, the draft's HTML part where
+            the call gives no ``html``, the count of the draft's Cc and of its Bcc recipients
+            that the call does not give again, never an address, and the draft's
+            conversation kept under another subject; for the three tasks that compose a
+            subject that stays empty. ``[]`` for ``send_draft``, which sends the draft as it
+            stands.
     """
 
     performed: Literal[False] = False

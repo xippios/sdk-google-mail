@@ -16,8 +16,9 @@ and ``0`` into ``False``, and refuses anything else.
   the standard library renders them (``_compose``), the body's first ``PREVIEW_LINES``
   (10) lines and its line count, whether it carries a plain-text and an HTML part, each
   attachment's name, media type and size, the ``threadId`` and ``warnings``, a sentence for
-  each thing the confirmed call would lose: a file or an HTML part of the draft that an update
-  does not give again, and a subject that stays empty; for ``send_draft`` the same
+  each thing the confirmed call would lose: a file, an HTML part or, by their count, the Cc
+  and Bcc recipients of the draft that an update does not give again, a kept conversation
+  under another subject, and a subject that stays empty; for ``send_draft`` the same
   of the stored draft, as Gmail gives it, so a draft of HTML alone shows no line and says
   that it has no plain text; for ``delete_draft``, ``modify_message``, ``trash_message``
   and ``untrash_message`` an ``ActionPreview``, the id, for a draft its message's headers,
@@ -93,6 +94,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from email.headerregistry import Address
 from email.message import EmailMessage
+from email.utils import getaddresses
 from enum import StrEnum
 from typing import Any
 
@@ -118,6 +120,7 @@ from xippios.google.mail._compose import (
     preview_headers,
     stored_headers,
 )
+from xippios.google.mail._decode import header_value
 from xippios.google.mail.api.drafts_create import ENDPOINT as DRAFTS_CREATE
 from xippios.google.mail.api.drafts_delete import ENDPOINT as DRAFTS_DELETE
 from xippios.google.mail.api.drafts_get import ENDPOINT as DRAFTS_GET
@@ -381,8 +384,8 @@ def _compose_preview(
     """The preview of a composed message from ``sender``.
 
     ``reads`` names ``read_first``, then a reply's read, then the profile's, in the order the
-    preview read them. ``warnings`` holds ``lost``, what an update drops of its draft, then
-    ``empty_subject`` where the message carries no subject.
+    preview read them. ``warnings`` holds ``lost``, what an update drops of its draft or puts
+    at risk, then ``empty_subject`` where the message carries no subject.
     """
     lines = given.text.splitlines()
     subject = message["Subject"]
@@ -413,9 +416,11 @@ def _file_named(filename: str | None, mime_type: str | None, size: int | None) -
 def _lost(stored: DecodedMessage, given: _Given) -> list[str]:
     """What an update drops of the draft ``stored``, one sentence each, in the draft's order.
 
-    Each file of the draft that ``given`` does not give again, a file of the same name, and
-    the draft's HTML part where ``given`` holds no ``html``: the new message is the call's
-    whole message (https://github.com/xippios/sdk-google-mail/issues/119).
+    Each file of the draft that ``given`` does not give again, a file of the same name, the
+    draft's HTML part where ``given`` holds no ``html``, and the recipients of its Cc and of
+    its Bcc that ``given`` does not give again, by their address without regard to case and
+    counted, never named: the new message is the call's whole message
+    (https://github.com/xippios/sdk-google-mail/issues/119).
     """
     left = Counter(file.filename for file in given.files)
     lost = []
@@ -433,13 +438,64 @@ def _lost(stored: DecodedMessage, given: _Given) -> list[str]:
             "The draft's HTML part is not given again in html, so the update removes it from "
             "the draft."
         )
+    for header, field, chosen in (("Cc", "cc", given.cc), ("Bcc", "bcc", given.bcc)):
+        dropped = _not_given_again(header_value(stored.headers, header), chosen)
+        if dropped == 1:
+            lost.append(
+                f"1 recipient of the draft's {header} is not given again in {field}, so the "
+                "update removes it from the draft."
+            )
+        elif dropped:
+            lost.append(
+                f"{dropped} recipients of the draft's {header} are not given again in {field}, "
+                "so the update removes them from the draft."
+            )
     return lost
+
+
+def _not_given_again(stored: str | None, chosen: Sequence[Address]) -> int:
+    """How many addresses of the header value ``stored`` ``chosen`` does not hold again."""
+    left = Counter(address.addr_spec.lower() for address in chosen)
+    dropped = 0
+    for _, address in getaddresses([stored or ""]):
+        if not address:
+            continue
+        if left[address.lower()] > 0:
+            left[address.lower()] -= 1
+        else:
+            dropped += 1
+    return dropped
+
+
+def _changes_subject(joined: Reply | Kept | None, given: _Given) -> bool:
+    """Whether an update keeps the draft's conversation under a subject that is not its own.
+
+    Gmail's threading rule, ``Message.threadId`` in ``docs/upstream/discovery.json``, asks the
+    ``Subject`` headers to match; what Gmail does with a draft whose subject does not was
+    never recorded.
+    """
+    if not isinstance(joined, Kept) or joined.thread_id is None or not given.subject:
+        return False
+    return " ".join(given.subject.split()) != " ".join((joined.subject or "").split())
+
+
+def _another_subject(joined: Reply | Kept | None, given: _Given) -> list[str]:
+    """The warning of an update that keeps the draft's conversation under another subject."""
+    if not _changes_subject(joined, given):
+        return []
+    return [
+        "The subject is not the draft's, and Gmail's threading rule asks the Subject headers "
+        "of a conversation to match, so the update may take the draft out of its conversation. "
+        "This package holds no recording of what Gmail does then."
+    ]
 
 
 def _keeping(joined: Reply | Kept | None, given: _Given) -> str:
     """``, which keeps the draft's conversation and its subject``, the parts that hold."""
     if not isinstance(joined, Kept):
         return ""
+    if _changes_subject(joined, given):
+        return ", which names the draft's conversation under another subject"
     parts = []
     if joined.thread_id is not None:
         parts.append("the draft's conversation")
@@ -683,8 +739,8 @@ async def update_draft_async(
     r"""Replace the message of a stored draft, sending nothing.
 
     The draft keeps its ``id`` and, without ``in_reply_to_message_id``, its conversation,
-    which a new draft alone leaves; ``warnings`` names each file or HTML part of the draft
-    that the call drops. Without ``confirm=true`` nothing changes: the answer is a preview;
+    under its own subject; ``warnings`` names what of the draft the call drops or puts at
+    risk. Without ``confirm=true`` nothing changes: the answer is a preview;
     call again with ``confirm=true``. 15 quota units. The preview reads the draft first, as
     ``google_mail_get_draft`` does, 60 units, and refuses an id that names no draft, then the
     account's address, as ``google_mail_get_profile`` does, 1 unit, and shows it as
@@ -704,16 +760,21 @@ async def update_draft_async(
             Gmail sets From to the account's address.
         subject: The subject, e.g. ``"Lunch on Friday"``; ``""`` keeps the draft's subject,
             or, with ``in_reply_to_message_id``, takes ``Re: `` and the original's subject.
+            Another subject in a kept conversation is a risk, which the preview warns of:
+            Gmail's threading rule asks the Subject headers to match, and this package
+            holds no recording of what Gmail does then.
         body: The message's plain text, e.g. ``"Hi Alice,\n\nsee you on Friday."``.
-        cc: Copy recipients, a list of addresses, e.g. ``["carol@example.com"]``.
-        bcc: Blind copy recipients, a list of addresses, e.g. ``["dave@example.com"]``.
+        cc: Copy recipients, a list of addresses, e.g. ``["carol@example.com"]``. A Cc
+            recipient of the draft not given again is removed, which the preview counts.
+        bcc: Blind copy recipients, a list of addresses, e.g. ``["dave@example.com"]``. A
+            Bcc recipient of the draft not given again is removed, which the preview counts.
         in_reply_to_message_id: The id of the message this answers, e.g.
             ``"19a0b0c0d0e0f001"``, from ``google_mail_search_messages`` on the read server;
             the reply joins the original's conversation as for ``google_mail_create_draft``.
             Omitted, the new message keeps the draft's conversation, its ``threadId``,
-            In-Reply-To and References, where the draft answers a message; a draft leaves its
-            conversation by a new draft alone, ``google_mail_create_draft`` and then
-            ``google_mail_delete_draft``.
+            In-Reply-To and References, where the draft answers a message, and Gmail keeps it
+            there where the subject stays the draft's; a new draft leaves the conversation,
+            ``google_mail_create_draft`` and then ``google_mail_delete_draft``.
         html: An HTML version of the message, sent beside the plain text, e.g.
             ``"<p>Hi Alice,</p><p>see you on <b>Friday</b>.</p>"``; omitted, none, and an
             HTML part of the draft is removed, which the preview warns of.
@@ -750,7 +811,7 @@ async def update_draft_async(
             profile.email_address,
             empty_subject="The subject stays empty, so the draft is stored without one.",
             read_first=[DRAFTS_GET],
-            lost=_lost(stored, given),
+            lost=[*_lost(stored, given), *_another_subject(joined, given)],
         )
         oldest = _oldest(draft_read_at, read_at, profile_at)
         return Result[DraftOutcome](
