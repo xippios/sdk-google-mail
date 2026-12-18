@@ -25,6 +25,9 @@ With ``R`` for ``direnv exec . uv run scripts/record_fixture.py``::
     R get_thread missing id=1000000000000000
     R list_messages bad_token page_token=not-a-page-token
     R list_messages unknown_label label_ids=Label_0000000000
+    R messages_list label_lowercase labelIds=inbox maxResults=1
+    R messages_list label_name labelIds=Receipts maxResults=1
+    R get_attachment missing message_id=1000000000000000 id=<an invented id>
     R list_messages updates q=category:updates max_results=1
     R list_drafts ok q=subject:xippios-live
     R get_draft ok id=<the id create_draft/source.json answered>
