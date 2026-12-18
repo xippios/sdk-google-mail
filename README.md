@@ -318,19 +318,19 @@ Google's quota page for the Gmail API, as the snapshot of the documentation hold
 The package's two MCP servers give an agent a mailbox through the Gmail REST API, so the rule
 bears on an operator who runs them. The page that the quota page names for the policy's
 details, [Usage tiers and quotas for Google Workspace APIs and MCP
-servers](https://developers.google.com/workspace/guides/quota-usage-tiers), adds that from
-that day an external agent that calls the REST API directly is held to the quotas of the
-Standard Tier, whichever tier its project chose. It grants the internal-use exception only to
-a project used by the users of one Google Workspace organization that share no API or MCP
-access directly with third-party services, and it sets a second condition: "Enrolling
-requires Google Workspace super administrator privileges and a Cloud project that doesn't
-contain an OAuth client configured for an external audience."
+servers](https://developers.google.com/workspace/guides/quota-usage-tiers), which the snapshot
+does not keep, says: "Starting February 1, 2027, external AI agents or similar access tools
+that call Google Workspace REST APIs directly instead of MCP are limited to Standard Tier
+quotas, regardless of the tier selected." Its exception for internal use
+"applies only to projects used by users within the same Google Workspace organization" and
+asks for "a Cloud project that uses an internal OAuth audience, service accounts, or both,
+with no external OAuth consent screen or external OAuth clients".
 
-Neither page says whether a server that an operator runs on its own OAuth client, for its own
-mailboxes, is an external agent or an internal use; by that sentence, a project whose OAuth
-client is configured for an external audience cannot enroll in the exception either way. An
-operator reads both pages for its own case: the package's servers call the REST API, and
-nothing in the package changes on that day.
+The words quoted here do not say whether a server that an operator runs on its own OAuth
+client, for its own mailboxes, is an external agent or an internal use; by the exception's
+condition, a project with an external OAuth consent screen or an external OAuth client cannot
+hold the exception either way. An operator reads both pages for its own case: the package's
+servers call the REST API, and nothing in the package changes on that day.
 
 ## Status
 
