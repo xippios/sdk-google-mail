@@ -110,7 +110,11 @@ attached = tasks.get_attachment("work", message.id, message.attachments[0].attac
 attached.form, attached.text, attached.content  # "pdf": its text; content: the bytes whole
 ```
 
-`q` is Gmail's own search syntax, sent as given. `get_message` returns a decoded view of
+`q` is Gmail's own search syntax, sent as given. A search's row names the sender `from_`, as a
+write's preview below does, in Python and in every answer: sdk-core's conventions §3 spell a
+field's name as the language allows, `from` being a keyword of Python, and serialise no other
+name, so an agent reads the name that a Python caller reads, as sdk-eurostat answers
+JSON-stat's `class` as `class_`. `get_message` returns a decoded view of
 the message: its From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To, References,
 Reply-To, Sender, List-Id and List-Unsubscribe headers, the first plain-text part decoded, the first HTML part with `include_html=True`,
 and its attachments' names, types and sizes, never their content. A mail without a plain-text
