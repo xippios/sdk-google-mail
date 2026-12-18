@@ -34,13 +34,14 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from xippios.core import AsyncClient, InvalidRequestError, NotFoundError, Result
+from xippios.core import AsyncClient, InvalidRequestError, NotFoundError, Result, ResultCap
 from xippios.core.testing import (
     Fixture,
     ReplayFixture,
     fixture_path,
     load_fixture,
     mcp_call,
+    mcp_call_text,
     response_from_fixture,
     sent_bodies,
     sent_urls,
@@ -291,6 +292,7 @@ def test_get_draft_reads_it_whole_and_shows_its_message_as_the_decoded_view(
     assert route.call_count == 1
     assert httpx.URL(sent_urls(route)[-1]).params.get_list("format") == ["full"]
     assert_meta(result, DRAFTS_GET, {"id": draft_id, "format": "full"})
+    assert result.meta.notes == [], "the draft fits the cap whole"
 
 
 NO_DRAFT = (
@@ -321,6 +323,53 @@ async def test_get_draft_over_mcp(replay_fixture: ReplayFixture) -> None:
     assert payload["data"]["id"] == draft_id
     assert payload["data"]["message"]["label_ids"] == ["DRAFT"]
     assert "note" not in payload, "a short draft fits the cap"
+
+
+CAP = ResultCap().max_bytes
+"""Core's result cap in bytes, the size of the draft's tool (sdk-core ADR-0038)."""
+
+
+def long_draft(text: str) -> dict[str, Any]:
+    """NOT RECORDED: ``get_draft/ok``'s answer changed in memory, its message's one
+    ``text/plain`` part holding ``text``, a draft longer than any recorded one (conventions
+    §10, kind 4)."""
+    draft: dict[str, Any] = answer("get_draft", "ok")
+    data = text.encode()
+    draft["message"]["payload"]["body"] = {"size": len(data), "data": b64url(data)}
+    return draft
+
+
+@pytest.mark.anyio
+async def test_get_draft_cuts_a_text_past_the_cap_and_names_get_message(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/38 (ADR-0002, decision 3 (e)): a
+    draft's text past the cap is cut to what the answer carries, the most characters that fit,
+    with a note that names its message's id, ``get_message`` and the ``start`` for the rest,
+    from Python and over MCP, where the answer stays within the cap and parses with no
+    preview. NOT RECORDED: ``long_draft``'s answer (conventions §10, kind 4)."""
+    replay_fixture("oauth2_token", "ok")
+    text = "Zum Frühstück bringe ich Brot mit. " * 3_000
+    draft = long_draft(text)
+    respx_mock.get(url__startswith=f"{BASE}/drafts/{draft['id']}").respond(200, json=draft)
+    result = tasks.get_draft(DEMO, draft["id"])
+    shown = len(result.data.message.text or "")
+    assert 0 < shown < len(text)
+    assert result.data.message.text == text[:shown]
+    assert result.meta.notes == [
+        f"Message {draft['message']['id']}'s text holds {len(text)} characters, of which "
+        f"get_draft answers the first {shown}; get_message (over MCP, the tool "
+        f"google_mail_get_message) reads the rest from start={shown}."
+    ]
+    raw = await mcp_call_text(
+        read_server, "google_mail_get_draft", {"account": DEMO, "id": draft["id"]}
+    )
+    assert len(raw.encode()) <= CAP, "within the cap, as core counts it"
+    assert CAP - len(raw.encode()) < 2 + 3, "one more character would not fit"
+    payload = json.loads(raw)
+    assert not {"note", "preview"} & set(payload), "neither cut nor previewed by core"
+    assert payload["data"]["message"]["text"] == text[:shown]
+    assert payload["meta"]["notes"] == result.meta.notes
 
 
 # The previews read the draft ---------------------------------------------------------

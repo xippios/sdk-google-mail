@@ -30,6 +30,7 @@ from xippios.core import (
     NotFoundError,
     Result,
     ResultCap,
+    ResultMeta,
     ValidationError,
     parse,
     sync,
@@ -767,10 +768,11 @@ def test_get_message_returns_the_decoded_view(replay_fixture: ReplayFixture) -> 
     assert view.text == part_text(message, "text/plain")
     assert view.html is None, "html only on request"
     assert view.attachments == [], "the recorded message carries none"
+    assert result.meta.notes == [], "the answer fits the cap whole"
     assert_meta(
         result,
         "gmail.users.messages.get",
-        {"id": message["id"], "format": "full", "include_html": False},
+        {"id": message["id"], "format": "full", "include_html": False, "start": 0},
     )
     assert sent_query(route) == {"format": "full"}
     assert sent_urls(route) == [recorded("get_message", "ok").request.url]
@@ -830,6 +832,7 @@ def test_get_message_decodes_the_html_on_request(replay_fixture: ReplayFixture) 
     assert result.data.html == part_text(message, "text/html")
     assert result.data.text == part_text(message, "text/plain")
     assert result.meta.request["include_html"] is True
+    assert result.meta.notes == [], "text and HTML fit the cap whole, as in 0.4.0"
 
 
 def test_the_decoded_view_reads_a_snippet_s_entities_decoded(replay_fixture: ReplayFixture) -> None:
@@ -879,6 +882,340 @@ async def test_get_message_over_mcp(replay_fixture: ReplayFixture) -> None:
         server, "google_mail_get_message", {**arguments, "include_html": True}
     )
     assert with_html["data"]["html"] == part_text(message, "text/html")
+    assert "notes" not in with_html["meta"], "one part, as in 0.4.0"
+
+
+# get_message in parts (https://github.com/xippios/sdk-google-mail/issues/38) ----------
+
+
+CAP = ResultCap().max_bytes
+"""Core's result cap in bytes, the size of every tool of a message (sdk-core ADR-0038)."""
+
+CONTROL = "\x01"
+"""A control character, which core's JSON writes as ``\\u0001``: 6 bytes, the most that one
+character takes in an answer, so a text of them is the worst case of the parts."""
+
+TEXTS = {
+    "ascii": ("Wer bringt morgen das Brot mit? " * 5_000, 1),
+    "outside-ascii": ("Frühstück um acht, 朝ご飯は八時。 " * 6_000, 3),
+    "control": (CONTROL * 25_000, 6),
+}
+"""Invented texts past the cap, each with the most bytes that one of its characters takes as
+core's JSON writes it."""
+
+RESUME = re.compile(r"; resume with start=(\d+)\.$")
+
+
+def holds(message_id: str, text: str, html: str | None = None) -> str:
+    held = f"Message {message_id}'s text holds {len(text)} characters"
+    return held if html is None else f"{held} and its html {len(html)}"
+
+
+def long_mail(text: str, html: str = "<p></p>", recipients: int = 0) -> dict[str, Any]:
+    """NOT RECORDED: ``get_message/ok``'s answer changed in memory, its ``text/plain`` part
+    holding ``text``, its ``text/html`` part ``html`` and, where ``recipients`` is given, its
+    To and Cc that many named addresses each, a mail longer than any recorded one (conventions
+    §10, kind 4)."""
+    message: dict[str, Any] = answer("get_message", "ok")
+    payload = message["payload"]
+    plain, markup = payload["parts"]
+    plain["headers"] = charset("plain", "utf-8")
+    plain["body"] = {"size": len(text.encode()), "data": b64url(text)}
+    markup["body"] = {"size": len(html.encode()), "data": b64url(html)}
+    if recipients:
+        many = ", ".join(NAMED.format(n=n) for n in range(recipients))
+        payload["headers"] = [h for h in payload["headers"] if h["name"] not in ("To", "Cc")]
+        payload["headers"] += [{"name": "To", "value": many}, {"name": "Cc", "value": many}]
+    return message
+
+
+def read_in_parts(
+    message_id: str, start: int = 0, **arguments: Any
+) -> list[Result[DecodedMessage]]:
+    """Every part of a message from Python, from ``start`` on, each next ``start`` the one
+    that its part's note names, until a part notes nothing."""
+    parts = []
+    while True:
+        part = tasks.get_message(DEMO, message_id, start=start, **arguments)
+        parts.append(part)
+        if not part.meta.notes:
+            return parts
+        (note,) = part.meta.notes
+        found = RESUME.search(note)
+        assert found, note
+        start = int(found.group(1))
+
+
+async def read_over_mcp(message_id: str, **arguments: Any) -> list[tuple[str, dict[str, Any]]]:
+    """Every part of a message over MCP, as ``read_in_parts`` reads it: each answer's text
+    and the JSON it holds, checked to stay within the cap and to parse as the whole answer,
+    with neither core's preview nor its cut note."""
+    parts, start = [], 0
+    while True:
+        raw = await mcp_call_text(
+            server,
+            "google_mail_get_message",
+            {"account": DEMO, "id": message_id, **arguments, "start": start},
+        )
+        assert len(raw.encode()) <= CAP, "within the cap, as core counts it"
+        payload = json.loads(raw)
+        assert not {"note", "preview"} & set(payload), "neither cut nor previewed by core"
+        parts.append((raw, payload))
+        notes = payload["meta"].get("notes", [])
+        if not notes:
+            return parts
+        found = RESUME.search(notes[0])
+        assert found, notes[0]
+        start = int(found.group(1))
+
+
+def test_a_recorded_mail_read_in_parts_joins_to_its_whole_text(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/38 (ADR-0002, decision 3 (e)):
+    ``get_message/ok``'s text read 500 characters at a time; each part that ends before the
+    text does names the text's length and the ``start`` to resume with, the last names
+    nothing, ``meta.total`` stays empty, and the parts join to the whole text."""
+    replay_fixture("oauth2_token", "ok")
+    route = replay_fixture("get_message", "ok")
+    message = answer("get_message", "ok")
+    whole = part_text(message, "text/plain")
+    parts = read_in_parts(message["id"], limit=500)
+    assert len(parts) == -(-len(whole) // 500) > 2
+    assert "".join(part.data.text or "" for part in parts) == whole
+    for number, part in enumerate(parts[:-1]):
+        start = 500 * number
+        assert part.meta.notes == [
+            f"{holds(message['id'], whole)}, of which this answer shows 500 from "
+            f"start={start}; resume with start={start + 500}."
+        ]
+        assert (part.meta.request["start"], part.meta.request["limit"]) == (start, 500)
+        assert part.meta.total is None
+    assert route.call_count == len(parts), "each part is one request of the whole message"
+
+
+def test_a_recorded_mail_with_its_html_read_in_parts_joins_to_both(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """``start`` and ``limit`` cut ``html`` by the window that cuts ``text``, and the parts go
+    on to the end of the longer: ``get_message/ok``'s HTML, longer than its text, read 2,000
+    characters at a time."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("get_message", "ok")
+    message = answer("get_message", "ok")
+    text, html = part_text(message, "text/plain"), part_text(message, "text/html")
+    assert len(text) < 2_000 < len(html), "as recorded"
+    parts = read_in_parts(message["id"], limit=2_000, include_html=True)
+    assert len(parts) == -(-len(html) // 2_000)
+    assert "".join(part.data.text or "" for part in parts) == text
+    assert "".join(part.data.html or "" for part in parts) == html
+    assert parts[0].meta.notes == [
+        f"{holds(message['id'], text, html)}, of which this answer shows at most 2000 of each "
+        "from start=0; resume with start=2000."
+    ]
+
+
+@pytest.mark.parametrize("limit", [1, 10**9])
+def test_a_limit_is_never_refused_for_its_size(replay_fixture: ReplayFixture, limit: int) -> None:
+    """A ``limit`` is the most characters the caller wants: one past the text answers the
+    whole text with no note, as 0.4.0 answered it."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("get_message", "ok")
+    message = answer("get_message", "ok")
+    whole = part_text(message, "text/plain")
+    result = tasks.get_message(DEMO, message["id"], limit=limit)
+    assert result.data.text == whole[:limit]
+    assert (result.meta.notes == []) is (limit >= len(whole))
+
+
+@pytest.mark.parametrize(
+    ("start", "limit", "says"),
+    [
+        (-1, None, "start is -1; it counts the characters of the text from 0. Nothing was sent."),
+        (0, 0, "limit is 0; show at least 1 character, or omit it. Nothing was sent."),
+    ],
+    ids=["start", "limit"],
+)
+def test_get_message_refuses_a_bad_part_before_any_request(
+    respx_mock: respx.MockRouter, start: int, limit: int | None, says: str
+) -> None:
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_message(DEMO, "19a0b0c0d0e0f001", start=start, limit=limit)
+    assert info.value.message == says
+    assert not respx_mock.calls
+
+
+@pytest.mark.parametrize("past", [0, 1])
+def test_a_start_at_or_past_the_text_s_end_is_refused_with_its_length(
+    replay_fixture: ReplayFixture, past: int
+) -> None:
+    """The task learns the text's length from its one request, so the refusal comes after
+    it and says what was sent, as ``get_thread`` refuses a ``start`` past its end."""
+    replay_fixture("oauth2_token", "ok")
+    route = replay_fixture("get_message", "ok")
+    message = answer("get_message", "ok")
+    length = len(part_text(message, "text/plain"))
+    start = length + past
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_message(DEMO, message["id"], start=start)
+    assert info.value.message == (
+        f"start is {start}; message {message['id']}'s text holds {length} characters, counted "
+        f"from 0, so start is below {length}. The message was read, one messages.get request "
+        "of 60 quota units, and none of it is shown."
+    )
+    assert route.call_count == 1, "the one request, which found the length"
+
+
+def test_a_start_past_the_text_and_the_html_is_refused_with_both_lengths(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """With ``include_html`` a ``start`` past the text and short of the HTML's end shows the
+    HTML on, and one past both is refused, naming both lengths."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("get_message", "ok")
+    message = answer("get_message", "ok")
+    text, html = part_text(message, "text/plain"), part_text(message, "text/html")
+    on = tasks.get_message(DEMO, message["id"], include_html=True, start=len(text))
+    assert (on.data.text, on.data.html) == ("", html[len(text) :])
+    assert on.meta.notes == [], "the rest of the HTML fits the cap"
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_message(DEMO, message["id"], include_html=True, start=len(html))
+    assert info.value.message.startswith(
+        f"start is {len(html)}; message {message['id']}'s text holds {len(text)} characters and "
+        f"its html {len(html)}, counted from 0, so start is below {len(html)}. The message was "
+        "read"
+    )
+
+
+def no_text_answer() -> dict[str, Any]:
+    """NOT RECORDED: a message of one attached file and no text part, in
+    ``schemas.Message``'s shape as the recorded messages carry their parts; no recorded
+    message is one (conventions §10, kind 2)."""
+    attached = {**leaf("1", "application/pdf"), "filename": "plan.pdf"}
+    attached["body"] = {"size": 1200, "attachmentId": "att-1"}
+    return {
+        "id": "19a0b0c0d0e0f003",
+        "threadId": "19a0b0c0d0e0f003",
+        "labelIds": ["INBOX"],
+        "snippet": "",
+        "payload": {**leaf("", "multipart/mixed"), "parts": [attached]},
+    }
+
+
+def test_start_0_answers_a_message_without_text_as_before(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``start`` 0 is never refused, so a message without a text answers as 0.4.0 answered
+    it, and a ``start`` past 0 is refused, the text holding nothing. NOT RECORDED:
+    ``no_text_answer``'s message (conventions §10, kind 2)."""
+    replay_fixture("oauth2_token", "ok")
+    message = no_text_answer()
+    respx_mock.get(url__startswith=f"{BASE}/messages/{message['id']}").respond(200, json=message)
+    result = tasks.get_message(DEMO, message["id"])
+    assert (result.data.text, result.meta.notes) == (None, [])
+    assert [a.filename for a in result.data.attachments] == ["plan.pdf"]
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_message(DEMO, message["id"], start=1)
+    assert info.value.message.startswith(
+        f"start is 1; message {message['id']}'s text holds 0 characters, counted from 0, so "
+        "start is 0. The message was read"
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", sorted(TEXTS))
+async def test_a_mail_past_the_cap_comes_in_parts_that_join_to_its_text(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, kind: str
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/38 (ADR-0002, decision 3 (e)): a
+    text past the cap, of ASCII, of characters outside it and of control characters, which
+    core's JSON writes in 6 bytes each, read over MCP from ``start`` 0 by the notes. Each
+    answer stays within the cap as core counts it and parses whole, where 0.4.0 answered a
+    preview whose inner JSON did not parse; a part is the longest that fits, so one more
+    character would pass the cap; and the parts join to the whole text. NOT RECORDED:
+    ``long_mail``'s answer (conventions §10, kind 4)."""
+    replay_fixture("oauth2_token", "ok")
+    text, width = TEXTS[kind]
+    message = long_mail(text)
+    respx_mock.get(url__startswith=f"{BASE}/messages/{message['id']}").respond(200, json=message)
+    parts = await read_over_mcp(message["id"])
+    assert len(parts) > 1
+    assert "".join(payload["data"]["text"] for _, payload in parts) == text
+    start = 0
+    for raw, payload in parts[:-1]:
+        shown = len(payload["data"]["text"])
+        assert payload["meta"]["notes"] == [
+            f"{holds(message['id'], text)}, of which this answer shows {shown} from "
+            f"start={start}, as many as fit under the result cap; resume with "
+            f"start={start + shown}."
+        ]
+        assert CAP - len(raw.encode()) < width + 3, "one more character would not fit"
+        start += shown
+
+
+@pytest.mark.anyio
+async def test_a_mail_past_the_cap_with_its_html_comes_in_one_window_for_both(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The worst case with ``include_html``: a text and an HTML of control characters, past
+    the cap together, read over MCP by one window that cuts both, the longest for which both
+    fit. NOT RECORDED: ``long_mail``'s answer (conventions §10, kind 4)."""
+    replay_fixture("oauth2_token", "ok")
+    text = CONTROL * 12_000
+    html = "<p>" + CONTROL * 15_000 + "</p>"
+    message = long_mail(text, html)
+    respx_mock.get(url__startswith=f"{BASE}/messages/{message['id']}").respond(200, json=message)
+    parts = await read_over_mcp(message["id"], include_html=True)
+    assert len(parts) > 2
+    assert "".join(payload["data"]["text"] for _, payload in parts) == text
+    assert "".join(payload["data"]["html"] for _, payload in parts) == html
+    raw, first = parts[0]
+    shown = len(first["data"]["html"])
+    assert len(first["data"]["text"]) == shown, "one window for both"
+    assert first["meta"]["notes"] == [
+        f"{holds(message['id'], text, html)}, of which this answer shows at most {shown} of "
+        f"each from start=0, as many as fit under the result cap; resume with start={shown}."
+    ]
+    assert CAP - len(raw.encode()) < 2 * 6 + 3, "one more character of each would not fit"
+
+
+def test_a_limit_past_what_fits_shows_fewer_and_says_so(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/38: a ``limit`` larger than the cap
+    holds is answered with what fits, from Python as over MCP, and the note says so; a
+    smaller one is answered whole and its note says nothing of the cap. NOT RECORDED:
+    ``long_mail``'s answer (conventions §10, kind 4)."""
+    replay_fixture("oauth2_token", "ok")
+    text, _ = TEXTS["ascii"]
+    message = long_mail(text)
+    respx_mock.get(url__startswith=f"{BASE}/messages/{message['id']}").respond(200, json=message)
+    large = tasks.get_message(DEMO, message["id"], limit=100_000)
+    shown = len(large.data.text or "")
+    assert 0 < shown < 100_000
+    assert large.meta.notes == [
+        f"{holds(message['id'], text)}, of which this answer shows {shown} from start=0, as "
+        f"many as fit under the result cap; resume with start={shown}."
+    ]
+    assert large.meta.request["limit"] == 100_000
+    small = tasks.get_message(DEMO, message["id"], limit=10, start=7)
+    assert small.data.text == text[7:17]
+    assert small.meta.notes == [
+        f"{holds(message['id'], text)}, of which this answer shows 10 from start=7; resume "
+        "with start=17."
+    ]
+
+
+@pytest.mark.parametrize("name", ["get_message", "get_thread", "get_draft"])
+def test_the_description_says_a_mail_that_fits_comes_whole_and_names_the_cap(name: str) -> None:
+    """ADR-0002, decision 3 (e): an agent reads in the tool's description, the docstring
+    before ``Args:`` (sdk-core conventions §8), that a mail that fits the cap comes whole and
+    a longer text in parts, and the cap's size, which is core's."""
+    doc = inspect.getdoc(getattr(tasks, f"{name}_async")) or ""
+    description = " ".join(doc.split("Args:")[0].split())
+    assert f"{ResultCap().max_bytes:,} bytes" in description
+    assert "whole" in description
+    assert tasks.MCP_CAPS[name].max_bytes == ResultCap().max_bytes
 
 
 # get_thread --------------------------------------------------------------------------
@@ -1069,6 +1406,178 @@ async def test_a_part_cut_by_the_cap_leaves_the_resume_to_the_cut_note(
     ]
 
 
+def cut_note(message_id: str, length: int, task: str, shown: int) -> str:
+    """The note of ``task`` on a message whose text it cut to its first ``shown``
+    characters."""
+    return (
+        f"Message {message_id}'s text holds {length} characters, of which {task} answers the "
+        f"first {shown}; get_message (over MCP, the tool google_mail_get_message) reads the "
+        f"rest from start={shown}."
+    )
+
+
+CUT = re.compile(
+    r"^Message (\w+)'s text holds (\d+) characters, of which get_thread answers the first "
+    r"(\d+); get_message \(over MCP, the tool google_mail_get_message\) reads the rest from "
+    r"start=(\d+)\.$"
+)
+
+
+def long_thread(texts: list[str]) -> dict[str, Any]:
+    """NOT RECORDED: ``get_thread/two``'s answer changed in memory, each message's one
+    ``text/plain`` part holding its text of ``texts``, a thread longer than any recorded one
+    (conventions §10, kind 4)."""
+    thread: dict[str, Any] = answer("get_thread", "two")
+    for message, text in zip(thread["messages"], texts, strict=True):
+        message["payload"]["body"] = {"size": len(text.encode()), "data": b64url(text)}
+    return thread
+
+
+@pytest.mark.anyio
+async def test_a_thread_cuts_a_text_to_what_its_row_carries_and_names_get_message(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/38 (ADR-0002, decision 3 (e)): the
+    first message's text, past the cap, is cut to what its row carries, with a note that names
+    the message by its id, ``get_message`` and the ``start`` for the rest; the short reply
+    stays whole. Over MCP no row passes the cap alone, so the thread read by the notes, its
+    rows by core's and the rest of the text by the task's, reaches every message and every
+    character. NOT RECORDED: ``long_thread``'s answer, and its first message served alone as
+    ``get_message``'s (conventions §10, kind 4)."""
+    replay_fixture("oauth2_token", "ok")
+    long, _ = TEXTS["ascii"]
+    thread = long_thread([long, "Ich."])
+    first, reply = thread["messages"]
+    respx_mock.get(url__startswith=f"{BASE}/threads/{thread['id']}").respond(200, json=thread)
+    respx_mock.get(url__startswith=f"{BASE}/messages/{first['id']}").respond(200, json=first)
+    result = tasks.get_thread(DEMO, thread["id"])
+    shown = len(result.data[0].text or "")
+    assert 0 < shown < len(long)
+    assert [view.text for view in result.data] == [long[:shown], "Ich."]
+    assert result.meta.notes == [cut_note(first["id"], len(long), "get_thread", shown)]
+    head = tasks.get_thread(DEMO, thread["id"], limit=1)
+    beside = len(head.data[0].text or "")
+    assert beside < shown, "the part's own note takes room from the row"
+    assert head.data[0].text == long[:beside]
+    assert head.meta.notes[1:] == [cut_note(first["id"], len(long), "get_thread", beside)]
+    assert reply["id"] not in " ".join(head.meta.notes), "no note on the reply, which is whole"
+    seen, start = [], 0
+    while start < len(thread["messages"]):
+        arguments = {"account": DEMO, "id": thread["id"], "start": start}
+        raw = await mcp_call_text(server, "google_mail_get_thread", arguments)
+        assert len(raw.encode()) <= CAP
+        payload = json.loads(raw)
+        assert payload["data"], payload.get("note")
+        assert "alone exceeds" not in payload.get("note", ""), "every row fits the cap alone"
+        seen += payload["data"]
+        start += len(payload["data"])
+    assert [view["id"] for view in seen] == [first["id"], reply["id"]]
+    rest = read_in_parts(first["id"], start=shown)
+    assert long[:shown] + "".join(part.data.text or "" for part in rest) == long
+
+
+@pytest.mark.anyio
+async def test_a_cut_text_s_note_stays_true_when_core_cuts_the_thread_s_rows(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """Over MCP core cuts a thread past the cap by its rows after the task wrote its notes,
+    and keeps ``meta.notes`` as written: each note names its message by id and says what
+    ``get_thread`` answers of its text, not what this answer shows, so the note on a message
+    that the cut dropped stays true, and core's own note resumes at the row it dropped. Two
+    texts of control characters, each past the cap, each row cut to what it carries alone.
+    NOT RECORDED: ``long_thread``'s answer (conventions §10, kind 4)."""
+    replay_fixture("oauth2_token", "ok")
+    texts = [CONTROL * 15_000, CONTROL * 12_000]
+    thread = long_thread(texts)
+    respx_mock.get(url__startswith=f"{BASE}/threads/{thread['id']}").respond(200, json=thread)
+    payload = await mcp_call(
+        server, "google_mail_get_thread", {"account": DEMO, "id": thread["id"]}
+    )
+    cap = tasks.MCP_CAPS["get_thread"]
+    assert payload["note"] == (
+        f"showing 1 of 2 rows (cap: {cap.max_rows} rows or {cap.max_bytes} bytes); {cap.note}; "
+        "resume with start=1"
+    )
+    assert [view["id"] for view in payload["data"]] == [thread["messages"][0]["id"]]
+    cuts = [CUT.match(note) for note in payload["meta"]["notes"]]
+    assert all(cuts), payload["meta"]["notes"]
+    assert [(m[1], int(m[2])) for m in cuts if m] == [
+        (message["id"], len(text)) for message, text in zip(thread["messages"], texts, strict=True)
+    ]
+    assert all(m[3] == m[4] for m in cuts if m), "the rest from the characters answered"
+    (shown,) = [view["text"] for view in payload["data"]]
+    assert cuts[0]
+    assert len(shown) == int(cuts[0][3])
+    second = await mcp_call(
+        server, "google_mail_get_thread", {"account": DEMO, "id": thread["id"], "start": 1}
+    )
+    assert [view["id"] for view in second["data"]] == [thread["messages"][1]["id"]]
+    assert "note" not in second, "the second row fits alone"
+
+
+def one_message_thread(text: str) -> dict[str, Any]:
+    """NOT RECORDED: ``get_thread/two``'s answer with its first message alone, whose one
+    ``text/plain`` part holds ``text``, a thread whose answer reaches the cap (conventions §10,
+    kind 4)."""
+    thread = long_thread([text, ""])
+    thread["messages"] = thread["messages"][:1]
+    return thread
+
+
+@pytest.mark.anyio
+async def test_a_thread_whose_answer_fits_the_cap_comes_whole_and_one_byte_more_is_cut(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/pull/146, the review's first finding
+    (ADR-0002, decision 3 (e)): a thread whose answer fits the cap comes whole and without a
+    note, as in 0.4.0, up to its last byte, and the room for core's note on a cut list is
+    kept only beside an answer past the cap. One message of ``a``s, which JSON writes in one
+    byte each, whose answer is the cap's size and then one byte more, over MCP and from
+    Python. NOT RECORDED: ``one_message_thread``'s answer (conventions §10, kind 4)."""
+    replay_fixture("oauth2_token", "ok")
+    route = respx_mock.get(url__startswith=f"{BASE}/threads/")
+
+    async def read(length: int) -> tuple[int, dict[str, Any], Result[list[DecodedMessage]]]:
+        thread = one_message_thread("a" * length)
+        route.respond(200, json=thread)
+        raw = await mcp_call_text(
+            server, "google_mail_get_thread", {"account": DEMO, "id": thread["id"]}
+        )
+        return len(raw.encode()), json.loads(raw), await tasks.get_thread_async(DEMO, thread["id"])
+
+    size, _, _ = await read(1_000)
+    fits = 1_000 + CAP - size
+    size, whole, result = await read(fits)
+    assert size == CAP, "the cap's size, to the byte"
+    assert not {"note", "preview"} & set(whole)
+    assert "notes" not in whole["meta"]
+    assert [view["text"] for view in whole["data"]] == ["a" * fits]
+    assert (result.data[0].text, result.meta.notes) == ("a" * fits, [])
+    size, over, result = await read(fits + 1)
+    assert size <= CAP
+    assert not {"note", "preview"} & set(over)
+    (view,) = over["data"]
+    shown = len(view["text"])
+    assert view["text"] == "a" * shown
+    assert shown < fits, "cut beside the room for core's note"
+    assert over["meta"]["notes"] == [cut_note(view["id"], fits + 1, "get_thread", shown)]
+    assert result.meta.notes == over["meta"]["notes"]
+
+
+def test_the_room_kept_for_core_s_note_holds_its_longest_note() -> None:
+    """``get_thread`` cuts a row's text so that the row fits the cap beside ``meta`` and
+    ``CUT_NOTE_ROOM`` bytes, where core writes its note on a cut list, so a page of one row
+    and the note fits the cap. Core's note on a thread of 10,000 messages from start
+    9,999,999, longer than Gmail's, fits the room, its key included. The rows are inputs of
+    the test, not an answer from Gmail."""
+    cap = tasks.MCP_CAPS["get_thread"]
+    for rows in (["x" * 400] * 10_000, ["x" * (2 * CAP)] * 2):
+        meta = ResultMeta(source=SOURCE, endpoint=THREAD, request={"start": 9_999_999})
+        capped = json.loads(cap_result(Result(data=rows, meta=meta), cap))
+        note = ',"note":' + json.dumps(capped["note"], ensure_ascii=False)
+        assert len(note.encode()) <= tasks.CUT_NOTE_ROOM, capped["note"]
+
+
 @pytest.mark.anyio
 async def test_get_thread_over_mcp(replay_fixture: ReplayFixture) -> None:
     replay_fixture("oauth2_token", "ok")
@@ -1096,44 +1605,49 @@ def test_mcp_caps_name_five_tools_and_the_search_alone_passes_the_default_bytes(
     for name in ("get_message", "get_draft", "get_attachment", "get_thread"):
         cap = tasks.MCP_CAPS[name]
         assert (cap.max_rows, cap.max_bytes) == (ResultCap().max_rows, ResultCap().max_bytes)
-    assert "start and limit" in (tasks.MCP_CAPS["get_thread"].note or "")
-    assert "no start to resume with" in (tasks.MCP_CAPS["get_draft"].note or "")
+    assert tasks.MCP_CAPS["get_thread"].note == (
+        "page through the thread with start and limit; a message's text cut to what its row "
+        "carries reads on with google_mail_get_message from the start that meta.notes names, and "
+        "a message whose headers or list of attachments alone pass the cap, leaving no room for "
+        "a part of its text, is read in a mail client"
+    )
+    for name in ("get_message", "get_draft", "get_thread"):
+        assert "alone pass the cap" in (tasks.MCP_CAPS[name].note or ""), name
     search = tasks.MCP_CAPS["search_messages"]
     assert (search.max_rows, search.max_bytes) == (ResultCap().max_rows, 160 * 1024)
     assert not search.paged, "a second run of the search reads Gmail again"
 
 
-def test_a_long_message_comes_back_as_a_preview_and_the_note(
-    replay_fixture: ReplayFixture,
+@pytest.mark.anyio
+async def test_a_message_whose_headers_alone_pass_the_cap_keeps_the_preview_and_its_note(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
-    """sdk-core ADR-0025: over the cap a long text or html is a preview and the note.
-
-    sdk-core ADR-0038 gives the note.
-
-    The recorded message is short, so its text is made 40 times as long in memory: the
-    longer result is an input of the test, not an answer from Gmail. The cap and its note
-    are the tool's own, from ``MCP_CAPS``.
-    """
+    """sdk-core ADR-0038: a result that holds no list and passes the cap is a preview and the
+    note. Where the headers alone pass the cap, here a To and a Cc of 2,000 named addresses
+    each, no part of the text fits beside them, so the task answers the whole text with no
+    note of its own, and over MCP core's preview carries the tool's note, which says why and
+    no longer that no ``start`` resumes the text. NOT RECORDED: ``long_mail``'s answer
+    (conventions §10, kind 4)."""
     replay_fixture("oauth2_token", "ok")
-    replay_fixture("get_message", "ok")
-    result = tasks.get_message(DEMO, answer("get_message", "ok")["id"])
-    long = result.model_copy(
-        update={"data": result.data.model_copy(update={"text": (result.data.text or "") * 40})}
+    message = long_mail("Bis morgen.", recipients=2_000)
+    respx_mock.get(url__startswith=f"{BASE}/messages/{message['id']}").respond(200, json=message)
+    result = tasks.get_message(DEMO, message["id"])
+    assert (result.data.text, result.meta.notes) == ("Bis morgen.", [])
+    raw = await mcp_call_text(
+        server, "google_mail_get_message", {"account": DEMO, "id": message["id"]}
     )
-    compact = json.dumps(long.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
-    size = len(compact.encode())  # as core counts it: the compact JSON's UTF-8 bytes
-    assert size > ResultCap().max_bytes
-    capped = json.loads(cap_result(long, tasks.MCP_CAPS["get_message"]))
+    capped = json.loads(raw)
     assert set(capped) == {"note", "preview"}
-    assert capped["note"] == (
-        f"result is {size} bytes, over the cap of 65536; the preview is the first 64 KB of "
-        "the result, so a long message's text or html is cut; call with include_html=False "
-        "for the text alone, or read the message in a mail client; there is no start to "
-        "resume with"
+    cap = tasks.MCP_CAPS["get_message"]
+    assert re.fullmatch(
+        rf"result is \d+ bytes, over the cap of {CAP}; {re.escape(cap.note or '')}", capped["note"]
     )
-    assert "resume with start" not in capped["note"]
-    assert capped["preview"].startswith('{"data":{"id":')
-    assert len(capped["preview"].encode()) <= ResultCap().max_bytes
+    assert cap.note == (
+        "the preview is the first 64 KB of the result, since its headers or its list of "
+        "attachments alone pass the cap and leave no room for a part of its text; read the "
+        "message in a mail client"
+    )
+    assert "no start to resume with" not in capped["note"]
 
 
 def test_internal_date_is_parsed_to_an_aware_utc_datetime() -> None:
