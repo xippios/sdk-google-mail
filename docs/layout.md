@@ -82,7 +82,10 @@ tests/
                    citation of evidence that the repository does not hold
 docs/
   adr/0001-scope-sets-consent-decoded-view-and-loopback.md  the two scope sets, the consent,
-                   the decoded view and both servers on loopback
+                   the decoded view and both servers on loopback, superseded by ADR-0002
+  adr/0002-scope-sets-consent-decoded-view-and-loopback.md  ADR-0001's four decisions in its
+                   place, the decoded view's with a part's charset, the text of a mail of HTML
+                   alone with text_from and the snippet's entities decoded
 ```
 
 `tests/test_tasks.py`, the family's, holds beside the replays `classify` on the recorded and the

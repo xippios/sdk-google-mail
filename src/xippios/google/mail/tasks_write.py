@@ -686,7 +686,11 @@ async def send_draft_async(account: str, id: str, *, confirm: bool = False) -> R
     sent = {"id": id}
     if confirm is not True:
         draft, read_at = await _read_draft(account, id, include_html=True)
-        lines = (draft.message.text or "").splitlines()
+        # The lines are the sender's plain text alone: a draft of HTML alone has none, as
+        # get_draft's text_from says, and the preview names its HTML part (ADR-0002,
+        # decision 3 (c)).
+        plain = draft.message.text if draft.message.text_from == "text/plain" else None
+        lines = (plain or "").splitlines()
         files = [
             AttachedFile(filename=each.filename or None, mime_type=each.mime_type, size=each.size)
             for each in draft.message.attachments
@@ -702,7 +706,7 @@ async def send_draft_async(account: str, id: str, *, confirm: bool = False) -> R
             headers=stored_headers(draft.message.headers),
             body_lines=lines[:PREVIEW_LINES],
             body_line_count=len(lines),
-            has_text=draft.message.text is not None,
+            has_text=plain is not None,
             has_html=draft.message.html is not None,
             attachments=files,
         )

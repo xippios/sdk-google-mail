@@ -17,12 +17,15 @@ body. ``meta.retrieved_at`` is when the answer arrived; ``search_messages``, whi
 message it shows, states the oldest of its answers. Gmail publishes no release time or
 identifier for a mailbox, so ``published_at`` and ``vintage`` stay empty, and it reports no
 count of what a query matches, only ``resultSizeEstimate``, an estimate, so ``meta.total``
-stays ``None`` (sdk-core ADR-0034). ``meta.notes`` stays empty: a list's next page is its
-``next_page_token``, which stays on the data under upstream's name (conventions §4).
+stays ``None`` (sdk-core ADR-0034). ``meta.notes`` stays empty but for ``get_thread``'s note
+on a part that ends before the thread does, which names the thread's length and the ``start``
+to resume with; a list's next page is its ``next_page_token``, which stays on the data under
+upstream's name (conventions §4).
 
 The message tasks return projections (conventions §3): ``get_message`` and ``get_thread``
-the decoded view of sdk-core ADR-0025 (``_decode.decode_message``), whose faithful MIME tree
-stays on the wrapper's ``Message``, ``get_draft`` a ``DecodedDraft``, the draft's id beside
+the decoded view of sdk-core ADR-0025 and this package's ADR-0002
+(``_decode.decode_message``), whose faithful MIME tree stays on the wrapper's ``Message``,
+``get_draft`` a ``DecodedDraft``, the draft's id beside
 that view of its message, ``search_messages`` a ``SearchPage`` of one ``SearchRow`` per
 message, and ``get_attachment`` an ``AttachmentContent``, one attachment's content as
 ``_decode.decode_attachment`` reads it (this package's ADR-0001, decision 3, as amended).
@@ -38,7 +41,12 @@ from xippios.core import Result, ResultCap, ResultMeta, ValidationError, list_ta
 
 from xippios.google.mail import api
 from xippios.google.mail._client import SOURCE, TENANTS, client_for, refused, refused_after
-from xippios.google.mail._decode import decode_attachment, decode_message, header_value
+from xippios.google.mail._decode import (
+    decode_attachment,
+    decode_message,
+    decode_snippet,
+    header_value,
+)
 from xippios.google.mail.api.drafts_get import ENDPOINT as DRAFTS_GET
 from xippios.google.mail.api.drafts_list import ENDPOINT as DRAFTS_LIST
 from xippios.google.mail.api.get_profile import ENDPOINT as GET_PROFILE
@@ -170,13 +178,15 @@ def _meta(
     params: Mapping[str, Any],
     *,
     retrieved_at: datetime | None,
+    notes: list[str] | None = None,
 ) -> ResultMeta:
     """``meta`` of a task's result: ``account`` as the tenant and first in ``request``.
 
     ``retrieved_at`` is the client's time of the answer (``Answer.retrieved_at``), the oldest
     where a task reads several (conventions §4). ``None`` is now: for a write that read
     nothing before it, whose answer core's ``post_json`` gives without a time, and for the
-    preview of one.
+    preview of one. ``notes`` are the sentences the task says about its answer, none by
+    default (conventions §4).
     """
     when = {} if retrieved_at is None else {"retrieved_at": retrieved_at}
     return ResultMeta(
@@ -184,6 +194,7 @@ def _meta(
         endpoint=endpoint,
         request={"account": account, **params},
         tenant=account,
+        notes=notes or [],
         **when,
     )
 
@@ -337,6 +348,7 @@ async def list_messages_async(
     page; pass ``page_token`` from ``next_page_token`` for the next; the mailbox is
     unbounded, so no call collects every page. ``result_size_estimate`` is upstream's
     estimate of the matches, not a count. One call, five quota units.
+    ``google_mail_get_label`` reads a label's true count of messages and threads.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -375,10 +387,14 @@ list_messages = sync(list_messages_async)
 
 
 def _row(message: Message) -> SearchRow:
-    """``message``, a ``format=metadata`` answer with ``SEARCH_HEADERS``, as a search shows it."""
+    """``message``, a ``format=metadata`` answer with ``SEARCH_HEADERS``, as a search shows it.
+
+    Its snippet's HTML entities are decoded (this package's ADR-0002, decision 3 (d)).
+    """
     headers = message.payload.headers if message.payload is not None else []
     return SearchRow.project(
         message,
+        snippet=decode_snippet(message.snippet),
         from_=header_value(headers, "From"),
         to=header_value(headers, "To"),
         cc=header_value(headers, "Cc"),
@@ -419,6 +435,8 @@ async def search_messages_async(
     attempts, retries counted, and 465 of the 6,000 units an account may spend in a minute.
     It returns one page; pass ``page_token`` from ``next_page_token`` for the next, and no
     call collects every page. ``google_mail_get_message`` reads a message found, by ``id``.
+    ``result_size_estimate`` is upstream's estimate of the matches, not a count;
+    ``google_mail_get_label`` reads a label's true count of messages and threads.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -488,17 +506,18 @@ async def get_message_async(
 
     ``headers`` holds From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To,
     References, Reply-To, Sender, List-Id and List-Unsubscribe as the message gives them,
-    ``text`` the message's plain text (``None`` when it has none), ``attachments`` each
-    attachment's file name, type and size, not its content; ``html`` the HTML version,
-    only when asked for. One call, 60 quota units.
+    ``text`` the message's plain text, or the text of its HTML version where it has no plain
+    one, ``text_from`` naming which, ``text/plain`` or ``text/html`` (``None`` with
+    neither), ``attachments`` each attachment's file name, type and size, not its content;
+    ``html`` the HTML version, only when asked for. One call, 60 quota units.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
             ``google_mail_list_accounts`` lists them.
         id: The message's ``id``, e.g. ``"19a0b0c0d0e0f001"``, from
             ``google_mail_list_messages`` or ``google_mail_search_messages``.
-        include_html: ``True`` returns the HTML version in ``html`` as well, for a
-            message whose plain text is missing or poor; it makes the answer longer.
+        include_html: ``True`` returns the HTML version in ``html`` as well, its markup, for
+            a message whose plain text is poor; it makes the answer longer.
 
     Raises:
         InvalidRequestError: ``id`` is empty, ``.`` or ``..``, before any request.
@@ -521,10 +540,12 @@ async def get_thread_async(
     """Read a conversation of an account: its messages, in upstream's order, as text.
 
     Each message as ``google_mail_get_message`` shows it, its HTML version left out:
-    headers, text and attachments' names. ``start`` and ``limit`` read a long thread in
-    parts; a cut answer says where to resume, and a ``start`` past the last message is
-    refused, naming how many the thread holds. One call, 120 quota units, whatever part is
-    shown.
+    headers, text with ``text_from`` and attachments' names. ``start`` and ``limit`` read a
+    long thread in parts; a part that ends before the thread does says in ``meta.notes`` how
+    many messages the thread holds, the part asked for and the ``start`` to resume with, a
+    cut answer's note says where to resume in its place, and a ``start`` past the last
+    message is refused, naming how many the thread holds. One call, 120 quota units,
+    whatever part is shown.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -561,9 +582,24 @@ async def get_thread_async(
         decode_message(message, endpoint=THREADS_GET)
         for message in answer.payload.messages[start:end]
     ]
+    # A part short of the end says so, worded as core's cut note words a resume; meta.total
+    # stays empty, since Gmail reports no count (conventions §4). Over MCP core's cap may
+    # cut the part after this note is written and keeps meta as written, its own note
+    # resuming at start plus the rows shown, so this note names the part asked for and
+    # leaves the resume after a cut to that note (sdk-core ADR-0038).
+    notes = (
+        [
+            f"Thread {id} holds {count} messages, and this part asks for {limit} of them "
+            f"from start={start}; resume with start={end}, or, where the answer is cut, as "
+            "its note says."
+        ]
+        if end is not None and end < count
+        else []
+    )
     sent = {"id": id, "format": "full", "start": start, "limit": limit}
     return Result(
-        data=views, meta=_meta(account, THREADS_GET, sent, retrieved_at=answer.retrieved_at)
+        data=views,
+        meta=_meta(account, THREADS_GET, sent, retrieved_at=answer.retrieved_at, notes=notes),
     )
 
 
@@ -585,6 +621,7 @@ async def list_drafts_async(
     ``next_page_token`` for the next; no call collects every page.
     ``result_size_estimate`` is upstream's estimate of the matches, not a count. One call,
     five quota units.
+    ``google_mail_get_label`` reads a label's true count of messages and threads, ``DRAFT``'s too.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -646,9 +683,10 @@ async def get_draft_async(account: str, id: str) -> Result[DecodedDraft]:
 
     ``id`` is the draft's own; ``message`` shows its message as ``google_mail_get_message``
     does, its HTML version left out: the ids, the labels, ``DRAFT`` among them, From, To,
-    Cc, Bcc, Subject and the other headers as the draft gives them, ``text`` the plain text
-    (``None`` when it has none) and each attachment's file name, type and size, not its
-    content. One call, 60 quota units.
+    Cc, Bcc, Subject and the other headers as the draft gives them, ``text`` the plain text,
+    or the text of the HTML version where it has no plain one, ``text_from`` naming which,
+    and each attachment's file name, type and size, not its content. One call, 60 quota
+    units.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;

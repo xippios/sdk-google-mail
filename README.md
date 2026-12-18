@@ -105,7 +105,12 @@ attached.form, attached.text, attached.content  # "pdf": its text; content: the 
 `q` is Gmail's own search syntax, sent as given. `get_message` returns a decoded view of
 the message: its From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To, References,
 Reply-To, Sender, List-Id and List-Unsubscribe headers, the first plain-text part decoded, the first HTML part with `include_html=True`,
-and its attachments' names, types and sizes, never their content. `get_thread` returns
+and its attachments' names, types and sizes, never their content. A mail without a plain-text
+part answers in `text` the text of its first HTML part, its tags dropped and each block's end a
+line break, and `text_from` names the part that `text` came from, `text/plain` or
+`text/html`. A part that declares Latin-1 or Windows-1252 over bytes that are UTF-8 reads as
+UTF-8, and a snippet reads with its HTML entities decoded, here and in a search's rows
+(ADR-0002, decision 3, `docs/adr/0002-scope-sets-consent-decoded-view-and-loopback.md`). `get_thread` returns
 the same view of each message in a thread, as text. `get_attachment` reads one attachment by
 its `attachment_id`: a text file as text, a PDF as the text that pypdf extracts from its pages,
 and anything else as Gmail's base64, in `form`, `text` and `data`, and from Python the bytes
@@ -169,14 +174,18 @@ A page of the search returns whole up to 160 KB, 23 messages whose To and Cc hol
 addresses together; a longer page is cut by its rows, and its note says to ask again with a
 smaller `max_results` and every other argument unchanged, since the token follows the page's
 last row.
-`google_mail_get_thread` reads a long thread in parts with `start` and `limit`: a cut
-answer ends with where to resume, or says that the message at its start alone passes the
-cap, which `google_mail_get_message` reads, and a `start` past the thread's last message is
-refused, naming how many the thread holds.
+`google_mail_get_thread` reads a long thread in parts with `start` and `limit`: a part that
+ends before the thread does says in `meta.notes` how many messages the thread holds, the part
+asked for and the `start` to resume with, which a cut answer's note replaces: it ends with
+where to resume, or says that the message at its start alone passes the cap, which
+`google_mail_get_message` reads. A `start` past the thread's last message is refused, naming
+how many the thread holds.
 `google_mail_get_message` returns a message over the cap as its first 64 KB with a note:
 `include_html=False` leaves the HTML out, and the rest is read in a mail client.
 `google_mail_get_label` reads one label with its message and thread counts and its colour,
-which `google_mail_list_labels` leaves out.
+which `google_mail_list_labels` leaves out; the descriptions of `google_mail_list_messages`,
+`google_mail_search_messages` and `google_mail_list_drafts` name it for a label's true count,
+since their `result_size_estimate` is Gmail's estimate.
 `google_mail_get_attachment` reads one attachment that `google_mail_get_message` lists, by its
 `attachment_id`: a text file as text, a PDF as its pages' text and anything else as base64,
 `form` naming which, and over the cap its first 64 KB with a note.
@@ -290,9 +299,9 @@ exactly tasks.__all__ and tasks_write.__all__. -->
 | `GET gmail/v1/users/{userId}/labels/{id}` (`users.labels.get`) | `get_label(account, id)` | `google_mail_get_label` | available; one label with its message and thread counts and its colour |
 | `GET gmail/v1/users/{userId}/messages` (`users.messages.list`) | `list_messages(account, *, q=None, label_ids=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_messages` | available; ids only, one page; `q` in Gmail's search syntax, verbatim; `result_size_estimate` upstream's estimate, `meta.total` `None` |
 | `users.messages.list`, then `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=metadata`) per id | `search_messages(account, q, *, label_ids=None, max_results=20, page_token=None, include_spam_trash=False)` | `google_mail_search_messages` | available; one page: From, To, Cc, Subject, Date, labels, time, size and snippet per message, and `next_page_token`; `max_results` from 1 to 23 (5 quota units for the list, 20 a message) |
-| `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=full`) | `get_message(account, id, *, include_html=False)` | `google_mail_get_message` | available; the decoded view: thirteen headers, the plain text, the HTML on request, the attachments' metadata (no content) |
+| `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=full`) | `get_message(account, id, *, include_html=False)` | `google_mail_get_message` | available; the decoded view: thirteen headers, the plain text, else the text of the HTML, with `text_from`, the HTML on request, the attachments' metadata (no content) |
 | `GET gmail/v1/users/{userId}/messages/{messageId}/attachments/{id}` (`users.messages.attachments.get`) | `get_attachment(account, message_id, id)` | `google_mail_get_attachment` | available; one attachment's content: a text file's text, a PDF's text by pypdf, else Gmail's base64; the bytes whole in Python (`content`) |
-| `GET gmail/v1/users/{userId}/threads/{id}` (`users.threads.get`, `format=full`) | `get_thread(account, id, *, start=0, limit=None)` | `google_mail_get_thread` | available; each message's decoded view, text only; `start` and `limit` read a long thread in parts, a `start` past its end refused |
+| `GET gmail/v1/users/{userId}/threads/{id}` (`users.threads.get`, `format=full`) | `get_thread(account, id, *, start=0, limit=None)` | `google_mail_get_thread` | available; each message's decoded view, text only; `start` and `limit` read a long thread in parts, a part short of its end noted with the thread's length, a `start` past its end refused |
 | `GET gmail/v1/users/{userId}/drafts` (`users.drafts.list`) | `list_drafts(account, *, q=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_drafts` | available; ids only, one page, and `next_page_token`; `q` in Gmail's search syntax, verbatim |
 | `GET gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.get`, `format=full`) | `get_draft(account, id)` | `google_mail_get_draft` | available; the draft's id and its message's decoded view, text only |
 | `POST gmail/v1/users/{userId}/drafts` (`users.drafts.create`) | `create_draft(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_create_draft` (write server) | available; a preview unless `confirm=True`, which reads the account's address (`users.getProfile`); an HTML part and attachments on request, 500 recipients at most; a reply reads the original's headers (`users.messages.get`, `format=metadata`) |

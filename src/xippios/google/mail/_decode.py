@@ -1,6 +1,6 @@
 """The decoded view of a message: its MIME tree read by role.
 
-sdk-core ADR-0025, "The decoded view".
+sdk-core ADR-0025, "The decoded view", and this package's ADR-0002.
 
 ``decode_message`` turns a ``Message`` fetched with ``format=full`` into a
 ``DecodedMessage``. Decoding the tree is parsing a value, the one override conventions
@@ -15,13 +15,19 @@ descend into it, so a forwarded message attached as ``message/rfc822`` gives no 
 
 - ``headers``: the top-level part's headers whose name, compared without regard to case,
   is one of ``HEADERS``, in upstream's order, name and value as upstream gives them.
-- ``text``: the body of the first ``text/plain`` part that is no attachment; ``html``:
-  that of the first ``text/html`` part, when asked for. A body is ``body.data``,
-  base64url (``RFC 4648`` §5, the padding upstream may leave out restored), decoded to
-  bytes and then to text by the ``charset`` parameter of the part's ``Content-Type``
-  header when it has one and Python knows it, else as UTF-8; bytes the charset cannot
-  read become U+FFFD, the replacement character. A part with no ``data`` (an empty
-  body) gives ``""``; no such part gives ``None``.
+- ``text``: the body of the first ``text/plain`` part that is no attachment, and where the
+  message has none, the text of the first ``text/html`` part that is no attachment
+  (``html_text``); ``text_from`` names the part's media type, ``None`` where it has neither
+  (this package's ADR-0002, decision 3 (c)). ``html``: the body of the first ``text/html``
+  part, when asked for. A body is ``body.data``, base64url (``RFC 4648`` §5, the padding
+  upstream may leave out restored), decoded to bytes and then to text by the ``charset``
+  parameter of the part's ``Content-Type`` header when it has one and Python knows it,
+  else as UTF-8; bytes the charset cannot read become U+FFFD, the replacement character.
+  A part that declares Latin-1 or Windows-1252 over bytes that are UTF-8 beyond ASCII
+  reads as UTF-8 (``decode_body``; ADR-0002, decision 3 (b)). A part with no ``data`` (an
+  empty body) gives ``""``; no such part gives ``None``.
+- ``snippet``: Gmail's, its HTML entities decoded (ADR-0002, decision 3 (d)); the wrapper's
+  ``Message`` keeps it as sent.
 - ``attachments``: each attachment's ``partId``, ``filename``, ``mimeType``,
   ``body.size`` and ``body.attachmentId``, never its content.
 
@@ -37,9 +43,13 @@ came.
 
 import base64
 import binascii
+import codecs
 import io
+import re
 from collections.abc import Iterator
 from email.message import Message as EmailHeaders
+from html import unescape
+from html.parser import HTMLParser
 
 from pypdf import PdfReader
 from xippios.core import ValidationError
@@ -54,16 +64,20 @@ from xippios.google.mail.models import (
     MessagePart,
     MessagePartBody,
     MessagePartHeader,
+    TextFrom,
 )
 
 __all__ = [
     "HEADERS",
     "PDF_HEADER",
     "PDF_PAGE_BREAK",
+    "READ_AS_UTF8",
     "decode_attachment",
     "decode_body",
     "decode_message",
+    "decode_snippet",
     "header_value",
+    "html_text",
 ]
 
 PDF_HEADER = b"%PDF-"
@@ -114,11 +128,31 @@ def _charset(part: MessagePart) -> str | None:
     return parsed.get_content_charset()
 
 
+READ_AS_UTF8 = frozenset({"iso8859-1", "cp1252"})
+"""The codecs, by the names Python's ``codecs.lookup`` gives them, whose declaration yields to
+UTF-8 bytes: Latin-1 and Windows-1252, under any of their aliases (``latin1``,
+``windows-1252``). Some mail programs declare one of them over a UTF-8 body (this package's
+ADR-0002, decision 3 (b))."""
+
+
+def _is_utf8_beyond_ascii(raw: bytes) -> bool:
+    """Whether ``raw`` decodes strictly as UTF-8 and holds a sequence of several bytes."""
+    if raw.isascii():
+        return False
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
 def decode_body(data: str, charset: str | None = None) -> str:
     """``body.data`` as text: base64url decoded, then read in ``charset``, else UTF-8.
 
     Bytes the charset cannot read become U+FFFD; a charset Python does not know reads as
-    UTF-8 the same way.
+    UTF-8 the same way. A charset of ``READ_AS_UTF8`` reads as UTF-8 where the bytes are
+    UTF-8 beyond ASCII: a true Latin-1 or Windows-1252 text with a letter outside ASCII is
+    almost never valid UTF-8, so a part that declares its charset rightly reads as declared.
 
     Args:
         data: A part's ``body.data``, base64url with or without its padding.
@@ -129,9 +163,132 @@ def decode_body(data: str, charset: str | None = None) -> str:
     """
     raw = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
     try:
-        return raw.decode(charset or "utf-8", errors="replace")
+        codec = codecs.lookup(charset or "utf-8").name
+        if codec in READ_AS_UTF8 and _is_utf8_beyond_ascii(raw):
+            codec = "utf-8"
+        return raw.decode(codec, errors="replace")
     except LookupError:
         return raw.decode("utf-8", errors="replace")
+
+
+_HIDDEN = frozenset({"script", "style", "title"})
+"""The elements whose content a browser does not show as the page's text."""
+_BLOCKS = frozenset(
+    {
+        "address", "article", "aside", "blockquote", "caption", "center", "dd", "details",
+        "dialog", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
+        "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "li", "main", "nav",
+        "ol", "p", "pre", "section", "summary", "table", "tr", "ul",
+    }
+)  # fmt: skip
+"""The elements whose start and end break a line: HTML's blocks and a table's row."""
+_CELLS = frozenset({"td", "th"})
+"""A table's cells, which a space parts on their row's line."""
+_WHITESPACE = re.compile(r"[ \t\n\r\f]+")
+"""HTML's whitespace, which a browser collapses to one space outside ``pre``."""
+
+
+class _Text(HTMLParser):
+    """The text of an HTML document, as ``html_text`` reads it."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.lines: list[str] = []
+        self.line = ""
+        self.hidden = 0
+        self.pre = 0
+        self.pre_opened = False
+
+    def _end_line(self, *, hard: bool = False) -> None:
+        """End the line: a block's boundary ends one that holds text, a ``br`` any."""
+        line, self.line = self.line.rstrip(), ""
+        if line or hard:
+            self.lines.append(line)
+
+    def _flow(self, text: str) -> None:
+        """Add text outside ``pre``, its whitespace collapsed, none at a line's start."""
+        text = _WHITESPACE.sub(" ", text)
+        if not self.line.strip() or self.line.endswith(" "):
+            text = text.lstrip(" ")
+        self.line += text
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _HIDDEN:
+            self.hidden += 1
+        elif tag == "br":
+            self._end_line(hard=True)
+        elif tag in _BLOCKS:
+            self._end_line()
+            if tag == "pre":
+                self.pre += 1
+                self.pre_opened = True
+        elif tag in _CELLS:
+            self._flow(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _HIDDEN:
+            self.hidden = max(0, self.hidden - 1)
+        elif tag in _BLOCKS:
+            self._end_line()
+            if tag == "pre":
+                self.pre = max(0, self.pre - 1)
+
+    def handle_data(self, data: str) -> None:
+        if self.hidden:
+            return
+        if not self.pre:
+            self._flow(data)
+            return
+        if self.pre_opened:  # a line break right after <pre> is no part of its text
+            data = data[2:] if data.startswith("\r\n") else data.removeprefix("\n")
+        self.pre_opened = False
+        first, *rest = data.split("\n")
+        self.line += first
+        for line in rest:
+            self._end_line(hard=True)
+            self.line += line
+
+    def text(self) -> str:
+        """The lines read, no blank one at either end and never two in a row."""
+        self._end_line()
+        kept: list[str] = []
+        for line in self.lines:
+            if line or (kept and kept[-1]):
+                kept.append(line)
+        while kept and not kept[-1]:
+            kept.pop()
+        return "\n".join(kept)
+
+
+def html_text(markup: str) -> str:
+    """The text of an HTML part, read with the standard library's ``html.parser``.
+
+    The tags are dropped and the entities decoded; the content of ``script``, ``style`` and
+    ``title``, which a browser does not show, is left out; the whitespace of the markup is
+    collapsed outside ``pre`` as a browser collapses it; the start and the end of a block
+    (``p``, ``div``, ``li``, a table's ``tr`` and the others of ``_BLOCKS``) and each ``br``
+    break a line, and a space parts a row's cells. A line's ends are stripped, and runs of
+    blank lines are one (this package's ADR-0002, decision 3 (c)).
+
+    Args:
+        markup: A ``text/html`` part's body, decoded, e.g. ``"<p>Guten Morgen</p>"``.
+    """
+    parser = _Text()
+    parser.feed(markup)
+    parser.close()
+    return parser.text()
+
+
+def decode_snippet(snippet: str | None) -> str | None:
+    """Gmail's ``snippet`` with its HTML entities decoded, ``&#39;`` as an apostrophe.
+
+    Gmail sends a snippet as HTML text; the decoded view and a search's row show it as text,
+    and the wrapper's ``Message`` keeps it as sent (this package's ADR-0002, decision 3 (d)).
+
+    Args:
+        snippet: A message's ``snippet``, e.g. ``"It&#39;s ready"``; ``None`` stays ``None``.
+    """
+    return None if snippet is None else unescape(snippet)
 
 
 def _is_attachment(part: MessagePart) -> bool:
@@ -183,11 +340,19 @@ def decode_message(
 
     Raises:
         ValidationError: The ``text/plain`` or ``text/html`` part chosen holds a
-            ``body.data`` that is not base64url.
+            ``body.data`` that is not base64url, the ``text/html`` one where it is asked for
+            or the message has no ``text/plain`` part.
     """
     payload = message.payload
     parts = list(_walk(payload)) if payload is not None else []
     headers = [h for h in payload.headers if h.name.lower() in _KEPT] if payload else []
+    text = _text_of(parts, "text/plain", message.id, endpoint)
+    text_from: TextFrom | None = "text/plain" if text is not None else None
+    markup = (
+        _text_of(parts, "text/html", message.id, endpoint) if include_html or text is None else None
+    )
+    if text is None and markup is not None:
+        text, text_from = html_text(markup), "text/html"
     attachments = [
         Attachment(
             part_id=part.part_id,
@@ -201,9 +366,11 @@ def decode_message(
     ]
     return DecodedMessage.project(
         message,
+        snippet=decode_snippet(message.snippet),
         headers=headers,
-        text=_text_of(parts, "text/plain", message.id, endpoint),
-        html=_text_of(parts, "text/html", message.id, endpoint) if include_html else None,
+        text=text,
+        text_from=text_from,
+        html=markup if include_html else None,
         attachments=attachments,
     )
 
