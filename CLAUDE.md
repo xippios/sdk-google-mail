@@ -168,7 +168,8 @@ on the answer at hand (`_longest`), which `start` and `limit` pick, counted in c
 0, with a note in `meta.notes` that names the text's length, the `html`'s where it is asked
 for, and the `start` to resume with (decision 3 (e); conventions §8). A `start` below 0 and a
 `limit` below 1 are refused before any request, and a `start` at or past the end after it,
-naming the lengths. Only a message whose headers or attachments' list alone pass the cap comes
+naming the lengths, and `start` 0 never, so a message without a text answers. Only a message
+whose headers or attachments' list alone pass the cap comes
 back as core's preview, the result's first 64 KB with the tool's note. `get_draft` cuts its
 text to what its answer carries, and `get_thread`, past the cap, each text to what its row
 carries beside `CUT_NOTE_ROOM` (`_fit_rows`), each with a note that names the message's id,

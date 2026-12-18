@@ -130,8 +130,9 @@ which `start` and `limit` pick, counted in characters from 0 and cutting the HTM
 window: a part that ends before the text does names in `meta.notes` the text's length, and the
 HTML's where it is asked for, and the `start` to resume with, and says where the cap made it
 shorter than `limit`. A `limit` below 1 and a `start` below 0 are refused before any request,
-and a `start` at or past the end after it, naming the lengths. `get_thread` and `get_draft`
-cut a text to what their answer carries, with a note that names the message's id, `get_message`
+and a `start` at or past the end after it, naming the lengths, and `start` 0 never, so a
+message without a text answers. `get_thread` and `get_draft` cut a text to what their answer
+carries, with a note that names the message's id, `get_message`
 and the `start` for the rest (ADR-0002, decision 3 (e)). `get_attachment` reads one attachment by
 its `attachment_id`: a text file as text, a PDF as the text that pypdf extracts from its pages,
 and anything else as Gmail's base64, in `form`, `text` and `data`, and from Python the bytes
