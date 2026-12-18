@@ -152,10 +152,10 @@ def description(task: Callable[..., Any]) -> str:
 
 
 CHECKING_READS = {
-    "create_draft": ("google_mail_list_messages", 'label_ids=["DRAFT"]'),
+    "create_draft": ("google_mail_list_drafts", "q"),
     "update_draft": ("google_mail_get_draft", "id"),
     "send_draft": ("google_mail_search_messages", 'q="in:sent"'),
-    "delete_draft": ("google_mail_list_messages", 'label_ids=["DRAFT"]'),
+    "delete_draft": ("google_mail_list_drafts", "id"),
     "send_message": ("google_mail_search_messages", 'q="in:sent"'),
     "modify_message": ("google_mail_get_message", "label_ids"),
     "trash_message": ("google_mail_get_message", "label_ids"),
@@ -188,15 +188,49 @@ def test_every_write_task_names_the_read_that_shows_whether_it_was_applied(
 )
 def test_a_composing_task_states_the_most_it_sends(name: str, reads: int) -> None:
     """A preview's reads, the sender's and ``update_draft``'s draft, and a reply's original,
-    each at the client's attempts; confirmed, a reply's read and the write, which is sent once
-    (conventions §6, §8)."""
+    each at the client's attempts; confirmed, a reply's read and the write, which is sent once,
+    and for ``update_draft`` the draft's read in the place of the original's
+    (conventions §6, §8; https://github.com/xippios/sdk-google-mail/issues/131)."""
     attempts = client_for(DEMO).config.retry.max_attempts
     requests = "1 request" if reads == 1 else f"{reads} requests"
+    confirmed = (
+        f"2 in {attempts + 1}" if name == "update_draft" else f"1, 2 in {attempts + 1} for a reply"
+    )
     assert (
         f"The preview sends {requests} in {reads * attempts} attempts, retries counted, "
-        f"{reads + 1} in {(reads + 1) * attempts} for a reply, and the confirmed call 1, 2 in "
-        f"{attempts + 1} for a reply"
+        f"{reads + 1} in {(reads + 1) * attempts} for a reply, and the confirmed call "
+        f"{confirmed};"
     ) in description(WRITE_TASKS[name])
+
+
+@pytest.mark.parametrize("name", ["create_draft", "update_draft", "send_draft", "delete_draft"])
+def test_no_draft_tool_names_the_message_list_for_its_check(name: str) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/132: a draft's id is not its message's,
+    so the read that shows whether a failed call was applied is never the list of messages."""
+    text = description(WRITE_TASKS[name])
+    assert "google_mail_list_messages" not in text
+    assert 'label_ids=["DRAFT"]' not in text
+
+
+@pytest.mark.parametrize(
+    ("name", "warning"),
+    [
+        ("create_draft", "The subject is empty, so the draft is stored without one."),
+        ("send_message", "The subject is empty, so the message is sent without one."),
+    ],
+)
+@pytest.mark.usefixtures("profile")
+def test_a_composing_preview_warns_of_an_empty_subject(name: str, warning: str) -> None:
+    """The preview's ``warnings``, one sentence, and none where the message has a subject or,
+    as a reply, takes ``Re: `` and the original's."""
+    task = WRITE_TASKS[name]
+    preview = task(DEMO, to=[OWN], subject="", body=BODY).data
+    assert isinstance(preview, ComposePreview)
+    assert preview.warnings == [warning]
+    assert "Subject" not in {header.name for header in preview.headers}
+    named = task(DEMO, to=[OWN], subject=f"{MARK} subject", body=BODY).data
+    assert isinstance(named, ComposePreview)
+    assert named.warnings == []
 
 
 @pytest.mark.parametrize("task", WRITE_TASKS.values(), ids=WRITE_TASKS.keys())

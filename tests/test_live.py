@@ -28,8 +28,9 @@ deletes the draft or trashes the messages through the task, and in a ``finally``
 wrapper should an assertion fail first. The draft sequence previews and creates one draft, reads
 it back with ``get_draft``, finds it with ``list_drafts``, previews and confirms an update,
 and previews and confirms its deletion; the message sequence sends one message and reads it
-back with ``get_message``, previews and creates a reply draft to it, previews and sends that
-draft, reads the reply as the thread's second message with ``start`` and ``limit``, stars
+back with ``get_message``, previews and creates a reply draft to it, changes that draft
+without naming the original, which keeps its subject, its In-Reply-To and its thread, previews
+and sends it, reads the reply as the thread's second message with ``start`` and ``limit``, stars
 and unstars the first message with two modifies, trashes both, previews and takes the first
 out of the trash and trashes it again. A composing preview shows demo's own address as the
 sender, and a message's preview the message as a search shows it. The message it sends
@@ -342,6 +343,10 @@ def test_a_draft_to_demo_itself_is_created_read_back_and_deleted(
         assert update_reads == ["gmail.users.drafts.get", "gmail.users.getProfile"]
         from_self = (update_preview.from_ or "").lower() == own_address.lower()
         assert from_self, "the preview shows demo's own address as the sender"
+        no_warning = not update_preview.warnings
+        assert no_warning, "the draft holds no file and no HTML part, and the subject is given"
+        no_thread = update_preview.thread_id is None
+        assert no_thread, "a draft that answers no message keeps no thread"
         self_addressed(own_address, to=to, subject=changed_subject)
         updated = tasks_write.update_draft(
             demo_account, draft.id, to=to, subject=changed_subject, body=CHANGED, confirm=True
@@ -364,11 +369,12 @@ def test_a_draft_to_demo_itself_is_created_read_back_and_deleted(
 def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
     demo_account: str, own_address: str
 ) -> None:
-    """Seventeen requests and 606 units, beside ``own_address``'s one and the sweep's.
+    """Nineteen requests and 641 units, beside ``own_address``'s one and the sweep's.
 
     ``messages.send``, ``messages.get`` with ``format=full``, ``messages.attachments.get``,
     the reply's preview reads of the original and the profile, the reply's read of the
-    original and ``drafts.create``, the sent draft's preview read and ``drafts.send``,
+    original and ``drafts.create``, the update's read of the draft's headers and
+    ``drafts.update``, the sent draft's preview read and ``drafts.send``,
     ``threads.get``, the reply's ``messages.trash``, two ``messages.modify``, the first
     message's ``messages.trash``, the untrash's preview read and ``messages.untrash``, and
     ``messages.trash`` once more (``docs/upstream/pages/quota.md``); each read is tried four
@@ -438,11 +444,24 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
         ).data
         draft_id = as_kind(stored, Draft, "the reply draft").id
         reply_draft = draft_id
+        self_addressed(own_address, to=to, subject=f"Re: {subject}")
+        changed = tasks_write.update_draft(
+            demo_account, draft_id, to=to, subject="", body=CHANGED, confirm=True
+        ).data
+        same_draft = as_kind(changed, Draft, "the reply's update").id == draft_id
+        assert same_draft, "the reply draft keeps its id"
         sending = as_kind(
             tasks_write.send_draft(demo_account, draft_id).data, ComposePreview, "the preview"
         )
         send_reads = sending.reads
         assert send_reads == ["gmail.users.drafts.get"]
+        stored_headers = {header.name: header.value for header in sending.headers}
+        kept_subject = stored_headers.get("Subject") == f"Re: {subject}"
+        assert kept_subject, "the update without the original kept the reply's subject"
+        kept_answer = stored_headers.get("In-Reply-To") == header_value(view.headers, "Message-ID")
+        assert kept_answer, "the update kept In-Reply-To"
+        kept_thread = sending.thread_id == sent.thread_id
+        assert kept_thread, "the update kept the reply in the sent message's thread"
         to_self = all(
             own_address.lower() == address.lower()
             for header in sending.headers
