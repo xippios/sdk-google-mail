@@ -645,8 +645,9 @@ def test_send_draft_s_preview_names_a_draft_s_files_and_its_missing_text(
     assert preview.attachments == [
         AttachedFile(filename="invoice.pdf", mime_type="application/pdf", size=862)
     ]
-    # https://github.com/xippios/sdk-google-mail/issues/123 (ADR-0002): get_draft answers the
-    # text of the HTML and says where it came from, so it agrees with the preview's has_text.
+    # https://github.com/xippios/sdk-google-mail/issues/123 (ADR-0002, decision 3 (c)): get_draft
+    # answers the text of the HTML and says where it came from, so it agrees with the preview's
+    # has_text.
     view = tasks.get_draft(DEMO, stored["id"]).data.message
     assert (view.text, view.text_from) == ("Hello from the attachment tests.", "text/html")
 

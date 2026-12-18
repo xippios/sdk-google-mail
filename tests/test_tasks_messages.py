@@ -684,7 +684,7 @@ def test_get_message_decodes_the_html_on_request(replay_fixture: ReplayFixture) 
 
 
 def test_the_decoded_view_reads_a_snippet_s_entities_decoded(replay_fixture: ReplayFixture) -> None:
-    """https://github.com/xippios/sdk-google-mail/issues/125 (ADR-0002, decision 4): the
+    """https://github.com/xippios/sdk-google-mail/issues/125 (ADR-0002, decision 3 (d)): the
     recording of 2026-12-04, whose snippet Gmail sent with ``&#39;``, which the recording
     keeps."""
     replay_fixture("oauth2_token", "ok")
@@ -827,18 +827,19 @@ def test_a_part_short_of_the_thread_s_end_notes_its_length_and_where_to_resume(
     replay_fixture: ReplayFixture,
 ) -> None:
     """https://github.com/xippios/sdk-google-mail/issues/124: ``get_thread/two``, a thread of
-    two, read with ``limit=1``, says in ``meta.notes`` how many messages the thread holds and
-    the ``start`` to resume with, as core's cut note words a resume, and ``meta.total`` stays
-    empty, since Gmail reports no count (sdk-core conventions §4). A part that reaches the
-    thread's end notes nothing."""
+    two, read with ``limit=1``, says in ``meta.notes`` how many messages the thread holds, the
+    part asked for and the ``start`` to resume with, as core's cut note words a resume, and
+    leaves the resume after a cut to the cut's note, which knows what was shown.
+    ``meta.total`` stays empty, since Gmail reports no count (sdk-core conventions §4). A part
+    that reaches the thread's end notes nothing."""
     replay_fixture("oauth2_token", "ok")
     replay_fixture("get_thread", "two")
     thread = answer("get_thread", "two")
     head = tasks.get_thread(DEMO, thread["id"], limit=1)
     assert [view.id for view in head.data] == [thread["messages"][0]["id"]]
     assert head.meta.notes == [
-        f"Thread {thread['id']} holds 2 messages, of which this answer shows 1 from start=0; "
-        "resume with start=1."
+        f"Thread {thread['id']} holds 2 messages, and this part asks for 1 of them from "
+        "start=0; resume with start=1, or, where the answer is cut, as its note says."
     ]
     assert head.meta.total is None
     for start, limit in [(0, None), (0, 2), (1, 1), (1, 5)]:
@@ -859,11 +860,64 @@ async def test_the_note_on_a_part_of_a_thread_reaches_an_agent(
         server, "google_mail_get_thread", {"account": DEMO, "id": thread["id"], "limit": 1}
     )
     assert payload["meta"]["notes"] == [
-        f"Thread {thread['id']} holds 2 messages, of which this answer shows 1 from start=0; "
-        "resume with start=1."
+        f"Thread {thread['id']} holds 2 messages, and this part asks for 1 of them from "
+        "start=0; resume with start=1, or, where the answer is cut, as its note says."
     ]
     assert "note" not in payload
     assert "total" not in payload["meta"] or payload["meta"]["total"] is None
+
+
+def long_thread_answer() -> dict[str, Any]:
+    """NOT RECORDED: no recorded thread holds messages long enough for the cap, so a thread of
+    four invented messages of 30,000 characters each is written in ``schemas.Thread``'s shape,
+    each message with one ``text/plain`` part as the recorded messages carry their parts
+    (conventions §10, kind 2)."""
+    thread = "19a0b0c0d0e0f010"
+    messages = [
+        {
+            "id": f"19a0b0c0d0e0f01{n}",
+            "threadId": thread,
+            "labelIds": ["INBOX"],
+            "snippet": f"Brief {n}",
+            "payload": leaf(
+                "",
+                "text/plain",
+                b64url((f"Brief {n}, Zeile. " * 1700)[:30_000]),
+                headers=charset("plain", "utf-8"),
+            ),
+        }
+        for n in range(4)
+    ]
+    return {"id": thread, "messages": messages}
+
+
+@pytest.mark.anyio
+async def test_a_part_cut_by_the_cap_leaves_the_resume_to_the_cut_note(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/124, over MCP and past the cap: a part
+    of three messages of a thread of four, of which the cap shows two. Core keeps ``meta`` as
+    the task wrote it and its cut note resumes at ``start`` plus the rows shown; the task's
+    note names the thread's length and the part asked for, and leaves the resume after a cut
+    to that note, so the two never name different starts as the place to resume. The thread
+    is ``long_thread_answer``'s, an input of the test, not an answer from Gmail."""
+    replay_fixture("oauth2_token", "ok")
+    thread = long_thread_answer()
+    respx_mock.get(url__startswith=f"{BASE}/threads/{thread['id']}").respond(200, json=thread)
+    payload = await mcp_call(
+        server, "google_mail_get_thread", {"account": DEMO, "id": thread["id"], "limit": 3}
+    )
+    shown = [view["id"] for view in payload["data"]]
+    assert shown == [message["id"] for message in thread["messages"][:2]]
+    cap = tasks.MCP_CAPS["get_thread"]
+    assert payload["note"] == (
+        f"showing 2 of 3 rows (cap: {cap.max_rows} rows or {cap.max_bytes} bytes); "
+        f"{cap.note}; resume with start=2"
+    )
+    assert payload["meta"]["notes"] == [
+        f"Thread {thread['id']} holds 4 messages, and this part asks for 3 of them from "
+        "start=0; resume with start=3, or, where the answer is cut, as its note says."
+    ]
 
 
 @pytest.mark.anyio
@@ -1121,7 +1175,7 @@ def test_the_decoder_s_edges() -> None:
     """A missing part, an empty one, an unknown charset and a ``body.data`` that is no
     base64url (``abcde``): each message is an input of the test, not an answer from Gmail."""
     html_only = decode_message(made_up(leaf("", "text/html", b64url("<b>x</b>"))), endpoint=GET)
-    assert (html_only.text, html_only.text_from) == ("x", "text/html"), "ADR-0002, decision 3"
+    assert (html_only.text, html_only.text_from) == ("x", "text/html"), "ADR-0002, decision 3 (c)"
     empty = decode_message(made_up(leaf("", "text/plain")), endpoint=GET)
     assert (empty.text, empty.text_from) == ("", "text/plain"), "an empty body"
     empty_html = decode_message(made_up(leaf("", "text/html")), endpoint=GET)
@@ -1164,7 +1218,7 @@ def b64url_bytes(data: bytes) -> str:
     "declared", ["iso-8859-1", "ISO-8859-1", "latin1", "windows-1252", "cp1252"]
 )
 def test_utf8_bytes_declared_latin1_or_windows1252_read_as_written(declared: str) -> None:
-    """https://github.com/xippios/sdk-google-mail/issues/122 (ADR-0002, decision 2): the
+    """https://github.com/xippios/sdk-google-mail/issues/122 (ADR-0002, decision 3 (b)): the
     UTF-8 bytes of a part that declares Latin-1 or Windows-1252, by any of Python's names for
     them, read as UTF-8, in ``text`` and ``html`` alike, where each letter outside ASCII read
     as two. The message is an input of the test, not an answer from Gmail."""
@@ -1201,7 +1255,7 @@ def test_utf8_bytes_declared_latin1_or_windows1252_read_as_written(declared: str
 def test_a_part_that_declares_its_charset_rightly_reads_as_before(
     data: bytes, declared: str, reads: str
 ) -> None:
-    """ADR-0002, decision 2, its bound: true Latin-1 and Windows-1252 bytes are no valid UTF-8,
+    """ADR-0002, decision 3 (b), its bound: true Latin-1 and Windows-1252 bytes are no valid UTF-8,
     ASCII reads alike in all three, and a part that declares another charset reads in it,
     whatever its bytes. The message is an input of the test, not an answer from Gmail."""
     part = leaf("", "text/plain", b64url_bytes(data), headers=charset("plain", declared))
@@ -1239,7 +1293,7 @@ script left out, the whitespace collapsed outside ``pre``, a block's start and e
 
 
 def test_a_mail_of_html_alone_answers_the_text_of_its_html() -> None:
-    """https://github.com/xippios/sdk-google-mail/issues/123 (ADR-0002, decision 3): no
+    """https://github.com/xippios/sdk-google-mail/issues/123 (ADR-0002, decision 3 (c)): no
     ``text/plain`` part, so ``text`` is the first ``text/html`` part's text, and ``text_from``
     says so; ``html`` stays the markup, on request. The message is an input of the test, not
     an answer from Gmail."""
@@ -1251,7 +1305,7 @@ def test_a_mail_of_html_alone_answers_the_text_of_its_html() -> None:
 
 
 def test_a_mail_of_both_parts_answers_its_plain_text() -> None:
-    """ADR-0002, decision 3: the sender's plain text stands, the HTML beside it is not read
+    """ADR-0002, decision 3 (c): the sender's plain text stands, the HTML beside it is not read
     for ``text``, and an attached HTML file is no part of the mail's text. The message is an
     input of the test, not an answer from Gmail."""
     attached = {**leaf("2", "text/html", b64url("<p>Anhang</p>")), "filename": "seite.html"}
@@ -1321,7 +1375,7 @@ def test_each_task_that_decodes_a_mail_of_html_alone_answers_its_text(
         "Guten Morgen,\ndie Brötchen sind fertig.",
         "text/html",
     )
-    assert view.snippet == "Guten Morgen, die Brötchen sind fertig.", "ADR-0002, decision 4"
+    assert view.snippet == "Guten Morgen, die Brötchen sind fertig.", "ADR-0002, decision 3 (d)"
 
 
 # messages_attachments_get, the wrapper without a task --------------------------------
