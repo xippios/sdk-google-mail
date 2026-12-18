@@ -82,6 +82,28 @@ def test_the_readme_s_scope_names_every_method_of_the_discovery_document() -> No
         assert "https://github.com/xippios/sdk-google-mail/issues/" in item, item
 
 
+def _words(markdown: str) -> str:
+    """``markdown``'s words on one line: no quote marker at a line's start, no bold, one space."""
+    lines = (re.sub(r"^\s*>\s?", "", line) for line in markdown.splitlines())
+    return " ".join(" ".join(lines).replace("**", "").split())
+
+
+def test_the_readme_quotes_the_quota_page_as_the_snapshot_holds_it() -> None:
+    """The README's section on Google's rule on AI agents quotes the quota page in a block,
+    which stands word for word in ``docs/upstream/pages/quota.md``, so a refresh that changes
+    the page's words fails here until the quote follows them
+    (https://github.com/xippios/sdk-google-mail/issues/133)."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    heading = "\n## Google's rule on AI agents\n"
+    assert heading in readme
+    section = readme.split(heading, 1)[1].split("\n## ", 1)[0]
+    assert "(`docs/upstream/pages/quota.md`)" in section
+    quote = "\n".join(line for line in section.splitlines() if line.startswith(">"))
+    assert _words(quote), "the section quotes the quota page in a block"
+    page = (ROOT / "docs/upstream/pages/quota.md").read_text(encoding="utf-8")
+    assert _words(quote) in _words(page)
+
+
 # The package contract ----------------------------------------------------------------
 
 
