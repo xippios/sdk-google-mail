@@ -12,8 +12,12 @@ and names its kind (conventions §10).
 An update that names no original keeps the draft's conversation and, for an empty subject,
 its subject, and its preview warns of each file and HTML part of the draft that it drops
 (https://github.com/xippios/sdk-google-mail/issues/131,
-https://github.com/xippios/sdk-google-mail/issues/119). No reply draft with an HTML part and
-files was recorded, so those tests build one from ``get_draft/ok`` (``reply_draft``).
+https://github.com/xippios/sdk-google-mail/issues/119). The recordings of 2026-12-18, one run
+of the demo account, hold such an update: a marked message sent (``send_message/kept``), a
+reply draft to it with an HTML part and a file (``create_draft/kept``), the preview of its
+update that names no original (``update_draft/preview``), the confirmed update
+(``update_draft/kept``) and the draft read back (``get_draft/kept``). A form of draft that was
+not recorded, two files or no subject, is built from ``get_draft/ok`` (``reply_draft``).
 """
 
 import base64
@@ -73,6 +77,12 @@ conversation."""
 KEPT_FILE = "keep.txt"
 AT = datetime(2026, 12, 18, 9, 30, tzinfo=UTC)
 """When the confirmed update's read of the draft was answered, an input of the test."""
+KEPT_SUBJECT = f"Re: {MARK} kept"
+CHANGED = "Changed by the xippios-google-mail fixture recorder."
+ANSWERED = "<1@example.com>"
+"""The recordings of 2026-12-18: the reply draft's subject, the update's text and the
+Message-ID of ``send_message/kept``'s message as the scrub numbered it, which the draft's
+In-Reply-To and References name."""
 
 
 def answer(endpoint: str, case: str) -> Any:
@@ -182,26 +192,10 @@ def reply_draft(
     return draft
 
 
-def metadata(draft: dict[str, Any]) -> dict[str, Any]:
-    """``draft`` as ``drafts.get`` answers it with ``format=metadata``: no part and no body.
-
-    NOT RECORDED: ``reply_draft``'s draft changed in memory, its payload cut to its media type
-    and headers, as ``made_up_draft`` of the recorder's tests holds a draft read so, for a
-    form of draft that was not recorded (conventions §10, kind 4).
-    """
-    message = dict(draft["message"])
-    message["payload"] = {
-        "mimeType": message["payload"]["mimeType"],
-        "headers": message["payload"]["headers"],
-    }
-    return {"id": draft["id"], "message": message}
-
-
 def serve(respx_mock: respx.MockRouter, draft: dict[str, Any]) -> respx.Route:
     """Answer every read of the draft's path with ``draft``.
 
-    NOT RECORDED: the draft handed in, ``reply_draft``'s or ``metadata``'s, served at its
-    own path (conventions §10, kind 4).
+    NOT RECORDED: ``reply_draft``'s draft, served at its own path (conventions §10, kind 4).
     """
     return respx_mock.get(url__startswith=f"{BASE}/drafts/{draft['id']}").mock(
         return_value=httpx.Response(200, json=draft)
@@ -577,41 +571,94 @@ def test_a_reply_draft_is_sent_into_its_thread(
 # An update keeps the draft's conversation and warns of what it drops -----------------
 
 
-@pytest.mark.usefixtures("profile")
-def test_an_update_without_its_original_keeps_the_draft_s_conversation_and_subject(
-    respx_mock: respx.MockRouter,
+def test_a_reply_draft_with_an_html_part_and_a_file_is_stored_in_its_original_s_conversation(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
-    """https://github.com/xippios/sdk-google-mail/issues/131: the preview shows the thread,
-    the In-Reply-To, the References and the subject of the draft, which the update keeps, says
-    so in its action and warns of nothing; it reads the draft and the sender and writes
-    nothing.
+    """The draft that the update's recordings change: a reply to ``send_message/kept``'s
+    message, read with ``format=metadata`` (``create_draft/kept``), with an HTML part and a
+    file, which Gmail stored in that message's thread (``create_draft/kept_2``)."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("create_draft", "kept")
+    write = replay_fixture("create_draft", "kept_2")
+    original = answer("send_message", "kept")
+    note = OutgoingAttachment(
+        filename="keep-note.txt",
+        mime_type="text/plain",
+        data=b64url(b"An invented note for the kept conversation.\n"),
+    )
+    result = tasks_write.create_draft(
+        DEMO,
+        to=[OWN],
+        subject=KEPT_SUBJECT,
+        body="An invented reply, kept in its conversation.",
+        html="<p>An invented reply, kept in its <b>conversation</b>.</p>",
+        attachments=[note],
+        in_reply_to_message_id=original["id"],
+        confirm=True,
+    )
+    draft = result.data
+    assert isinstance(draft, Draft)
+    assert draft.id == answer("create_draft", "kept_2")["id"]
+    assert draft.message is not None
+    assert draft.message.thread_id == original["threadId"] == original["id"]
+    assert gmail_calls(respx_mock) == [f"GET messages/{original['id']}", "POST drafts"]
+    sent = sent_bodies(write)[-1]
+    assert sent["message"]["threadId"] == original["threadId"]
+    message = decoded(sent["message"]["raw"])
+    assert (message["In-Reply-To"], message["References"]) == (ANSWERED, ANSWERED)
+    assert [part.get_content_type() for part in message.walk()] == [
+        "multipart/mixed",
+        "multipart/alternative",
+        "text/plain",
+        "text/html",
+        "text/plain",
+    ]
 
-    NOT RECORDED: ``reply_draft``'s draft, served at its path (conventions §10, kind 4).
-    """
-    draft = reply_draft(html=False, files=())
-    serve(respx_mock, draft)
-    thread = draft["message"]["threadId"]
-    result = tasks_write.update_draft(DEMO, draft["id"], to=[OWN], subject="", body=BODY)
+
+def test_an_update_without_its_original_keeps_the_draft_s_conversation_and_subject(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/131 and
+    https://github.com/xippios/sdk-google-mail/issues/119: the preview reads the reply draft
+    (``update_draft/preview``) and the sender (``update_draft/preview_2``), shows the thread,
+    the In-Reply-To, the References and the subject of the draft, which the update keeps, says
+    so in its action, warns of the file and the HTML part that the call does not give again,
+    and writes nothing."""
+    replay_fixture("oauth2_token", "write")
+    read = replay_fixture("update_draft", "preview")
+    replay_fixture("update_draft", "preview_2")
+    draft_id = answer("update_draft", "preview")["id"]
+    thread = answer("send_message", "kept")["threadId"]
+    assert answer("update_draft", "preview")["message"]["threadId"] == thread
+    result = tasks_write.update_draft(DEMO, draft_id, to=[OWN], subject="", body=CHANGED)
     preview = result.data
     assert isinstance(preview, ComposePreview)
+    assert preview.from_ == OWN
     assert preview.thread_id == thread
     assert shown(preview) == [
         ("To", OWN),
-        ("Subject", REPLY_SUBJECT),
-        ("In-Reply-To", IN_REPLY_TO),
-        ("References", REFERENCES),
+        ("Subject", KEPT_SUBJECT),
+        ("In-Reply-To", ANSWERED),
+        ("References", ANSWERED),
     ]
+    assert (preview.body_lines, preview.has_html, preview.attachments) == ([CHANGED], False, [])
     assert preview.action == (
-        f"replace the message of the draft {draft['id']} of account demo with this message, "
+        f"replace the message of the draft {draft_id} of account demo with this message, "
         "which keeps the draft's conversation and its subject; nothing is sent"
     )
-    assert preview.warnings == []
+    assert preview.warnings == [
+        'The draft\'s file "keep-note.txt" (text/plain, 44 bytes) is not given again in '
+        "attachments, so the update removes it from the draft.",
+        "The draft's HTML part is not given again in html, so the update removes it from the "
+        "draft.",
+    ]
     assert preview.reads == [DRAFTS_GET, GET_PROFILE]
-    assert gmail_calls(respx_mock) == [f"GET drafts/{draft['id']}", "GET profile"]
+    assert gmail_calls(respx_mock) == [f"GET drafts/{draft_id}", "GET profile"]
+    assert httpx.URL(sent_urls(read)[-1]).params.get("format") == "full"
     assert_meta(
         result,
         "gmail.users.drafts.update",
-        {"id": draft["id"], "to": [OWN], "subject": "", "threadId": thread},
+        {"id": draft_id, "to": [OWN], "subject": "", "threadId": thread},
     )
 
 
@@ -619,41 +666,68 @@ def test_the_confirmed_update_reads_the_draft_s_headers_and_keeps_its_conversati
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, dated: Callable[..., None]
 ) -> None:
     """The confirmed call reads the draft with ``format=metadata``, 20 units, as a reply's
-    confirmed call reads its original, and sends its thread, its In-Reply-To, its References and
-    its subject again; ``meta.retrieved_at`` is the time of that read (conventions §4).
-
-    NOT RECORDED: ``reply_draft``'s draft in its ``metadata`` form, served at its path
-    (conventions §10, kind 4), and ``update_draft/ok``, recorded for a message sent without a
-    ``threadId``, served for this one in a test that asserts only what was sent (conventions
-    §10, kind 3).
-    """
+    confirmed call reads its original (``update_draft/kept``), and sends its thread, its
+    In-Reply-To, its References and its subject again (``update_draft/kept_2``): Gmail keeps
+    the draft's ``id``, gives its message a new one and keeps that in the conversation.
+    ``meta.retrieved_at`` is the time of that read (conventions §4)."""
     replay_fixture("oauth2_token", "write")
-    draft = reply_draft()
-    read = serve(respx_mock, metadata(draft))
-    write = replay_fixture("update_draft", "ok")
+    read = replay_fixture("update_draft", "kept")
+    write = replay_fixture("update_draft", "kept_2")
+    changed = answer("update_draft", "kept_2")
+    draft_id = changed["id"]
+    thread = answer("send_message", "kept")["threadId"]
     dated("drafts_get", AT)
     result = tasks_write.update_draft(
-        DEMO, draft["id"], to=[OWN], subject="", body=BODY, confirm=True
+        DEMO, draft_id, to=[OWN], subject="", body=CHANGED, confirm=True
     )
-    assert isinstance(result.data, Draft)
-    assert gmail_calls(respx_mock) == [f"GET drafts/{draft['id']}", f"PUT drafts/{draft['id']}"]
+    draft = result.data
+    assert isinstance(draft, Draft)
+    assert draft.id == draft_id
+    assert draft.message is not None
+    assert draft.message.id == changed["message"]["id"]
+    assert draft.message.id != answer("update_draft", "kept")["message"]["id"], "a new id"
+    assert draft.message.thread_id == thread, "the conversation that the draft answered"
+    assert gmail_calls(respx_mock) == [f"GET drafts/{draft_id}", f"PUT drafts/{draft_id}"]
     assert httpx.URL(sent_urls(read)[0]).params.get("format") == "metadata"
     sent = sent_bodies(write)[-1]
-    thread = draft["message"]["threadId"]
     assert sent["message"]["threadId"] == thread
     message = decoded(sent["message"]["raw"])
     assert (message["Subject"], message["In-Reply-To"], message["References"]) == (
-        REPLY_SUBJECT,
-        IN_REPLY_TO,
-        REFERENCES,
+        KEPT_SUBJECT,
+        ANSWERED,
+        ANSWERED,
     )
     assert message.get_content_type() == "text/plain", "the call's message, whole"
     assert result.meta.retrieved_at == AT
     assert_meta(
         result,
         "gmail.users.drafts.update",
-        {"id": draft["id"], "to": [OWN], "subject": "", "threadId": thread},
+        {"id": draft_id, "to": [OWN], "subject": "", "threadId": thread},
     )
+
+
+def test_the_updated_draft_reads_back_in_its_conversation_without_what_it_dropped(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """``get_draft/kept``: the draft that ``update_draft/kept_2`` changed holds the call's
+    message alone, its text without the HTML part or the file, under the kept subject and
+    headers, in the conversation of the message that it answers."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("get_draft", "kept")
+    changed = answer("update_draft", "kept_2")
+    draft = tasks.get_draft(DEMO, changed["id"]).data
+    assert isinstance(draft, DecodedDraft)
+    assert (draft.id, draft.message.id) == (changed["id"], changed["message"]["id"])
+    assert draft.message.thread_id == answer("send_message", "kept")["threadId"]
+    headers = {header.name: header.value for header in draft.message.headers}
+    assert (headers["Subject"], headers["In-Reply-To"], headers["References"]) == (
+        KEPT_SUBJECT,
+        ANSWERED,
+        ANSWERED,
+    )
+    assert (draft.message.text or "").strip() == CHANGED
+    assert draft.message.attachments == []
+    assert answer("get_draft", "kept")["message"]["payload"]["mimeType"] == "text/plain"
 
 
 @pytest.mark.usefixtures("profile")
@@ -805,15 +879,16 @@ def test_the_confirmed_update_that_names_an_original_reads_it_and_not_the_draft(
 
 
 @pytest.mark.anyio
-@pytest.mark.usefixtures("profile")
 async def test_update_draft_s_preview_over_mcp_carries_its_warnings(
-    respx_mock: respx.MockRouter,
+    replay_fixture: ReplayFixture,
 ) -> None:
-    """NOT RECORDED: ``reply_draft``'s draft, served at its path (conventions §10, kind 4)."""
-    draft = reply_draft()
-    serve(respx_mock, draft)
-    arguments = {"account": DEMO, "id": draft["id"], "to": [OWN], "subject": "", "body": BODY}
+    """``update_draft/preview`` and ``update_draft/preview_2``, through the write server."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("update_draft", "preview")
+    replay_fixture("update_draft", "preview_2")
+    draft_id = answer("update_draft", "preview")["id"]
+    arguments = {"account": DEMO, "id": draft_id, "to": [OWN], "subject": "", "body": CHANGED}
     payload = await mcp_call(write_server, "google_mail_update_draft", arguments)
     assert payload["data"]["performed"] is False
-    assert payload["data"]["thread_id"] == draft["message"]["threadId"]
+    assert payload["data"]["thread_id"] == answer("send_message", "kept")["threadId"]
     assert len(payload["data"]["warnings"]) == 2, "the file and the HTML part"
