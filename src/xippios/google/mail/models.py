@@ -77,6 +77,7 @@ __all__ = [
     "Profile",
     "SearchPage",
     "SearchRow",
+    "TextFrom",
     "Thread",
 ]
 
@@ -713,13 +714,20 @@ class Attachment(UpstreamModel):
     attachment_id: str | None
 
 
+TextFrom = Literal["text/plain", "text/html"]
+"""The media type of the part that a ``DecodedMessage``'s ``text`` came from: ``text/plain``,
+the sender's plain text, or ``text/html``, the text of the HTML part of a message that has no
+plain one (this package's ADR-0002, decision 3)."""
+
+
 class DecodedMessage(UpstreamModel):
     """A message's decoded view: headers, text and attachments, by MIME role (sdk-core ADR-0025).
 
-    The fields ``Message`` has are copied from it; ``headers``, ``text``, ``html`` and
-    ``attachments`` come from its ``payload``, the MIME tree, decoded by
-    ``_decode.decode_message``: decoding the tree is parsing a value, the one override
-    conventions §3 permits, and each field takes the part its MIME role names.
+    The fields ``Message`` has are copied from it, ``snippet`` with its HTML entities decoded;
+    ``headers``, ``text``, ``text_from``, ``html`` and ``attachments`` come from its
+    ``payload``, the MIME tree, decoded by ``_decode.decode_message``: decoding the tree is
+    parsing a value, the one override conventions §3 permits, and each field takes the part
+    its MIME role names (this package's ADR-0002).
 
     Attributes:
         id: The message's ``id``.
@@ -728,12 +736,17 @@ class DecodedMessage(UpstreamModel):
         internal_date: Its ``internalDate``, an aware UTC ``datetime``, e.g.
             ``2026-10-29T09:54:34Z`` over MCP and HTTP.
         size_estimate: Its ``sizeEstimate``.
-        snippet: Its ``snippet``.
+        snippet: Its ``snippet``, its HTML entities decoded, e.g. ``It's ready`` where Gmail
+            sends ``It&#39;s ready``.
         headers: The top-level part's headers named From, To, Cc, Bcc, Date, Subject,
             Message-ID, In-Reply-To, References, Reply-To, Sender, List-Id and
             List-Unsubscribe, in upstream's order, each name and value as upstream gives
             them; every other header is left out.
-        text: The first ``text/plain`` part's body, decoded; ``None`` when there is none.
+        text: The first ``text/plain`` part's body, decoded; where there is none, the text
+            of the first ``text/html`` part, its tags dropped and its entities decoded, a
+            block's end a line break; ``None`` when there is neither.
+        text_from: The media type of the part ``text`` came from, ``text/plain`` or
+            ``text/html``; ``None`` when there is neither.
         html: The first ``text/html`` part's body, decoded, when asked for
             (``include_html``); ``None`` otherwise or when there is none.
         attachments: The attachments' metadata, in the tree's order.
@@ -747,6 +760,7 @@ class DecodedMessage(UpstreamModel):
     snippet: str | None
     headers: list[MessagePartHeader]
     text: str | None
+    text_from: TextFrom | None
     html: str | None
     attachments: list[Attachment]
 
@@ -773,7 +787,8 @@ class SearchRow(UpstreamModel):
     """A message found by ``search_messages``: its ids, labels, time, size, headers, snippet.
 
     ``id``, ``thread_id``, ``label_ids``, ``internal_date``, ``size_estimate`` and
-    ``snippet`` are copied from the ``Message`` a ``format=metadata`` call answers;
+    ``snippet`` are copied from the ``Message`` a ``format=metadata`` call answers, the
+    snippet's HTML entities decoded (this package's ADR-0002, decision 4);
     ``from_``, ``to``, ``cc``, ``subject`` and ``date`` are the values of its first
     ``From``, ``To``, ``Cc``, ``Subject`` and ``Date`` header, as upstream gives them
     (``from_`` with Python's trailing underscore, since ``from`` is a keyword).
@@ -791,7 +806,7 @@ class SearchRow(UpstreamModel):
         subject: Its ``Subject`` header's value.
         date: Its ``Date`` header's value, the text the sender wrote, e.g.
             ``Thu, 29 Oct 2026 14:02:11 +0100``.
-        snippet: Its ``snippet``.
+        snippet: Its ``snippet``, its HTML entities decoded.
     """
 
     id: str
