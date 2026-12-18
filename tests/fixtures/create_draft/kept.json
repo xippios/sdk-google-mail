@@ -1,0 +1,61 @@
+{
+  "recorded_at": "2026-12-18T19:24:18.724293Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/1a28a9c8c742ba85?format=metadata&metadataHeaders=Message-ID&metadataHeaders=References&metadataHeaders=Subject"
+  },
+  "response": {
+    "body": "{\n  \"id\": \"1a28a9c8c742ba85\",\n  \"threadId\": \"1a28a9c8c742ba85\",\n  \"labelIds\": [\n    \"UNREAD\",\n    \"SENT\",\n    \"INBOX\"\n  ],\n  \"snippet\": \"Written by the xippios-google-mail fixture recorder, to this mailbox itself.\",\n  \"payload\": {\n    \"mimeType\": \"text/plain\",\n    \"headers\": [\n      {\n        \"name\": \"Subject\",\n        \"value\": \"xippios-live kept\"\n      },\n      {\n        \"name\": \"Message-Id\",\n        \"value\": \"<1@example.com>\"\n      }\n    ]\n  },\n  \"sizeEstimate\": 518,\n  \"historyId\": \"6488\",\n  \"internalDate\": \"1797621845000\"\n}\n",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=UTF-8"
+      ],
+      [
+        "vary",
+        "Origin"
+      ],
+      [
+        "vary",
+        "X-Origin"
+      ],
+      [
+        "vary",
+        "Referer"
+      ],
+      [
+        "date",
+        "Fri, 18 Dec 2026 19:24:18 GMT"
+      ],
+      [
+        "server",
+        "ESF"
+      ],
+      [
+        "x-xss-protection",
+        "0"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "server-timing",
+        "gfet4t7; dur=63"
+      ],
+      [
+        "alt-svc",
+        "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"
+      ]
+    ],
+    "status": 200
+  }
+}

@@ -42,6 +42,11 @@ its References followed by its Message-ID (RFC 2822 §3.6.4), and the Subject, w
 caller gives none, ``Re: `` and the original's, unless that starts with ``Re:`` already. A
 line break in one of those headers of the original, which the library refuses in a header
 value, goes out as a space, the whitespace that a folded header unfolds to (``Reply.of``).
+
+An update of a draft that names no original keeps what the draft holds (``Kept``, from the
+draft's ``drafts.get`` read): a draft that answers a message stays in its conversation, its
+``threadId``, In-Reply-To and References sent again as they stand, and an empty Subject keeps
+the draft's (https://github.com/xippios/sdk-google-mail/issues/131).
 """
 
 import base64
@@ -72,6 +77,7 @@ __all__ = [
     "PREVIEW_LINES",
     "REPLY_HEADERS",
     "File",
+    "Kept",
     "Reply",
     "addresses",
     "check_attachments",
@@ -349,6 +355,10 @@ class Reply:
             subject=_one_line(header_value(headers, "Subject")),
         )
 
+    def in_reply_to_header(self) -> str | None:
+        """The reply's In-Reply-To: the original's Message-ID."""
+        return self.message_id
+
     def references_header(self) -> str | None:
         """The reply's References: the original's References, then its Message-ID."""
         if self.message_id is None:
@@ -365,6 +375,62 @@ class Reply:
         return f"Re: {original}" if original else "Re:"
 
 
+def _stated(value: str | None) -> str | None:
+    """``value`` on one line, as ``_one_line`` takes it; ``None`` where it is empty."""
+    line = _one_line(value)
+    return line if line is not None and line.strip() else None
+
+
+@dataclass(frozen=True, slots=True)
+class Kept:
+    """What an update keeps of the draft it changes, where the call names no original.
+
+    Read from the draft's ``threadId`` and headers (``drafts.get``). A draft that answers a
+    message, its In-Reply-To or References set, stays in that message's conversation: the
+    update sends its ``threadId`` and both headers again as the draft holds them, the
+    discovery document's rule for joining a thread (the module docstring). A draft that
+    answers none keeps no ``threadId``, and Gmail gives the new message a conversation of its
+    own, which held the draft alone. An empty Subject keeps the draft's. Each header is taken
+    on one line, as ``Reply.of`` takes the original's.
+
+    Attributes:
+        thread_id: The draft's ``threadId`` where it answers a message; else ``None``.
+        in_reply_to: The draft's In-Reply-To, if any.
+        references: The draft's References, if any.
+        subject: The draft's Subject, if any.
+    """
+
+    thread_id: str | None
+    in_reply_to: str | None
+    references: str | None
+    subject: str | None
+
+    @classmethod
+    def of(cls, thread_id: str | None, headers: list[MessagePartHeader]) -> "Kept":
+        """What an update keeps of a draft of ``thread_id`` and ``headers``, its message's."""
+        in_reply_to = _stated(header_value(headers, "In-Reply-To"))
+        references = _stated(header_value(headers, "References"))
+        answers = in_reply_to is not None or references is not None
+        return cls(
+            thread_id=thread_id if answers else None,
+            in_reply_to=in_reply_to,
+            references=references,
+            subject=_stated(header_value(headers, "Subject")),
+        )
+
+    def in_reply_to_header(self) -> str | None:
+        """The draft's In-Reply-To, as it stands."""
+        return self.in_reply_to
+
+    def references_header(self) -> str | None:
+        """The draft's References, as it stands."""
+        return self.references
+
+    def subject_for(self, given: str) -> str:
+        """``given``, or, when it is empty, the draft's subject."""
+        return given or (self.subject or "")
+
+
 def compose(
     *,
     to: Sequence[Address],
@@ -372,7 +438,7 @@ def compose(
     body: str,
     cc: Sequence[Address] = (),
     bcc: Sequence[Address] = (),
-    reply: Reply | None = None,
+    reply: Reply | Kept | None = None,
     html: str | None = None,
     files: Sequence[File] = (),
 ) -> EmailMessage:
@@ -383,11 +449,13 @@ def compose(
 
     Args:
         to: The To addresses, from ``addresses``.
-        subject: The Subject; for a reply an empty one becomes ``Re: <original>``.
+        subject: The Subject; for a reply an empty one becomes ``Re: <original>``, for an
+            update that keeps its draft's the draft's.
         body: The plain text, e.g. ``"Thanks, see you on Friday."``.
         cc: The Cc addresses.
         bcc: The Bcc addresses.
-        reply: The original's part, for a reply.
+        reply: The conversation the message joins and the subject an empty one takes: the
+            original's part, for a reply, or what an update keeps of its draft.
         html: The HTML part, e.g. ``"<p>Thanks, see you on <b>Friday</b>.</p>"``; ``None``
             for none.
         files: The attachments, from ``check_attachments``.
@@ -401,9 +469,12 @@ def compose(
     subject = subject if reply is None else reply.subject_for(subject)
     if subject:
         message["Subject"] = subject
-    if reply is not None and reply.message_id is not None:
-        message["In-Reply-To"] = reply.message_id
-        message["References"] = reply.references_header() or reply.message_id
+    in_reply_to = None if reply is None else reply.in_reply_to_header()
+    references = None if reply is None else reply.references_header()
+    if in_reply_to is not None:
+        message["In-Reply-To"] = in_reply_to
+    if references is not None:
+        message["References"] = references
     message.set_content(body, charset="utf-8")
     if html is not None:
         message.add_alternative(html, subtype="html", charset="utf-8")

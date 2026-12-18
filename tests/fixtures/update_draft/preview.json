@@ -1,0 +1,61 @@
+{
+  "recorded_at": "2026-12-18T19:24:25.641887Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r-1736664069122512392?format=full"
+  },
+  "response": {
+    "body": "{\n  \"id\": \"r-1736664069122512392\",\n  \"message\": {\n    \"id\": \"1a28a9cc3230f620\",\n    \"threadId\": \"1a28a9c8c742ba85\",\n    \"labelIds\": [\n      \"DRAFT\"\n    ],\n    \"snippet\": \"An invented reply, kept in its conversation.\",\n    \"payload\": {\n      \"partId\": \"\",\n      \"mimeType\": \"multipart/mixed\",\n      \"filename\": \"\",\n      \"headers\": [\n        {\n          \"name\": \"To\",\n          \"value\": \"user@example.com\"\n        },\n        {\n          \"name\": \"Subject\",\n          \"value\": \"Re: xippios-live kept\"\n        },\n        {\n          \"name\": \"In-Reply-To\",\n          \"value\": \"<1@example.com>\"\n        },\n        {\n          \"name\": \"References\",\n          \"value\": \"<1@example.com>\"\n        },\n        {\n          \"name\": \"MIME-Version\",\n          \"value\": \"1.0\"\n        },\n        {\n          \"name\": \"Content-Type\",\n          \"value\": \"multipart/mixed; boundary=\\\"===============2971913607468331773==\\\"\"\n        },\n        {\n          \"name\": \"Date\",\n          \"value\": \"Fri, 18 Dec 2026 11:24:18 -0800\"\n        },\n        {\n          \"name\": \"Message-Id\",\n          \"value\": \"<2@example.com>\"\n        },\n        {\n          \"name\": \"From\",\n          \"value\": \"User <user@example.com>\"\n        }\n      ],\n      \"body\": {\n        \"size\": 0\n      },\n      \"parts\": [\n        {\n          \"partId\": \"0\",\n          \"mimeType\": \"multipart/alternative\",\n          \"filename\": \"\",\n          \"headers\": [\n            {\n              \"name\": \"Content-Type\",\n              \"value\": \"multipart/alternative; boundary=\\\"===============0267340782369100863==\\\"\"\n            }\n          ],\n          \"body\": {\n            \"size\": 0\n          },\n          \"parts\": [\n            {\n              \"partId\": \"0.0\",\n              \"mimeType\": \"text/plain\",\n              \"filename\": \"\",\n              \"headers\": [\n                {\n                  \"name\": \"Content-Type\",\n                  \"value\": \"text/plain; charset=\\\"utf-8\\\"\"\n                }\n              ],\n              \"body\": {\n                \"size\": 46,\n                \"data\": \"QW4gaW52ZW50ZWQgcmVwbHksIGtlcHQgaW4gaXRzIGNvbnZlcnNhdGlvbi4NCg==\"\n              }\n            },\n            {\n              \"partId\": \"0.1\",\n              \"mimeType\": \"text/html\",\n              \"filename\": \"\",\n              \"headers\": [\n                {\n                  \"name\": \"Content-Type\",\n                  \"value\": \"text/html; charset=\\\"utf-8\\\"\"\n                },\n                {\n                  \"name\": \"MIME-Version\",\n                  \"value\": \"1.0\"\n                }\n              ],\n              \"body\": {\n                \"size\": 60,\n                \"data\": \"PHA-QW4gaW52ZW50ZWQgcmVwbHksIGtlcHQgaW4gaXRzIDxiPmNvbnZlcnNhdGlvbjwvYj4uPC9wPg0K\"\n              }\n            }\n          ]\n        },\n        {\n          \"partId\": \"1\",\n          \"mimeType\": \"text/plain\",\n          \"filename\": \"keep-note.txt\",\n          \"headers\": [\n            {\n              \"name\": \"Content-Type\",\n              \"value\": \"text/plain\"\n            },\n            {\n              \"name\": \"MIME-Version\",\n              \"value\": \"1.0\"\n            }\n          ],\n          \"body\": {\n            \"attachmentId\": \"att-1\",\n            \"size\": 44\n          }\n        }\n      ]\n    },\n    \"sizeEstimate\": 1442,\n    \"historyId\": \"6490\",\n    \"internalDate\": \"1797621858000\"\n  }\n}\n",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=UTF-8"
+      ],
+      [
+        "vary",
+        "Origin"
+      ],
+      [
+        "vary",
+        "X-Origin"
+      ],
+      [
+        "vary",
+        "Referer"
+      ],
+      [
+        "date",
+        "Fri, 18 Dec 2026 19:24:26 GMT"
+      ],
+      [
+        "server",
+        "ESF"
+      ],
+      [
+        "x-xss-protection",
+        "0"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "server-timing",
+        "gfet4t7; dur=62"
+      ],
+      [
+        "alt-svc",
+        "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"
+      ]
+    ],
+    "status": 200
+  }
+}

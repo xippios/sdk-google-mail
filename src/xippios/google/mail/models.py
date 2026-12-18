@@ -485,7 +485,10 @@ class ComposePreview(UpstreamModel):
     stores it, read with ``drafts.get``, and the lines its text's, as ``get_draft`` decodes
     it. ``From`` is not among them: Gmail sets it from the account, whose address the preview
     of the three tasks that compose reads and shows in ``from_``. An HTML part is named, not
-    shown, and each attachment by its name, type and size, never its content.
+    shown, and each attachment by its name, type and size, never its content. What the
+    confirmed call would lose or leave empty stands in ``warnings``, one sentence each
+    (https://github.com/xippios/sdk-google-mail/issues/119,
+    https://github.com/xippios/sdk-google-mail/issues/131).
 
     Attributes:
         performed: ``False``: nothing was sent. The tag that tells a preview from
@@ -504,10 +507,12 @@ class ComposePreview(UpstreamModel):
             account's own, read as ``get_profile`` reads it, for the three tasks that compose;
             ``None`` for ``send_draft``, which shows the draft as Gmail stores it.
         thread_id: The ``threadId`` the confirmed call sends, the original's for a
-            reply; for ``send_draft`` the draft's message's, as Gmail stores it; ``None``
-            for a new conversation.
+            reply; for ``update_draft`` without an original the draft's own where the draft
+            answers a message, which the update keeps; for ``send_draft`` the draft's
+            message's, as Gmail stores it; ``None`` for a new conversation.
         headers: The message's To, Cc, Bcc, Subject, In-Reply-To and References, each
-            only when set, in that order.
+            only when set, in that order; for ``update_draft`` without an original the
+            Subject, In-Reply-To and References that it keeps of the draft among them.
         body_lines: The plain text's first lines, ``PREVIEW_LINES`` (10) at most; ``[]``
             for a message without a plain-text part.
         body_line_count: How many lines the plain text has, so a cut preview says so.
@@ -517,6 +522,14 @@ class ComposePreview(UpstreamModel):
             the composing tasks' ``html``, or a stored draft's.
         attachments: Each file the message carries, its name, media type and size, in the
             message's order; ``[]`` for none.
+        warnings: What the confirmed call would lose, one sentence each, ``[]`` where it
+            loses nothing: for ``update_draft`` each file of the draft that the call does not
+            give again, named as ``attachments`` names a file, the draft's HTML part where
+            the call gives no ``html``, the count of the draft's Cc and of its Bcc recipients
+            that the call gives in none of ``to``, ``cc`` and ``bcc``, never an address,
+            and the draft's conversation kept under another subject; for the three tasks
+            that compose a subject that stays empty. ``[]`` for ``send_draft``, which sends
+            the draft as it stands.
     """
 
     performed: Literal[False] = False
@@ -531,6 +544,7 @@ class ComposePreview(UpstreamModel):
     has_text: bool
     has_html: bool
     attachments: list[AttachedFile]
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ActionPreview(UpstreamModel):

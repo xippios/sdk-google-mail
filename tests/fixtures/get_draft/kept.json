@@ -1,0 +1,61 @@
+{
+  "recorded_at": "2026-12-18T19:24:44.589036Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r-1736664069122512392?format=full"
+  },
+  "response": {
+    "body": "{\n  \"id\": \"r-1736664069122512392\",\n  \"message\": {\n    \"id\": \"1a28a9d095c40590\",\n    \"threadId\": \"1a28a9c8c742ba85\",\n    \"labelIds\": [\n      \"DRAFT\"\n    ],\n    \"snippet\": \"Changed by the xippios-google-mail fixture recorder.\",\n    \"payload\": {\n      \"partId\": \"\",\n      \"mimeType\": \"text/plain\",\n      \"filename\": \"\",\n      \"headers\": [\n        {\n          \"name\": \"To\",\n          \"value\": \"user@example.com\"\n        },\n        {\n          \"name\": \"Subject\",\n          \"value\": \"Re: xippios-live kept\"\n        },\n        {\n          \"name\": \"In-Reply-To\",\n          \"value\": \"<1@example.com>\"\n        },\n        {\n          \"name\": \"References\",\n          \"value\": \"<1@example.com>\"\n        },\n        {\n          \"name\": \"Content-Type\",\n          \"value\": \"text/plain; charset=\\\"utf-8\\\"\"\n        },\n        {\n          \"name\": \"MIME-Version\",\n          \"value\": \"1.0\"\n        },\n        {\n          \"name\": \"Date\",\n          \"value\": \"Fri, 18 Dec 2026 11:24:37 -0800\"\n        },\n        {\n          \"name\": \"Message-Id\",\n          \"value\": \"<2@example.com>\"\n        },\n        {\n          \"name\": \"From\",\n          \"value\": \"User <user@example.com>\"\n        }\n      ],\n      \"body\": {\n        \"size\": 54,\n        \"data\": \"Q2hhbmdlZCBieSB0aGUgeGlwcGlvcy1nb29nbGUtbWFpbCBmaXh0dXJlIHJlY29yZGVyLg0K\"\n      }\n    },\n    \"sizeEstimate\": 667,\n    \"historyId\": \"6500\",\n    \"internalDate\": \"1797621877000\"\n  }\n}\n",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=UTF-8"
+      ],
+      [
+        "vary",
+        "Origin"
+      ],
+      [
+        "vary",
+        "X-Origin"
+      ],
+      [
+        "vary",
+        "Referer"
+      ],
+      [
+        "date",
+        "Fri, 18 Dec 2026 19:24:44 GMT"
+      ],
+      [
+        "server",
+        "ESF"
+      ],
+      [
+        "x-xss-protection",
+        "0"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "server-timing",
+        "gfet4t7; dur=67"
+      ],
+      [
+        "alt-svc",
+        "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"
+      ]
+    ],
+    "status": 200
+  }
+}

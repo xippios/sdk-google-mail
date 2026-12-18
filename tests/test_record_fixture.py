@@ -911,6 +911,9 @@ def test_an_answer_s_raw_is_dropped_and_refused(recorder: ModuleType, raw: str) 
         ["send_message", "ok", "subject=xippios-live", "body=b", "--garbage-bearer"],
         ["update_draft", "ok", "id=r-1", "subject=xippios-live", "body=b", "to=x@example.org"],
         ["update_draft", "ok", "id=r-1", "subject=no marker", "body=b", "confirm=true"],
+        ["update_draft", "ok", "id=r-1", "subject=", "body=b", "in_reply_to_message_id=m1"],
+        ["create_draft", "ok", "subject=", "body=b"],
+        ["send_message", "ok", "subject=", "body=b", "confirm=true"],
         ["send_draft", "ok", "confirm=true"],
         ["send_draft", "ok", "id=r-1", "to=other@example.org", "confirm=true"],
     ],
@@ -1147,8 +1150,9 @@ def test_only_a_marked_draft_is_changed_sent_or_deleted(
     write = respx_mock.route(method=method, url=f"{GMAIL}/{path}").mock(return_value=answer)
     assert recorder.main([task, "ok", "id=r-1", *arguments, "confirm=true"]) == status
     lines = capsys.readouterr().out.splitlines()
-    assert read.call_count == 1
-    assert httpx.URL(sent_urls(read)[0]).params.get("format") == "metadata"
+    # A confirmed update reads the draft's headers itself, after the check, before its write.
+    assert read.call_count == (2 if task == "update_draft" and status == 0 else 1)
+    assert {httpx.URL(url).params.get("format") for url in sent_urls(read)} == {"metadata"}
     assert lines[0] == "checked: GET the draft's headers (20 quota units)"
     assert write.call_count == (1 if status == 0 else 0)
     assert profile.call_count == (1 if status == 0 and task != "delete_draft" else 0)
@@ -1163,6 +1167,43 @@ def test_only_a_marked_draft_is_changed_sent_or_deleted(
         assert (message["To"], message["Subject"]) == (OWN, "xippios-live changed")
     elif task == "send_draft":
         assert sent_bodies(write) == [{"id": "r-1"}]
+
+
+def test_an_update_that_names_no_original_takes_an_empty_subject_and_keeps_the_marked_one(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The update keeps the draft's subject, which the recorder read and held to the marker
+    before the task ran, so the message written carries the marker; with an original named,
+    an empty subject would take the original's, and the command line refuses it.
+
+    NOT RECORDED: the draft, ``made_up_draft``'s, the profile and the answer to the write, the
+    discovery document's ``Profile`` and ``Draft`` with made-up values (conventions §10, kind 2).
+    """
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "write")
+    counts = {"messagesTotal": 3, "threadsTotal": 3, "historyId": "1353"}
+    respx_mock.get(f"{GMAIL}/profile").respond(200, json={"emailAddress": OWN, **counts})
+    read = respx_mock.get(f"{GMAIL}/drafts/r-1").respond(
+        200, json=made_up_draft("xippios-live draft", To=OWN)
+    )
+    write = respx_mock.put(f"{GMAIL}/drafts/r-1").respond(
+        200, json={"id": "r-1", "message": {"id": "m2", "threadId": "m2"}}
+    )
+    argv = ["update_draft", "ok", "id=r-1", "subject=", "body=Marmalade", "confirm=true"]
+    assert recorder.main(argv) == 0
+    assert read.call_count == 2, "the recorder's check, then the task's own read"
+    raw = sent_bodies(write)[0]["message"]["raw"]
+    message = email.message_from_bytes(unb64url(raw), policy=email.policy.default)
+    assert (message["To"], message["Subject"]) == (OWN, "xippios-live draft")
+    assert sorted(path.name for path in (tmp_path / "fixtures" / "update_draft").iterdir()) == [
+        "ok.json",
+        "ok_2.json",
+    ], "the read of the draft's headers, then the write"
 
 
 @pytest.mark.parametrize(
