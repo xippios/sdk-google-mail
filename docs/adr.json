@@ -5,7 +5,7 @@
       "number": 1,
       "title": "Two scope sets, one consent per account, the decoded view and servers on loopback",
       "path": "docs/adr/0001-scope-sets-consent-decoded-view-and-loopback.md",
-      "status": "Accepted",
+      "status": "Superseded by ADR-0002",
       "date": "2026-12-02",
       "decided_by": "https://github.com/xippios/sdk-core/issues/484",
       "amended": [
@@ -20,22 +20,22 @@
       ],
       "amends": [],
       "supersedes": [],
-      "other": [
-        "Decision 3 changed in part by ADR-0002 (2026-12-18)"
-      ],
-      "superseded_by": null
+      "other": [],
+      "superseded_by": "ADR-0002"
     },
     {
       "id": "ADR-0002",
       "number": 2,
-      "title": "The decoded view of a message",
-      "path": "docs/adr/0002-the-decoded-view-of-a-message.md",
+      "title": "Two scope sets, one consent per account, the decoded view and servers on loopback",
+      "path": "docs/adr/0002-scope-sets-consent-decoded-view-and-loopback.md",
       "status": "Accepted",
       "date": "2026-12-18",
       "decided_by": "https://github.com/xippios/sdk-google-mail/issues/134",
       "amended": [],
       "amends": [],
-      "supersedes": [],
+      "supersedes": [
+        "ADR-0001"
+      ],
       "other": [],
       "superseded_by": null
     }

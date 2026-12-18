@@ -110,7 +110,7 @@ part answers in `text` the text of its first HTML part, its tags dropped and eac
 line break, and `text_from` names the part that `text` came from, `text/plain` or
 `text/html`. A part that declares Latin-1 or Windows-1252 over bytes that are UTF-8 reads as
 UTF-8, and a snippet reads with its HTML entities decoded, here and in a search's rows
-(`docs/adr/0002-the-decoded-view-of-a-message.md`). `get_thread` returns
+(ADR-0002, decision 3, `docs/adr/0002-scope-sets-consent-decoded-view-and-loopback.md`). `get_thread` returns
 the same view of each message in a thread, as text. `get_attachment` reads one attachment by
 its `attachment_id`: a text file as text, a PDF as the text that pypdf extracts from its pages,
 and anything else as Gmail's base64, in `form`, `text` and `data`, and from Python the bytes
