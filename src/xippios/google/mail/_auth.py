@@ -138,6 +138,12 @@ _OAUTH_CODE = re.compile(r"[a-z][a-z_]{0,63}")
 (``docs/upstream/pages/oauth2-web-server.md``). A code of another shape is not shown, since the
 answer may echo what it was sent."""
 RESTORE_CLIENT = "https://support.google.com/cloud/answer/15549257"
+SCOPE_SETS_NAMED = (
+    "--scopes write for an account that the write tools serve, or --scopes read for one that "
+    "only reads"
+)
+"""The scope set of each kind of account, in every message that names the consent tool's
+re-run: the tool asks for ``--scopes read`` by default, which serves no write."""
 """Google's help on OAuth clients, which says that a deleted client can be restored within 30
 days of its deletion, as ``oauth2-web-server.md`` says under ``deleted_client``."""
 
@@ -320,7 +326,8 @@ class RefreshTokenAuth(RenewingBearerAuth):
             the configuration, as ``invalid_client``; the message names the code, the restore
             of a deleted client within 30 days (``RESTORE_CLIENT``) and both variables, and
             the consent of each account that a new client takes, since a refresh token is
-            issued to one client (RFC 6749, section 6). Core's error for its status otherwise,
+            issued to one client (RFC 6749, section 6), with each scope set in the words of
+            ``invalid_grant``'s (``SCOPE_SETS_NAMED``). Core's error for its status otherwise,
             which quotes nothing of the answer but its ``error`` code,
             ``(error invalid_request)``.
         """
@@ -329,8 +336,7 @@ class RefreshTokenAuth(RenewingBearerAuth):
         if status == 400 and code == "invalid_grant":
             return AuthError(
                 f"account {self.account}: refresh token revoked or expired; re-run "
-                f"{CONSENT_COMMAND} --account {self.account} --scopes write for an account "
-                "that the write tools serve, or --scopes read for one that only reads, and set "
+                f"{CONSENT_COMMAND} --account {self.account} {SCOPE_SETS_NAMED}, and set "
                 f"{self.env_var}",
                 status=status,
                 source=self.source,
@@ -348,7 +354,8 @@ class RefreshTokenAuth(RenewingBearerAuth):
                 f"from {request_description(response)}): the client that {CLIENT_ID_ENV} names "
                 "was deleted, by hand or as unused, and can be restored within 30 days of its "
                 f"deletion ({RESTORE_CLIENT}); else set {CLIENT_ID_ENV} and {CLIENT_SECRET_ENV} "
-                f"to a new Desktop-app client and re-run {CONSENT_COMMAND} for each account",
+                f"to a new Desktop-app client and, for each account, re-run {CONSENT_COMMAND} "
+                f"--account <name> {SCOPE_SETS_NAMED}, and set GOOGLE_<NAME>_REFRESH_TOKEN",
                 source=self.source,
             )
         error = super().token_refused(response)

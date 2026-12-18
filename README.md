@@ -87,7 +87,8 @@ xippios-google-mail-auth --account work   # the same, where xippios-google-mail 
 Where Google refuses a refresh token as revoked or expired, the error names the consent to run
 again with `--scopes write` for an account that the write tools serve, or `--scopes read` for
 one that only reads. A deleted OAuth client is a configuration error that says the client can
-be restored within 30 days of its deletion, and any other refusal of Google's token endpoint
+be restored within 30 days of its deletion, or else names the consent of each account under a
+new client with the same two scope sets, and any other refusal of Google's token endpoint
 names its `error` code.
 
 ## 30-second example
