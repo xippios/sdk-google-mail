@@ -717,7 +717,7 @@ class Attachment(UpstreamModel):
 TextFrom = Literal["text/plain", "text/html"]
 """The media type of the part that a ``DecodedMessage``'s ``text`` came from: ``text/plain``,
 the sender's plain text, or ``text/html``, the text of the HTML part of a message that has no
-plain one (this package's ADR-0002, decision 3)."""
+plain one (this package's ADR-0002, decision 3 (c))."""
 
 
 class DecodedMessage(UpstreamModel):
@@ -727,7 +727,7 @@ class DecodedMessage(UpstreamModel):
     ``headers``, ``text``, ``text_from``, ``html`` and ``attachments`` come from its
     ``payload``, the MIME tree, decoded by ``_decode.decode_message``: decoding the tree is
     parsing a value, the one override conventions §3 permits, and each field takes the part
-    its MIME role names (this package's ADR-0002).
+    its MIME role names (this package's ADR-0002, decision 3).
 
     Attributes:
         id: The message's ``id``.
@@ -788,7 +788,7 @@ class SearchRow(UpstreamModel):
 
     ``id``, ``thread_id``, ``label_ids``, ``internal_date``, ``size_estimate`` and
     ``snippet`` are copied from the ``Message`` a ``format=metadata`` call answers, the
-    snippet's HTML entities decoded (this package's ADR-0002, decision 4);
+    snippet's HTML entities decoded (this package's ADR-0002, decision 3 (d));
     ``from_``, ``to``, ``cc``, ``subject`` and ``date`` are the values of its first
     ``From``, ``To``, ``Cc``, ``Subject`` and ``Date`` header, as upstream gives them
     (``from_`` with Python's trailing underscore, since ``from`` is a keyword).

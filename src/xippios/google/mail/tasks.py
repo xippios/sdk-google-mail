@@ -389,7 +389,7 @@ list_messages = sync(list_messages_async)
 def _row(message: Message) -> SearchRow:
     """``message``, a ``format=metadata`` answer with ``SEARCH_HEADERS``, as a search shows it.
 
-    Its snippet's HTML entities are decoded (this package's ADR-0002, decision 4).
+    Its snippet's HTML entities are decoded (this package's ADR-0002, decision 3 (d)).
     """
     headers = message.payload.headers if message.payload is not None else []
     return SearchRow.project(
@@ -542,9 +542,10 @@ async def get_thread_async(
     Each message as ``google_mail_get_message`` shows it, its HTML version left out:
     headers, text with ``text_from`` and attachments' names. ``start`` and ``limit`` read a
     long thread in parts; a part that ends before the thread does says in ``meta.notes`` how
-    many messages the thread holds and the ``start`` to resume with, a cut answer says where
-    to resume, and a ``start`` past the last message is refused, naming how many the thread
-    holds. One call, 120 quota units, whatever part is shown.
+    many messages the thread holds, the part asked for and the ``start`` to resume with, a
+    cut answer's note says where to resume in its place, and a ``start`` past the last
+    message is refused, naming how many the thread holds. One call, 120 quota units,
+    whatever part is shown.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -582,11 +583,15 @@ async def get_thread_async(
         for message in answer.payload.messages[start:end]
     ]
     # A part short of the end says so, worded as core's cut note words a resume; meta.total
-    # stays empty, since Gmail reports no count (conventions §4).
+    # stays empty, since Gmail reports no count (conventions §4). Over MCP core's cap may
+    # cut the part after this note is written and keeps meta as written, its own note
+    # resuming at start plus the rows shown, so this note names the part asked for and
+    # leaves the resume after a cut to that note (sdk-core ADR-0038).
     notes = (
         [
-            f"Thread {id} holds {count} messages, of which this answer shows {len(views)} "
-            f"from start={start}; resume with start={end}."
+            f"Thread {id} holds {count} messages, and this part asks for {limit} of them "
+            f"from start={start}; resume with start={end}, or, where the answer is cut, as "
+            "its note says."
         ]
         if end is not None and end < count
         else []

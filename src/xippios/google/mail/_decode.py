@@ -18,15 +18,15 @@ descend into it, so a forwarded message attached as ``message/rfc822`` gives no 
 - ``text``: the body of the first ``text/plain`` part that is no attachment, and where the
   message has none, the text of the first ``text/html`` part that is no attachment
   (``html_text``); ``text_from`` names the part's media type, ``None`` where it has neither
-  (this package's ADR-0002, decision 3). ``html``: the body of the first ``text/html``
+  (this package's ADR-0002, decision 3 (c)). ``html``: the body of the first ``text/html``
   part, when asked for. A body is ``body.data``, base64url (``RFC 4648`` §5, the padding
   upstream may leave out restored), decoded to bytes and then to text by the ``charset``
   parameter of the part's ``Content-Type`` header when it has one and Python knows it,
   else as UTF-8; bytes the charset cannot read become U+FFFD, the replacement character.
   A part that declares Latin-1 or Windows-1252 over bytes that are UTF-8 beyond ASCII
-  reads as UTF-8 (``decode_body``; ADR-0002, decision 2). A part with no ``data`` (an
+  reads as UTF-8 (``decode_body``; ADR-0002, decision 3 (b)). A part with no ``data`` (an
   empty body) gives ``""``; no such part gives ``None``.
-- ``snippet``: Gmail's, its HTML entities decoded (ADR-0002, decision 4); the wrapper's
+- ``snippet``: Gmail's, its HTML entities decoded (ADR-0002, decision 3 (d)); the wrapper's
   ``Message`` keeps it as sent.
 - ``attachments``: each attachment's ``partId``, ``filename``, ``mimeType``,
   ``body.size`` and ``body.attachmentId``, never its content.
@@ -132,7 +132,7 @@ READ_AS_UTF8 = frozenset({"iso8859-1", "cp1252"})
 """The codecs, by the names Python's ``codecs.lookup`` gives them, whose declaration yields to
 UTF-8 bytes: Latin-1 and Windows-1252, under any of their aliases (``latin1``,
 ``windows-1252``). Some mail programs declare one of them over a UTF-8 body (this package's
-ADR-0002, decision 2)."""
+ADR-0002, decision 3 (b))."""
 
 
 def _is_utf8_beyond_ascii(raw: bytes) -> bool:
@@ -268,7 +268,7 @@ def html_text(markup: str) -> str:
     collapsed outside ``pre`` as a browser collapses it; the start and the end of a block
     (``p``, ``div``, ``li``, a table's ``tr`` and the others of ``_BLOCKS``) and each ``br``
     break a line, and a space parts a row's cells. A line's ends are stripped, and runs of
-    blank lines are one (this package's ADR-0002, decision 3).
+    blank lines are one (this package's ADR-0002, decision 3 (c)).
 
     Args:
         markup: A ``text/html`` part's body, decoded, e.g. ``"<p>Guten Morgen</p>"``.
@@ -283,7 +283,7 @@ def decode_snippet(snippet: str | None) -> str | None:
     """Gmail's ``snippet`` with its HTML entities decoded, ``&#39;`` as an apostrophe.
 
     Gmail sends a snippet as HTML text; the decoded view and a search's row show it as text,
-    and the wrapper's ``Message`` keeps it as sent (this package's ADR-0002, decision 4).
+    and the wrapper's ``Message`` keeps it as sent (this package's ADR-0002, decision 3 (d)).
 
     Args:
         snippet: A message's ``snippet``, e.g. ``"It&#39;s ready"``; ``None`` stays ``None``.

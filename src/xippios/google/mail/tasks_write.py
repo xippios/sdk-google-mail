@@ -687,7 +687,8 @@ async def send_draft_async(account: str, id: str, *, confirm: bool = False) -> R
     if confirm is not True:
         draft, read_at = await _read_draft(account, id, include_html=True)
         # The lines are the sender's plain text alone: a draft of HTML alone has none, as
-        # get_draft's text_from says, and the preview names its HTML part (ADR-0002).
+        # get_draft's text_from says, and the preview names its HTML part (ADR-0002,
+        # decision 3 (c)).
         plain = draft.message.text if draft.message.text_from == "text/plain" else None
         lines = (plain or "").splitlines()
         files = [

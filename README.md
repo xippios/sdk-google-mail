@@ -175,10 +175,11 @@ addresses together; a longer page is cut by its rows, and its note says to ask a
 smaller `max_results` and every other argument unchanged, since the token follows the page's
 last row.
 `google_mail_get_thread` reads a long thread in parts with `start` and `limit`: a part that
-ends before the thread does says in `meta.notes` how many messages the thread holds and the
-`start` to resume with, a cut answer ends with where to resume, or says that the message at
-its start alone passes the cap, which `google_mail_get_message` reads, and a `start` past the
-thread's last message is refused, naming how many the thread holds.
+ends before the thread does says in `meta.notes` how many messages the thread holds, the part
+asked for and the `start` to resume with, which a cut answer's note replaces: it ends with
+where to resume, or says that the message at its start alone passes the cap, which
+`google_mail_get_message` reads. A `start` past the thread's last message is refused, naming
+how many the thread holds.
 `google_mail_get_message` returns a message over the cap as its first 64 KB with a note:
 `include_html=False` leaves the HTML out, and the rest is read in a mail client.
 `google_mail_get_label` reads one label with its message and thread counts and its colour,
