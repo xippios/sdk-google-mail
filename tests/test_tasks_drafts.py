@@ -426,8 +426,8 @@ async def test_update_draft_tells_what_the_draft_keeps_and_what_it_loses() -> No
     assert "not given again" in line("attachments")
     assert "is removed" in line("attachments")
     assert "is removed" in line("html")
-    assert "not given again is removed" in line("cc")
-    assert "not given again is removed" in line("bcc")
+    assert "given in none of ``to``, ``cc`` and ``bcc`` is removed" in line("cc")
+    assert "given in none of ``to``, ``cc`` and ``bcc`` is removed" in line("bcc")
     description = " ".join((tool.description or "").split())
     assert "The confirmed call reads the draft's headers first, 20 units" in description
     assert "``warnings``" in description
@@ -900,10 +900,12 @@ def test_an_update_s_preview_warns_of_the_cc_and_bcc_recipients_that_it_drops(
     respx_mock: respx.MockRouter,
 ) -> None:
     """https://github.com/xippios/sdk-google-mail/issues/119 names ``cc`` and ``bcc`` beside
-    the files and the HTML part: a recipient of the draft's Cc or Bcc that the call does not
-    give again, by its address and without regard to case, is removed, and the preview counts
-    them, never naming an address (https://github.com/xippios/sdk-google-mail/pull/144, the
-    review's finding 3).
+    the files and the HTML part: a recipient of the draft's Cc or Bcc that the call gives in
+    none of ``to``, ``cc`` and ``bcc``, by its address and without regard to case, is removed,
+    and the preview counts them, never naming an address
+    (https://github.com/xippios/sdk-google-mail/pull/144, the first review's finding 3). A
+    recipient that the call moves to another header stays in the draft and is no loss (the
+    second review's finding 1).
 
     NOT RECORDED: ``reply_draft``'s draft, served at its path (conventions §10, kind 4).
     """
@@ -915,25 +917,30 @@ def test_an_update_s_preview_warns_of_the_cc_and_bcc_recipients_that_it_drops(
     )
     serve(respx_mock, draft)
 
-    def update(cc: list[str] | None = None, bcc: list[str] | None = None) -> ComposePreview:
+    def update(
+        to: list[str] | None = None, cc: list[str] | None = None, bcc: list[str] | None = None
+    ) -> ComposePreview:
         preview = tasks_write.update_draft(
-            DEMO, draft["id"], to=[OWN], subject="", body=BODY, cc=cc, bcc=bcc
+            DEMO, draft["id"], to=[OWN, *(to or [])], subject="", body=BODY, cc=cc, bcc=bcc
         ).data
         assert isinstance(preview, ComposePreview)
         return preview
 
     dropped = update()
     assert dropped.warnings == [
-        "2 recipients of the draft's Cc are not given again in cc, so the update removes them "
-        "from the draft.",
-        "1 recipient of the draft's Bcc is not given again in bcc, so the update removes it "
-        "from the draft.",
+        "2 recipients of the draft's Cc are not given again in to, cc or bcc, so the update "
+        "removes them from the draft.",
+        "1 recipient of the draft's Bcc is not given again in to, cc or bcc, so the update "
+        "removes it from the draft.",
     ]
     assert not any("@" in warning for warning in dropped.warnings), "a count, no address"
-    assert update(cc=["CAROL@example.com"]).warnings[0] == (
-        "1 recipient of the draft's Cc is not given again in cc, so the update removes it "
-        "from the draft."
+    one_dropped = (
+        "1 recipient of the draft's Cc is not given again in to, cc or bcc, so the update "
+        "removes it from the draft."
     )
+    assert update(cc=["CAROL@example.com"]).warnings[0] == one_dropped
+    moved = update(to=["Carol <carol@example.com>"], cc=["dave@example.com"])
+    assert moved.warnings == [one_dropped], "Carol to To and Dave to Cc stay; Erin is dropped"
     again = update(cc=["erin@example.com", "Carol <carol@example.com>"], bcc=["dave@example.com"])
     assert again.warnings == [], "each recipient given again"
 
