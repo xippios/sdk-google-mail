@@ -31,7 +31,12 @@
       "status": "Accepted",
       "date": "2026-12-18",
       "decided_by": "https://github.com/xippios/sdk-google-mail/issues/134",
-      "amended": [],
+      "amended": [
+        {
+          "date": "2026-12-18",
+          "by": "https://github.com/xippios/sdk-google-mail/issues/135"
+        }
+      ],
       "amends": [],
       "supersedes": [
         "ADR-0001"

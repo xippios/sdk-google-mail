@@ -1,6 +1,6 @@
 # ADR-0002: Two scope sets, one consent per account, the decoded view and servers on loopback
 
-Status: Accepted · Date: 2026-12-18 · Decided by https://github.com/xippios/sdk-google-mail/issues/134 · Supersedes ADR-0001
+Status: Accepted · Date: 2026-12-18 · Decided by https://github.com/xippios/sdk-google-mail/issues/134 · Supersedes ADR-0001 · Amended 2026-12-18 by https://github.com/xippios/sdk-google-mail/issues/135
 
 ## Context
 
@@ -45,6 +45,13 @@ Each change of the view is parsing a value, the one override that sdk-core's con
 permit a projection. The faithful tree and the snippet as Gmail sent it stay on the endpoint
 wrapper's `Message`.
 
+A fourth finding of 2026-12-18 amends decision 3 by point (e): a long mail came back over MCP
+as sdk-core's preview, the answer's JSON text cut at 64 KB, so the outer answer parses and the
+inner one does not, and no argument reached the rest of the text
+(https://github.com/xippios/sdk-google-mail/issues/38). sdk-core's result cap answers so a
+result that holds no list and passes 65,536 bytes, and its paged `offset` leaves out an answer
+that holds no list (sdk-core ADR-0038, ADR-0047), so the way to the rest is this package's own.
+
 ## Decision
 
 1. **Two scope sets, and upstream enforces them.** An account is consented for `read`, which is
@@ -70,10 +77,11 @@ wrapper's `Message`.
      In-Reply-To, References, Reply-To, Sender, List-Id and List-Unsubscribe, as given; the
      text; and the attachments' metadata, never their content. `get_message` adds the first
      `text/html` part on request, and `get_draft` returns a draft's message as the same view.
-     A message over the result cap comes back as a preview with a note that says how to read
-     it shorter. A fixture keeps the thirteen headers: every address header loses its names
-     and addresses, and each link of List-Unsubscribe reads `<REDACTED>`, since a link to
-     leave a list names its subscriber (https://github.com/xippios/sdk-google-mail/issues/25).
+     A message whose headers or attachments' list alone pass the result cap, where point (e)
+     cannot part its text, comes back as a preview with a note that says so. A fixture keeps
+     the thirteen headers: every address header loses its names and addresses, and each link
+     of List-Unsubscribe reads `<REDACTED>`, since a link to leave a list names its subscriber
+     (https://github.com/xippios/sdk-google-mail/issues/25).
      `get_attachment` reads an attachment's content by its `attachment_id`, by
      `messages.attachments.get`, as text where it is UTF-8 text, as the text that pypdf
      extracts where it is a PDF and as Gmail's base64 for the rest, with the bytes whole for a
@@ -104,6 +112,31 @@ wrapper's `Message`.
      `html.unescape`, so `&#39;` reads as an apostrophe. The endpoint wrappers' `Message` and
      `Thread` keep the snippet as Gmail sent it, and so do the recorded answers
      (https://github.com/xippios/sdk-google-mail/issues/125).
+   - (e) **A text that does not fit the result cap is read in parts.** A message whose answer
+     fits under the result cap of the MCP adapter, 65,536 bytes of compact JSON in UTF-8 as
+     sdk-core counts them (sdk-core ADR-0038), is answered whole, with no note. `get_message`
+     takes `start` and `limit`, which count the characters of `text` from 0 and cut `html` by
+     one window where it is asked for, so one `start` resumes both. A part is the longest
+     window, of at most `limit` characters, whose answer fits under the cap, measured on the
+     answer at hand as sdk-core counts it, its ids, snippet, headers, attachments' list and
+     `meta` with its note included, so a text of ASCII gets about six times the characters of a text
+     of control characters, which JSON writes in 6 bytes each. Where an answer ends before the
+     text, or before the HTML where it is asked for, a note in `meta.notes` names the length of
+     each and the `start` to resume with, `start` plus the characters shown, and says so where
+     the cap made the part shorter than `limit`; `meta.total` stays empty (sdk-core conventions
+     §4, §8). A `limit` below 1 and a `start` below 0 are refused before any request, nothing
+     for being large, since the bound is not known before the mail is read. A `start` at or
+     past the end of the longer of the text and the HTML is refused after the read, naming
+     their lengths, and `start` 0 never, so a message without a text answers as before.
+     `get_draft` cuts a text to what its answer can carry, and `get_thread` a message's text to
+     what its own row can carry beside the answer's `meta` and the room of sdk-core's note on a
+     cut list, measured the same way, each with a note that names the message by its id,
+     `get_message` and the `start` for the rest, and says nothing of the answer's rows, so it
+     stays true when sdk-core's cap drops rows of a thread. Where the headers or the
+     attachments' list alone pass the cap, no part of the text fits, and the answer is the
+     whole text, which sdk-core's preview shows. A Python caller reads in parts too, the
+     endpoint wrapper's `Message` keeps the whole tree as Gmail sends it, and an attachment's
+     content stays as point (a) has it (https://github.com/xippios/sdk-google-mail/issues/38).
 4. **Both servers stay on loopback.** Over `--http` a server listens on `127.0.0.1`,
    `localhost` or `::1` unless `--allow-remote` is passed, with a gateway in front. Core holds
    every write server so. The read server asks for the same (`loopback_only`), since it reaches
@@ -130,7 +163,17 @@ Rejected:
   sender's own text;
 - `text` left `None` with a hint to `include_html`, which hands the caller the markup to read;
 - the snippet decoded on the endpoint wrapper's `Message`, which mirrors Gmail's answer
-  (sdk-core ADR-0028).
+  (sdk-core ADR-0028);
+- the paged `offset` of sdk-core's cap for the rest of a text, which pages a list alone and
+  runs the task again, a second `messages.get`, where conventions §8 page a tool only whose
+  second run costs upstream nothing (sdk-core ADR-0047);
+- a fixed bound of characters, safe for a text of control characters at 6 bytes each, which
+  parts an ordinary mail that fits the cap whole, each part a read of the whole message at
+  Gmail;
+- a switch that answers a long text whole, which an MCP caller would meet as the preview
+  again;
+- a `start` and a `limit` of the HTML's own, a second pair of arguments for a part that is
+  answered on request alone.
 
 ## Consequences
 
@@ -150,3 +193,8 @@ Rejected:
 - The recorded fixtures stay as Gmail sent them, entities included. A mail of HTML alone or
   with a wrong charset is built in its test, since no recorded mail is one and the package
   composes neither.
+- A caller who wants the whole of a text past the cap calls `get_message` again from the
+  `start` that each part's note names, each call one `messages.get` of 60 quota units. A mail
+  that fits the cap is read in one call, as before.
+- The parts follow sdk-core's cap: its size is read from the tool's `ResultCap`, and a change of
+  how sdk-core counts an answer changes the parts with it.
