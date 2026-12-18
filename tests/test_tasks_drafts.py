@@ -125,16 +125,21 @@ def b64url(data: bytes) -> str:
 
 
 def reply_draft(
-    *, subject: str | None = REPLY_SUBJECT, html: bool = True, files: tuple[str, ...] = (KEPT_FILE,)
+    *,
+    subject: str | None = REPLY_SUBJECT,
+    html: bool = True,
+    files: tuple[str, ...] = (KEPT_FILE,),
+    cc: str | None = None,
+    bcc: str | None = None,
 ) -> dict[str, Any]:
     """``get_draft/ok``'s draft as a reply in the conversation of ``create_draft/thread``.
 
     NOT RECORDED: ``get_draft/ok`` changed in memory, its message's ``threadId`` the thread of
-    ``create_draft/thread``'s message, its headers given ``IN_REPLY_TO`` and ``REFERENCES``
-    and the Subject ``subject`` (none for ``None``), and its payload, in the shape of
-    ``schemas.MessagePart``, its recorded text part, an HTML part where ``html`` holds and a
-    text file held as an attachment for each name of ``files``, for a form of draft that was
-    not recorded (conventions §10, kind 4).
+    ``create_draft/thread``'s message, its headers given ``IN_REPLY_TO`` and ``REFERENCES``,
+    the Subject ``subject`` (none for ``None``) and a Cc and a Bcc where ``cc`` and ``bcc``
+    hold one, and its payload, in the shape of ``schemas.MessagePart``, its recorded text
+    part, an HTML part where ``html`` holds and a text file held as an attachment for each name
+    of ``files``, for a form of draft that was not recorded (conventions §10, kind 4).
     """
     draft: dict[str, Any] = answer("get_draft", "ok")
     message = draft["message"]
@@ -148,6 +153,9 @@ def reply_draft(
     ]
     if subject is not None:
         headers.append({"name": "Subject", "value": subject})
+    for name, value in (("Cc", cc), ("Bcc", bcc)):
+        if value is not None:
+            headers.append({"name": name, "value": value})
     plain = 'text/plain; charset="utf-8"'
     parts = [
         {
@@ -411,11 +419,15 @@ async def test_update_draft_tells_what_the_draft_keeps_and_what_it_loses() -> No
         return " ".join(str(schema[name].get("description", "")).split())
 
     assert "keeps the draft's conversation" in line("in_reply_to_message_id")
-    assert "by a new draft alone" in line("in_reply_to_message_id")
+    assert "where the subject stays the draft's" in line("in_reply_to_message_id")
     assert "keeps the draft's subject" in line("subject")
+    assert "asks the Subject headers to match" in line("subject")
+    assert "holds no recording of what Gmail does then" in line("subject")
     assert "not given again" in line("attachments")
     assert "is removed" in line("attachments")
     assert "is removed" in line("html")
+    assert "not given again is removed" in line("cc")
+    assert "not given again is removed" in line("bcc")
     description = " ".join((tool.description or "").split())
     assert "The confirmed call reads the draft's headers first, 20 units" in description
     assert "``warnings``" in description
@@ -807,6 +819,109 @@ def test_an_update_warns_of_a_subject_that_stays_empty(respx_mock: respx.MockRou
         f"replace the message of the draft {draft['id']} of account demo with this message, "
         "which keeps the draft's conversation; nothing is sent"
     )
+
+
+ANOTHER_SUBJECT = (
+    "The subject is not the draft's, and Gmail's threading rule asks the Subject headers of a "
+    "conversation to match, so the update may take the draft out of its conversation. This "
+    "package holds no recording of what Gmail does then."
+)
+"""The warning of an update that keeps the draft's conversation under another subject."""
+
+
+def test_an_update_warns_of_another_subject_in_a_kept_conversation(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The threading rule of ``docs/upstream/discovery.json`` (``Message.threadId``) ends "3.
+    The ``Subject`` headers must match." An update that keeps the reply draft's conversation
+    (``update_draft/preview``) and gives another subject sends the kept ``threadId``,
+    In-Reply-To and References under that subject: the preview says so in its action and
+    warns of it, and no recording shows what Gmail does then. The draft's own subject given
+    again is no other subject (https://github.com/xippios/sdk-google-mail/pull/144, the
+    review's finding 1)."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("update_draft", "preview")
+    replay_fixture("update_draft", "preview_2")
+    draft_id = answer("update_draft", "preview")["id"]
+    note = OutgoingAttachment(
+        filename="keep-note.txt",
+        mime_type="text/plain",
+        data=b64url(b"An invented note for the kept conversation.\n"),
+    )
+
+    def update(subject: str) -> ComposePreview:
+        """The update that gives the draft's HTML part and file again, under ``subject``."""
+        preview = tasks_write.update_draft(
+            DEMO,
+            draft_id,
+            to=[OWN],
+            subject=subject,
+            body=CHANGED,
+            html="<p>Changed.</p>",
+            attachments=[note],
+        ).data
+        assert isinstance(preview, ComposePreview)
+        return preview
+
+    other = f"{MARK} another subject"
+    preview = update(other)
+    assert preview.thread_id == answer("send_message", "kept")["threadId"], "still sent"
+    assert shown(preview) == [
+        ("To", OWN),
+        ("Subject", other),
+        ("In-Reply-To", ANSWERED),
+        ("References", ANSWERED),
+    ]
+    assert preview.warnings == [ANOTHER_SUBJECT]
+    assert preview.action == (
+        f"replace the message of the draft {draft_id} of account demo with this message, "
+        "which names the draft's conversation under another subject; nothing is sent"
+    )
+    assert update(KEPT_SUBJECT).warnings == [], "the draft's own subject"
+    assert all(call.startswith("GET ") for call in gmail_calls(respx_mock)), "no write"
+
+
+@pytest.mark.usefixtures("profile")
+def test_an_update_s_preview_warns_of_the_cc_and_bcc_recipients_that_it_drops(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/119 names ``cc`` and ``bcc`` beside
+    the files and the HTML part: a recipient of the draft's Cc or Bcc that the call does not
+    give again, by its address and without regard to case, is removed, and the preview counts
+    them, never naming an address (https://github.com/xippios/sdk-google-mail/pull/144, the
+    review's finding 3).
+
+    NOT RECORDED: ``reply_draft``'s draft, served at its path (conventions §10, kind 4).
+    """
+    draft = reply_draft(
+        html=False,
+        files=(),
+        cc="Carol <carol@example.com>, erin@example.com",
+        bcc="dave@example.com",
+    )
+    serve(respx_mock, draft)
+
+    def update(cc: list[str] | None = None, bcc: list[str] | None = None) -> ComposePreview:
+        preview = tasks_write.update_draft(
+            DEMO, draft["id"], to=[OWN], subject="", body=BODY, cc=cc, bcc=bcc
+        ).data
+        assert isinstance(preview, ComposePreview)
+        return preview
+
+    dropped = update()
+    assert dropped.warnings == [
+        "2 recipients of the draft's Cc are not given again in cc, so the update removes them "
+        "from the draft.",
+        "1 recipient of the draft's Bcc is not given again in bcc, so the update removes it "
+        "from the draft.",
+    ]
+    assert not any("@" in warning for warning in dropped.warnings), "a count, no address"
+    assert update(cc=["CAROL@example.com"]).warnings[0] == (
+        "1 recipient of the draft's Cc is not given again in cc, so the update removes it "
+        "from the draft."
+    )
+    again = update(cc=["erin@example.com", "Carol <carol@example.com>"], bcc=["dave@example.com"])
+    assert again.warnings == [], "each recipient given again"
 
 
 @pytest.mark.usefixtures("profile")
