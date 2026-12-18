@@ -40,13 +40,16 @@ from xippios.google.mail._client import DEMO, SOURCE, TENANTS, account_config
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
+SCOPE_SETS_NAMED = (
+    "--scopes write for an account that the write tools serve, or --scopes read for one that "
+    "only reads"
+)
+"""The consent tool asks for ``--scopes read`` by default, so every message that names its
+re-run names the write set for an account that writes, as the scope refusal of a write does."""
 REVOKED = (
     "account demo: refresh token revoked or expired; re-run xippios-google-mail-auth "
-    "--account demo --scopes write for an account that the write tools serve, or --scopes read "
-    "for one that only reads, and set GOOGLE_DEMO_REFRESH_TOKEN"
+    f"--account demo {SCOPE_SETS_NAMED}, and set GOOGLE_DEMO_REFRESH_TOKEN"
 )
-"""The consent tool asks for ``--scopes read`` by default, so the message names the write set
-for an account that writes, as the scope refusal of a write does."""
 
 
 def recorded(endpoint: str, case: str) -> Fixture:
@@ -210,8 +213,10 @@ def test_a_deleted_client_is_a_config_error_with_the_way_to_restore_it(
     respx_mock: respx.MockRouter, replay_fixture: ReplayFixture, status: int
 ) -> None:
     """The operator mends it in the configuration, as ``invalid_client``: the message names the
-    code, Google's restore within 30 days and both variables; 0.4.0 said ``401 from POST
-    /token: Unauthorized`` alone."""
+    code, Google's restore within 30 days, both variables and each account's consent with its
+    scope set. Google gives the code no status, and 0.4.0 raised core's error for the status,
+    ``AuthError`` ``401 from POST /token: Unauthorized`` at a 401 and ``UpstreamError`` ``400
+    from POST /token: Bad Request`` at a 400."""
     token = respx_mock.post(TOKEN_URL).mock(
         return_value=token_refusal(status, "deleted_client", DELETED)
     )
@@ -223,9 +228,12 @@ def test_a_deleted_client_is_a_config_error_with_the_way_to_restore_it(
         "/token): the client that GOOGLE_CLIENT_ID names was deleted, by hand or as unused, and "
         "can be restored within 30 days of its deletion "
         "(https://support.google.com/cloud/answer/15549257); else set GOOGLE_CLIENT_ID and "
-        "GOOGLE_CLIENT_SECRET to a new Desktop-app client and re-run xippios-google-mail-auth "
-        "for each account"
+        "GOOGLE_CLIENT_SECRET to a new Desktop-app client and, for each account, re-run "
+        "xippios-google-mail-auth --account <name> --scopes write for an account that the write "
+        "tools serve, or --scopes read for one that only reads, and set "
+        "GOOGLE_<NAME>_REFRESH_TOKEN"
     )
+    assert SCOPE_SETS_NAMED in info.value.message, "the scope sets in the lapsed grant's words"
     assert DELETED not in info.value.message, "nothing of the answer but its code"
     assert (token.call_count, profile.call_count) == (1, 0), "no retry, no Gmail request"
 
