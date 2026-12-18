@@ -829,7 +829,7 @@ To exchange an authorization code for an access token, call the
 <tr><td><code>client_secret</code></td><td><strong>Optional</strong> <p>The client secret obtained from the Cloud Console <a href="https://console.developers.google.com/auth/clients">Clients page</a>.</p></td></tr>
 <tr><td><code>code</code></td><td>The authorization code returned from the initial request.</td></tr>
 <tr><td><code>grant_type</code></td><td><a href="https://tools.ietf.org/html/rfc6749#section-4.1.3">As defined in the OAuth 2.0 specification</a>, this field's value must be set to <code>authorization_code</code>.</td></tr>
-<tr><td><code>redirect_uri</code></td><td>One of the redirect URIs listed for your project in the Cloud Console <a href="https://console.developers.google.com/auth/clients">Clients page</a> for the given <code>client_id</code>.</td></tr>
+<tr><td><code>redirect_uri</code></td><td>One of the redirect URIs listed for your project in the Cloud Console <a href="https://console.developers.google.com/auth/clients">Clients page</a> for the given <code>client_id</code>. <p>If the authorization code was obtained from a client-side <code>popup</code> flow (such as Google Identity Services with <code>ux_mode: 'popup'</code>), set this value to the exact origin of the calling page (e.g. <code>https://www.example.com</code>) without a path or trailing slash. See <a href="https://developers.google.com/identity/oauth2/web/guides/use-code-model#get_access_and_refresh_tokens">Handling authorization codes in <code>popup</code> mode</a> for details.</p></td></tr>
 </table>
 
 While the use of DPoP is optional, it is recommended for increased security.
@@ -2613,4 +2613,4 @@ for more information on how to implement Cross Account Protection and for the fu
 
 Except as otherwise noted, the content of this page is licensed under the [Creative Commons Attribution 4.0 License](https://creativecommons.org/licenses/by/4.0/), and code samples are licensed under the [Apache 2.0 License](https://www.apache.org/licenses/LICENSE-2.0). For details, see the [Google Developers Site Policies](https://developers.google.com/site-policies). Java is a registered trademark of Oracle and/or its affiliates.
 
-Last updated 2026-11-19 UTC.
+Last updated 2026-12-10 UTC.
