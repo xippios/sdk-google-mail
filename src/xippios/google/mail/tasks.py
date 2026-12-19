@@ -18,11 +18,12 @@ message it shows, states the oldest of its answers. Gmail publishes no release t
 identifier for a mailbox, so ``published_at`` and ``vintage`` stay empty, and it reports no
 count of what a query matches, only ``resultSizeEstimate``, an estimate, so ``meta.total``
 stays ``None`` (sdk-core ADR-0034). ``meta.notes`` stays empty but for the notes on a part:
-``get_thread``'s on a part that ends before the thread does and ``get_message``'s on a part
-that ends before the text does, each naming the length and the ``start`` to resume with, and
-the note of ``get_thread`` and ``get_draft`` on a text cut to what their answer carries, which
-names ``get_message`` for the rest; a list's next page is its ``next_page_token``, which stays
-on the data under upstream's name (conventions §4).
+``get_thread``'s on a part that ends before the thread does and those of ``get_message`` and
+``get_draft`` on a part that ends before the text does, each naming the length and the
+``start`` to resume with, and the note of ``get_thread`` on a message whose row alone passes
+the result cap, which names ``get_message`` for its text and the ``start`` that goes on with
+the thread; a list's next page is its ``next_page_token``, which stays on the data under
+upstream's name (conventions §4).
 
 The message tasks return projections (conventions §3): ``get_message`` and ``get_thread``
 the decoded view of sdk-core ADR-0025 and this package's ADR-0002
@@ -104,8 +105,9 @@ MCP_CAPS: Mapping[str, ResultCap] = {
             "message in a mail client"
         )
     ),
-    # A draft is no list either: the task cuts its text to what this cap carries, so only a
-    # draft whose headers or attachments' list alone pass it comes back as the preview.
+    # A draft is no list either: the task answers a part of its text, the longest that fits
+    # this cap, which its start and limit pick as get_message's do, so only a draft whose
+    # headers or attachments' list alone pass it comes back as the preview.
     "get_draft": ResultCap(
         note=(
             "the preview is the first 64 KB of the result, since the draft's headers or its "
@@ -127,15 +129,15 @@ MCP_CAPS: Mapping[str, ResultCap] = {
     # A thread's messages can pass the default 64 KB; the note names the two parameters
     # that page through it, and core's cut ends "; resume with start=<start + shown>"
     # from meta.request's start (conventions §8, sdk-core ADR-0038, decision 3). The task
-    # cuts a text to what its row carries, so a row passes the cap alone only where its
-    # headers or attachments' list leave no room for a part of its text (this package's
-    # ADR-0002, decision 3 (e)).
+    # cuts no text, so where a row alone passes the cap core shows no row from it on and
+    # names no start; the note sends the agent to meta.notes, where the task names that
+    # message, google_mail_get_message for its text and the start that goes on after it
+    # (this package's ADR-0002, decision 3 (e)).
     "get_thread": ResultCap(
         note=(
-            "page through the thread with start and limit; a message's text cut to what its "
-            "row carries reads on with google_mail_get_message from the start that meta.notes "
-            "names, and a message whose headers or list of attachments alone pass the cap, "
-            "leaving no room for a part of its text, is read in a mail client"
+            "page through the thread with start and limit; meta.notes names each message whose "
+            "row alone passes the cap by its id and its place, google_mail_get_message reads its "
+            "text in parts, and the start that it names goes on with the thread after it"
         )
     ),
     # A search's page returns whole, since a cut by its rows would keep the next_page_token
@@ -203,10 +205,12 @@ def _check_page_size(task: str, max_results: int | None, items: str) -> None:
 
 
 CUT_NOTE_ROOM = 512
-"""The bytes that ``get_thread`` keeps beside a row for the note of core's cap on a cut list,
+"""The bytes that ``get_thread`` counts beside a row for the note of core's cap on a cut list,
 ``"showing <k> of <n> rows (cap: ...); "``, the tool's note and the ``start`` to resume with,
-some 200 to 235 bytes for the thread's cap with its key, so a page of one row and that note
-fits the cap (sdk-core ADR-0038; this package's ADR-0002, decision 3 (e))."""
+some 320 to 360 bytes for the thread's cap with its key: a row that does not fit the cap beside
+them alone passes it, and the task names its message in a note, so a row that it names in no
+note fits a page of one row and that note (sdk-core ADR-0038; this package's ADR-0002,
+decision 3 (e))."""
 
 
 def _size(value: Any) -> int:
@@ -624,17 +628,96 @@ def _characters(count: int) -> str:
     return f"{count} {'character' if count == 1 else 'characters'}"
 
 
-def _holds(view: DecodedMessage) -> str:
-    """What the text of ``view`` holds, and its HTML where it carries one.
+def _holds(named: str, view: DecodedMessage) -> str:
+    """What the text of ``view`` holds, and its HTML where it carries one, ``named`` its owner.
 
-    E.g. ``message m1's text holds 9 characters and its html 20``.
+    E.g. ``message m1's text holds 9 characters and its html 20`` for ``named`` ``message m1``.
     """
-    held = f"message {view.id}'s text holds {_characters(len(view.text or ''))}"
+    held = f"{named}'s text holds {_characters(len(view.text or ''))}"
     return held if view.html is None else f"{held} and its html {len(view.html)}"
 
 
 def _part(text: str | None, start: int, stop: int) -> str | None:
     return None if text is None else text[start:stop]
+
+
+def _check_part(start: int, limit: int | None) -> None:
+    """Refuse a ``start`` below 0 and a ``limit`` below 1 of a text's part before any request.
+
+    Nothing is refused for being large, since the text's length comes with the answer.
+    """
+    if start < 0:
+        raise refused(f"start is {start}; it counts the characters of the text from 0")
+    if limit is not None and limit < 1:
+        raise refused(f"limit is {limit}; show at least 1 character, or omit it")
+
+
+def _in_parts[T](
+    whole: DecodedMessage,
+    named: str,
+    start: int,
+    limit: int | None,
+    *,
+    task: str,
+    read: str,
+    answer: Callable[[DecodedMessage, list[str]], Result[T]],
+) -> Result[T]:
+    """The part of the text of ``whole``, and of its ``html``, that ``start`` and ``limit`` pick.
+
+    The window of ``get_message`` and ``get_draft`` (this package's ADR-0002, decision 3 (e);
+    sdk-core conventions §8). One window cuts the text and the HTML, so one ``start`` resumes
+    both. The part is the longest, of at most ``limit`` characters, whose answer fits the cap of
+    ``MCP_CAPS[task]``, measured on the answer at hand as core counts it (sdk-core ADR-0038);
+    where not one character fits beside the headers, it is all that was asked for, and core's
+    preview carries the tool's note. A part short of the end says so in ``meta.notes``, worded
+    as ``get_thread`` words a part of a thread, and says where the cap made it shorter than
+    asked; ``meta.total`` stays empty (conventions §4).
+
+    Args:
+        whole: The decoded view as read, its text and HTML whole.
+        named: Whose text it is, for the note and the refusal, e.g. ``"message m1"``.
+        start: The first character to show, checked by ``_check_part``.
+        limit: The most characters to show, or ``None`` for all that fit.
+        task: The task whose cap the part fits, e.g. ``"get_message"``.
+        read: What the one request sent, the sentence of a refusal after it.
+        answer: The task's result of a view of the part and the notes on it.
+
+    Raises:
+        InvalidRequestError: ``start`` is past 0 and at or past the end of the text, and of
+            ``html`` where the view carries it, naming their lengths.
+    """
+    end = max(len(whole.text or ""), len(whole.html or ""))
+    # start 0 is never refused, so a text that holds nothing answers as 0.4.0 answered it.
+    if start and start >= end:
+        raise refused_after(
+            f"start is {start}; {_holds(named, whole)}, counted from 0, so start is "
+            f"{'0' if end == 0 else f'below {end}'}",
+            read,
+        )
+    wanted = end - start if limit is None else min(limit, end - start)
+
+    def part(shown: int) -> Result[T]:
+        stop = start + shown
+        view = whole.model_copy(
+            update={"text": _part(whole.text, start, stop), "html": _part(whole.html, start, stop)}
+        )
+        notes: list[str] = []
+        if stop < end:
+            held = _holds(named, whole)
+            shows = f"{shown}" if whole.html is None else f"at most {shown} of each"
+            fit = ", as many as fit under the result cap" if shown < wanted else ""
+            notes.append(
+                f"{held[0].upper()}{held[1:]}, of which this answer shows {shows} from "
+                f"start={start}{fit}; resume with start={stop}."
+            )
+        return answer(view, notes)
+
+    cap = MCP_CAPS[task].max_bytes
+    whole_part = part(wanted)
+    if _size(whole_part) <= cap:
+        return whole_part
+    shown = _longest(min(wanted - 1, cap), lambda count: _size(part(count)) <= cap)
+    return whole_part if shown is None else part(shown)
 
 
 async def get_message_async(
@@ -677,22 +760,9 @@ async def get_message_async(
             naming their lengths.
     """
     _check_id("id", id, MESSAGE_ID)
-    if start < 0:
-        raise refused(f"start is {start}; it counts the characters of the text from 0")
-    if limit is not None and limit < 1:
-        raise refused(f"limit is {limit}; show at least 1 character, or omit it")
-    answer = await api.messages_get(client_for(account), id, format="full")
-    whole = decode_message(answer.payload, endpoint=MESSAGES_GET, include_html=include_html)
-    end = max(len(whole.text or ""), len(whole.html or ""))
-    # start 0 is never refused, so a message without a text answers as 0.4.0 answered it.
-    if start and start >= end:
-        raise refused_after(
-            f"start is {start}; {_holds(whole)}, counted from 0, so start is "
-            f"{'0' if end == 0 else f'below {end}'}",
-            "The message was read, one messages.get request of 60 quota units, and none of it "
-            "is shown.",
-        )
-    wanted = end - start if limit is None else min(limit, end - start)
+    _check_part(start, limit)
+    fetched = await api.messages_get(client_for(account), id, format="full")
+    whole = decode_message(fetched.payload, endpoint=MESSAGES_GET, include_html=include_html)
     sent = {
         "id": id,
         "format": "full",
@@ -701,100 +771,70 @@ async def get_message_async(
         "limit": limit,
     }
 
-    def part(shown: int) -> Result[DecodedMessage]:
-        # One window cuts the text and the HTML, so one start resumes both. A part short of
-        # the end says so, worded as get_thread words a part of a thread, and says where the
-        # cap made it shorter than asked; meta.total stays empty (conventions §4, §8).
-        stop = start + shown
-        view = whole.model_copy(
-            update={"text": _part(whole.text, start, stop), "html": _part(whole.html, start, stop)}
-        )
-        notes: list[str] = []
-        if stop < end:
-            held = _holds(whole)
-            shows = f"{shown}" if whole.html is None else f"at most {shown} of each"
-            fit = ", as many as fit under the result cap" if shown < wanted else ""
-            notes.append(
-                f"{held[0].upper()}{held[1:]}, of which this answer shows {shows} from "
-                f"start={start}{fit}; resume with start={stop}."
-            )
-        meta = _meta(account, MESSAGES_GET, sent, retrieved_at=answer.retrieved_at, notes=notes)
+    def answer(view: DecodedMessage, notes: list[str]) -> Result[DecodedMessage]:
+        meta = _meta(account, MESSAGES_GET, sent, retrieved_at=fetched.retrieved_at, notes=notes)
         return Result(data=view, meta=meta)
 
-    # The part is the longest that fits the cap of the tool, measured on this answer as core
-    # counts it; where not one character fits beside the headers, the part is all that was
-    # asked for, and core's preview carries the tool's note (this package's ADR-0002,
-    # decision 3 (e); sdk-core ADR-0038).
-    cap = MCP_CAPS["get_message"].max_bytes
-    whole_part = part(wanted)
-    if _size(whole_part) <= cap:
-        return whole_part
-    shown = _longest(min(wanted - 1, cap), lambda count: _size(part(count)) <= cap)
-    return whole_part if shown is None else part(shown)
+    return _in_parts(
+        whole,
+        f"message {whole.id}",
+        start,
+        limit,
+        task="get_message",
+        read="The message was read, one messages.get request of 60 quota units, and none of it "
+        "is shown.",
+        answer=answer,
+    )
 
 
 get_message = sync(get_message_async)
 
 
-def _cut_note(view: DecodedMessage, shown: int, task: str) -> str:
-    """The note of ``task`` on the text of ``view`` cut to its first ``shown`` characters.
+def _alone_note(thread: str, view: DecodedMessage, place: int, count: int) -> str:
+    """The note of ``get_thread`` on ``view``, whose row alone passes the cap.
 
-    It names the message by its id and says what ``task`` answers of its text, never what
-    this answer shows, so it stays true where core's cap drops the message's row from a
-    thread's answer and keeps the notes as the task wrote them (sdk-core ADR-0038; this
-    package's ADR-0002, decision 3 (e)).
+    ``view`` stands at ``place`` of the ``count`` messages of ``thread``. The note names the
+    message by its id and its place, counted from 0, ``get_message`` for its text and the
+    ``start`` that goes on with the thread after it, or that it is the thread's last, and
+    says nothing of what this answer shows, so it stays true for a Python caller, who gets
+    the row whole, and for an agent, to whom core's cut by rows shows no row from that message
+    on and names no ``start`` (sdk-core ADR-0038; this package's ADR-0002, decision 3 (e)).
     """
+    after = (
+        f"start={place + 1} goes on with the thread after it"
+        if place + 1 < count
+        else "it is the thread's last message"
+    )
     return (
-        f"Message {view.id}'s text holds {_characters(len(view.text or ''))}, of which {task} "
-        f"answers the first {shown}; get_message (over MCP, the tool google_mail_get_message) "
-        f"reads the rest from start={shown}."
+        f"Message {view.id}, at {place} in thread {thread} counted from 0, is a row that alone "
+        "passes the result cap: get_message (over MCP, the tool google_mail_get_message) reads "
+        f"its text in parts by start and limit, and {after}."
     )
 
 
-def _with_text(view: DecodedMessage, shown: int) -> DecodedMessage:
-    return view.model_copy(update={"text": (view.text or "")[:shown]})
-
-
-def _longest_text(view: DecodedMessage, room: int) -> int | None:
-    """The most characters of the text of ``view``, short of all, whose row fits ``room``.
-
-    ``room`` counts bytes as core does; ``None`` where not one character fits.
-    """
-    most = min(len(view.text or "") - 1, room)
-    return _longest(most, lambda count: _size(_with_text(view, count)) <= room)
-
-
-def _fit_rows(
-    views: list[DecodedMessage], envelope: Callable[[list[str]], Result[list[DecodedMessage]]]
-) -> tuple[list[DecodedMessage], list[str]]:
-    """``views`` with each text cut to what its row carries, and the notes that say so.
+def _alone_past_cap(
+    views: list[DecodedMessage],
+    envelope: Callable[[list[str]], Result[list[DecodedMessage]]],
+    note: Callable[[int], str],
+) -> list[str]:
+    """The notes, ``note`` of each index, on the rows of ``views`` that pass the cap alone.
 
     Called for an answer past the thread's cap alone, which core cuts by its rows. A row
-    carries what fits the cap beside the answer's ``meta``, the notes of the rows cut among
-    them, and ``CUT_NOTE_ROOM``, measured as core counts it: the answer with no row,
-    ``envelope`` of the notes, plus the row's own bytes, since a list's JSON grows by its
-    rows' JSON. The notes are counted first with each text's whole length, which no cut
-    length passes, so each row still fits beside the notes as they come out. A row that does
-    not fit with even one character of its text stays whole, as core's note then says.
+    passes the cap alone where it does not fit the cap beside the answer's ``meta``, these
+    notes among them, and ``CUT_NOTE_ROOM``, measured as core counts it: the answer with no
+    row, ``envelope`` of the notes, plus the row's own bytes, since a list's JSON grows by its
+    rows' JSON. A note makes ``meta`` longer, so the rows are measured again beside the notes
+    until no other row passes.
     """
     room = MCP_CAPS["get_thread"].max_bytes - CUT_NOTE_ROOM
-    long: set[int] = set()
+    alone: set[int] = set()
     while True:
-        counted = [
-            _cut_note(views[i], len(views[i].text or ""), "get_thread") for i in sorted(long)
-        ]
-        bare = _size(envelope(counted))
-        over = {i for i, view in enumerate(views) if view.text and bare + _size(view) > room}
-        if over <= long:
-            break
-        long |= over
-    rows, notes = list(views), []
-    for i in sorted(long):
-        shown = _longest_text(views[i], room - bare)
-        if shown is not None:
-            rows[i] = _with_text(views[i], shown)
-            notes.append(_cut_note(views[i], shown, "get_thread"))
-    return rows, notes
+        notes = [note(i) for i in sorted(alone)]
+        bare = _size(envelope(notes))
+        over = {i for i, view in enumerate(views) if bare + _size(view) > room}
+        if over <= alone:
+            return notes
+        alone |= over
 
 
 async def get_thread_async(
@@ -807,10 +847,12 @@ async def get_thread_async(
     long thread in parts; a part that ends before the thread does says in ``meta.notes`` how
     many messages the thread holds, the part asked for and the ``start`` to resume with, a
     cut answer's note says where to resume in its place, and a ``start`` past the last
-    message is refused, naming how many the thread holds. A thread whose answer fits the
-    result cap, 65,536 bytes of JSON, comes whole; past it, a text is cut to what its row
-    carries, with a note that names ``google_mail_get_message`` and the ``start`` for the
-    rest. One call, 120 quota units, whatever part is shown.
+    message is refused, naming how many the thread holds. Every text comes whole: a thread
+    whose answer fits the result cap, 65,536 bytes of JSON, comes whole, and past it the answer
+    is cut by its rows, and a message whose row alone passes the cap is named in
+    ``meta.notes`` by its id and its place, with ``google_mail_get_message``, which reads its
+    text in parts, and the ``start`` that goes on with the thread after it. One call, 120
+    quota units, whatever part is shown.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -869,15 +911,15 @@ async def get_thread_async(
         )
         return Result(data=[], meta=meta)
 
-    # An answer that fits the cap comes whole, as in 0.4.0. Past it, each row fits the cap
-    # alone beside the room for core's note, so core's cut by rows shows at least one a call,
-    # and a text cut to what its row carries is named by its message, after the part's note
-    # (this package's ADR-0002, decision 3 (e)).
+    # An answer that fits the cap comes whole, as in 0.4.0. Past it, every text stays whole
+    # and core cuts the answer by its rows; a message whose row alone passes the cap, where
+    # core's cut stops and names no start, is named after the part's note, with the start
+    # after it (this package's ADR-0002, decision 3 (e)).
     whole: Result[list[DecodedMessage]] = Result(data=views, meta=envelope([]).meta)
     if _size(whole) <= MCP_CAPS["get_thread"].max_bytes:
         return whole
-    rows, cut = _fit_rows(views, envelope)
-    return Result(data=rows, meta=envelope(cut).meta)
+    named = _alone_past_cap(views, envelope, lambda i: _alone_note(id, views[i], start + i, count))
+    return Result(data=views, meta=envelope(named).meta)
 
 
 get_thread = sync(get_thread_async)
@@ -959,7 +1001,9 @@ async def _read_draft(
     return DecodedDraft(id=answer.payload.id, message=view), answer.retrieved_at
 
 
-async def get_draft_async(account: str, id: str) -> Result[DecodedDraft]:
+async def get_draft_async(
+    account: str, id: str, *, start: int = 0, limit: int | None = None
+) -> Result[DecodedDraft]:
     """Read one draft of an account: its id and its message's headers, text and attachments.
 
     ``id`` is the draft's own; ``message`` shows its message as ``google_mail_get_message``
@@ -967,43 +1011,47 @@ async def get_draft_async(account: str, id: str) -> Result[DecodedDraft]:
     Cc, Bcc, Subject and the other headers as the draft gives them, ``text`` the plain text,
     or the text of the HTML version where it has no plain one, ``text_from`` naming which,
     and each attachment's file name, type and size, not its content. A draft whose answer
-    fits the result cap, 65,536 bytes of JSON, comes whole; a longer text is cut to what the
-    answer carries, with a note in ``meta.notes`` that names ``google_mail_get_message`` and
-    the ``start`` for the rest. One call, 60 quota units.
+    fits the result cap, 65,536 bytes of JSON, comes whole; a longer text comes in parts, the
+    most that fits, which ``start`` and ``limit`` pick: a part that ends before the text does
+    says in ``meta.notes`` how long the text is and the ``start`` to resume with. One call, 60
+    quota units, whatever part is shown.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
             ``google_mail_list_accounts`` lists them.
         id: The draft's ``id``, e.g. ``"r-1234567890123456789"``, from
             ``google_mail_list_drafts``; not the id of the draft's message.
+        start: The first character of ``text`` to show, counted from 0; e.g. ``0``, or the
+            ``start`` a part's note names.
+        limit: The most characters to show from ``start``, e.g. ``1000``; omitted, all that
+            fit. A part shows fewer where no more fit, and its note says so.
 
     Raises:
-        InvalidRequestError: ``id`` is empty, ``.`` or ``..``, before any request.
+        InvalidRequestError: ``id`` is empty, ``.`` or ``..``, ``start`` is below 0 or
+            ``limit`` below 1, before any request; or ``start`` is past 0 and at or past the
+            end of the text, after the one request, naming its length.
     """
     _check_id("id", id, DRAFT_ID)
+    _check_part(start, limit)
     draft, read_at = await _read_draft(account, id)
-    sent = {"id": id, "format": "full"}
+    sent = {"id": id, "format": "full", "start": start, "limit": limit}
 
-    def cut(shown: int | None) -> Result[DecodedDraft]:
-        if shown is None:
-            return Result(data=draft, meta=_meta(account, DRAFTS_GET, sent, retrieved_at=read_at))
-        message = _with_text(draft.message, shown)
-        notes = [_cut_note(draft.message, shown, "get_draft")]
+    def answer(view: DecodedMessage, notes: list[str]) -> Result[DecodedDraft]:
         return Result(
-            data=draft.model_copy(update={"message": message}),
+            data=draft.model_copy(update={"message": view}),
             meta=_meta(account, DRAFTS_GET, sent, retrieved_at=read_at, notes=notes),
         )
 
-    # The text is cut to the most characters that fit the cap of the tool, measured on this
-    # answer as core counts it; where not one fits beside the headers, the draft stays whole,
-    # and core's preview carries the tool's note (this package's ADR-0002, decision 3 (e)).
-    cap = MCP_CAPS["get_draft"].max_bytes
-    whole = cut(None)
-    text = draft.message.text or ""
-    if not text or _size(whole) <= cap:
-        return whole
-    shown = _longest(min(len(text) - 1, cap), lambda count: _size(cut(count)) <= cap)
-    return cut(shown)
+    return _in_parts(
+        draft.message,
+        f"draft {draft.id}",
+        start,
+        limit,
+        task="get_draft",
+        read="The draft was read, one drafts.get request of 60 quota units, and none of it is "
+        "shown.",
+        answer=answer,
+    )
 
 
 get_draft = sync(get_draft_async)
