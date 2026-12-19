@@ -169,11 +169,18 @@ on the answer at hand (`_longest`), which `start` and `limit` pick, counted in c
 for, and the `start` to resume with (decision 3 (e); conventions §8). A `start` below 0 and a
 `limit` below 1 are refused before any request, and a `start` at or past the end after it,
 naming the lengths, and `start` 0 never, so a message without a text answers. Only a message
-whose headers or attachments' list alone pass the cap comes
-back as core's preview, the result's first 64 KB with the tool's note. `get_draft` cuts its
-text to what its answer carries, and `get_thread`, past the cap, each text to what its row
-carries beside `CUT_NOTE_ROOM` (`_fit_rows`), each with a note that names the message's id,
-`get_message` and the `start` for the rest. An attachment's content has no `start`: over the
+whose answer leaves no room under the cap for a part of its text, as where its headers or its
+attachments' list alone pass the cap, comes back uncut, over MCP as core's preview, the
+result's first 64 KB with the tool's note. `get_draft` answers its text the same way, a draft
+that leaves no such room included, by its own `start` and `limit` and the window that
+`get_message` uses (`_in_parts`), its notes and refusals naming the draft by its id.
+`get_thread` cuts no text:
+past the cap core cuts the answer by its rows, and a message whose row alone passes the cap,
+measured beside `meta` with its notes and `CUT_NOTE_ROOM` (`_alone_past_cap`), is named in
+`meta.notes` by its id and its place, with `get_message` for its text and the `start` that goes
+on with the thread, or that it is the thread's last (`_alone_note`); a row within those 512
+bytes under the cap is named too, and comes whole from its own `start` where that answer fits
+the cap. An attachment's content has no `start`: over the
 cap `get_attachment` answers the result's first 64 KB and its note
 (`MCP_CAPS["get_attachment"]`). `get_thread` returns the views of a thread's messages, text
 only, from `start`, at most `limit`, and records `start` in `meta.request`, so core's cut note
