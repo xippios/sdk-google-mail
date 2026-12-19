@@ -1,8 +1,9 @@
 """Replay tests of the read tasks on labels, messages and threads (conventions §10).
 
-Every Gmail exchange replays the refresh first (``oauth2_token/ok``), then the task's own
-fixtures, recorded through the tasks under demo's readonly grant on 2026-10-29. Values are
-read from the fixtures, not pinned, so a re-recording breaks no assertion on content.
+Every Gmail exchange replays the refresh first (``oauth2_token/ok``, demo's readonly grant),
+then fixtures recorded from demo's mailbox, through a task or, under ``messages_list/``,
+through the wrapper, each on the day its ``recorded_at`` gives. Values are read from the
+fixtures, not pinned, so a re-recording breaks no assertion on content.
 What was sent is compared through ``sent_query`` and ``sent_urls``, never a request kept
 from ``route.calls``. A recorded list that answers another query, in a test of what was
 sent, names its kind there (conventions §10). The messages built in memory, for the rules of
@@ -624,6 +625,19 @@ def test_search_messages_states_the_most_one_call_sends() -> None:
     description = " ".join((tasks.search_messages.__doc__ or "").split("Args:")[0].split())
     assert f"at most {requests} requests in {attempts} attempts, retries counted" in description
     assert f"{5 + 20 * tasks.SEARCH_MAX_RESULTS} of the 6,000 units" in description
+    labels_read = 2 * client_for(DEMO).config.retry.max_attempts
+    assert f"reads the labels once, 1 unit: 2 requests in {labels_read} attempts" in description
+
+
+def test_list_messages_states_the_most_one_call_sends() -> None:
+    """The list and, where ``label_ids`` meets a page without messages, the read of the labels,
+    each at the client's attempts (conventions §8;
+    https://github.com/xippios/sdk-google-mail/issues/152)."""
+    requests = 2
+    attempts = requests * client_for(DEMO).config.retry.max_attempts
+    assert (requests, attempts) == (2, 8)
+    description = " ".join((tasks.list_messages.__doc__ or "").split("Args:")[0].split())
+    assert f"at most {requests} requests in {attempts} attempts, retries counted" in description
 
 
 def test_the_default_page_names_upstream_s_own_and_why_it_is_smaller() -> None:

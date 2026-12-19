@@ -113,8 +113,10 @@ MCP_CAPS: Mapping[str, ResultCap] = {
             "read the draft in a mail client"
         )
     ),
-    # An attachment is no list: over the default 64 KB its text or base64 is cut as a
-    # message's is (sdk-core ADR-0038), and no start resumes it.
+    # An attachment is no list: over the default 64 KB core returns the result's first 64 KB
+    # as a preview with this note (sdk-core ADR-0038). The task cuts nothing and takes no
+    # start, so no part of its text or base64 follows, where a message's text is read in
+    # parts (this package's ADR-0002, decision 3 (e)).
     "get_attachment": ResultCap(
         note=(
             "the preview is the first 64 KB of the result, so a long attachment's text or "
@@ -351,7 +353,9 @@ async def _read_labels(account: str) -> tuple[list[Label], datetime]:
     """The labels of ``account`` as ``list_labels`` shows them, and when they were read.
 
     One ``labels.list``, 1 quota unit, which the preview of ``modify_message`` sends too, so a
-    label id that the mailbox lacks is refused there before any write.
+    label id that the mailbox lacks is refused there before any write, and so do
+    ``list_messages`` and ``search_messages`` after an answer without messages
+    (``_check_label_ids``).
     """
     answer = await api.labels_list(client_for(account))
     return answer.payload.labels, answer.retrieved_at
@@ -442,8 +446,9 @@ async def list_messages_async(
     page; pass ``page_token`` from ``next_page_token`` for the next; the mailbox is
     unbounded, so no call collects every page. ``result_size_estimate`` is upstream's
     estimate of the matches, not a count. One call, five quota units; where ``label_ids`` is
-    given and the page holds no message, a second, the labels read for 1 unit.
-    ``google_mail_get_label`` reads a label's true count of messages and threads.
+    given and the page holds no message, a second, the labels read for 1 unit, so at most 2
+    requests in 8 attempts, retries counted. ``google_mail_get_label`` reads a label's true
+    count of messages and threads.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -540,8 +545,10 @@ async def search_messages_async(
     upstream lists them, at most ``max_results``, 23 at most: one list request, 5 quota
     units, and one request per message, 20 units each, so at most 24 requests in 96
     attempts, retries counted, and 465 of the 6,000 units an account may spend in a minute.
-    It returns one page; pass ``page_token`` from ``next_page_token`` for the next, and no
-    call collects every page. ``google_mail_get_message`` reads a message found, by ``id``.
+    A search with ``label_ids`` that finds no message reads the labels once, 1 unit: 2
+    requests in 8 attempts. It returns one page; pass ``page_token`` from
+    ``next_page_token`` for the next, and no call collects every page.
+    ``google_mail_get_message`` reads a message found, by ``id``.
     ``result_size_estimate`` is upstream's estimate of the matches, not a count;
     ``google_mail_get_label`` reads a label's true count of messages and threads.
 
