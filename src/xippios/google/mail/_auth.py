@@ -199,8 +199,8 @@ class RefreshTokenAuth(RenewingBearerAuth):
     Raises:
         ConfigError: From a request: ``env_var``, ``GOOGLE_CLIENT_ID`` or
             ``GOOGLE_CLIENT_SECRET`` is unset or empty, or the token endpoint refused the
-            client (HTTP 401 ``invalid_client``) or named it deleted (``deleted_client``);
-            the message names the variables.
+            client (HTTP 401 ``invalid_client``) or named it deleted (``deleted_client`` at
+            a 4xx); the message names the variables.
         AuthError: From a request: the token endpoint answered HTTP 400 ``invalid_grant``,
             a refresh token revoked, expired or never valid; the message names the
             account, the re-run of the consent tool and the scope set of each kind of
