@@ -157,7 +157,8 @@ def check_account(account: str) -> None:
 
 _READS = frozenset({"GET"})
 """The method of every read of Gmail that this package sends: core sends it again after a
-renewal, and a ``POST`` or ``DELETE`` once (sdk-core ADR-0011)."""
+renewal, and each method of a write wrapper, ``POST``, ``PUT``, ``PATCH`` and ``DELETE``, once
+(sdk-core ADR-0011)."""
 _SCOPE_PARAM = re.compile(r'(?:^|[\s,])scope="([^"]*)"')
 """The ``scope`` parameter of a ``WWW-Authenticate: Bearer`` challenge, space-separated."""
 
@@ -401,11 +402,11 @@ def _scope_refusal(response: httpx.Response, auth: RefreshTokenAuth | None, wher
 def classify(
     response: httpx.Response, *, auth: RefreshTokenAuth | None = None
 ) -> XippiosError | None:
-    """Gmail's documented error answers as taxonomy errors, else ``None`` (conventions §6).
+    """Gmail's error answers, documented or recorded, as taxonomy errors, else ``None``.
 
-    The ``ClientConfig.classify`` hook: it sees every response before core's status
-    mapping. Upstream's JSON error body names a ``reason`` in ``error.errors[0]`` and says
-    in ``error.message`` what is wrong (``docs/upstream/pages/handle-errors.md``):
+    The ``ClientConfig.classify`` hook (conventions §6): it sees every response before core's
+    status mapping. Upstream's JSON error body names a ``reason`` in ``error.errors[0]`` and
+    says in ``error.message`` what is wrong (``docs/upstream/pages/handle-errors.md``):
 
     - HTTP 400 with both, whatever the reason: ``InvalidRequestError`` with upstream's own
       message, which the page says to adjust the call by. The page names ``badRequest`` alone

@@ -1,8 +1,9 @@
 """Replay tests of the read tasks on labels, messages and threads (conventions §10).
 
-Every Gmail exchange replays the refresh first (``oauth2_token/ok``), then the task's own
-fixtures, recorded through the tasks under demo's readonly grant on 2026-10-29. Values are
-read from the fixtures, not pinned, so a re-recording breaks no assertion on content.
+Every Gmail exchange replays the refresh first (``oauth2_token/ok``, demo's readonly grant),
+then fixtures recorded from demo's mailbox, through a task or, under ``messages_list/``,
+through the wrapper, each on the day its ``recorded_at`` gives. Values are read from the
+fixtures, not pinned, so a re-recording breaks no assertion on content.
 What was sent is compared through ``sent_query`` and ``sent_urls``, never a request kept
 from ``route.calls``. A recorded list that answers another query, in a test of what was
 sent, names its kind there (conventions §10). The messages built in memory, for the rules of
