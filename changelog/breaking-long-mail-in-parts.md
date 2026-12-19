@@ -6,6 +6,7 @@
   note names a message whose row alone passes the cap by its id and its place, with
   `get_message` for its text and the `start` that goes on with the thread. A message, a draft
   or a thread that fits the cap comes whole, as before, and so does a message or a draft whose
-  headers or list of attachments alone pass the cap, over MCP as a preview of its first 64 KB.
+  answer leaves no room under the cap for a part of its text, over MCP as a preview of its
+  first 64 KB.
   (ADR-0002, https://github.com/xippios/sdk-google-mail/issues/38,
   https://github.com/xippios/sdk-google-mail/issues/157)
