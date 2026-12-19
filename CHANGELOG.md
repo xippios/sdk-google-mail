@@ -4,6 +4,122 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: breaking changes bump the minor).
 
+## [0.5.0] - 2026-12-19
+
+### Added
+
+- The README and the docstrings of `SearchRow` and `ComposePreview` say why an answer names
+  the sender `from_`: sdk-core's conventions §3 keep a field under its Python name, `from`
+  being a keyword of Python, so an agent reads the name that a Python caller reads.
+  (https://github.com/xippios/sdk-google-mail/issues/120)
+- The previews of `create_draft`, `update_draft` and `send_message` carry `warnings`, one
+  sentence for each thing the confirmed call would lose, `[]` where it loses nothing: each
+  file and the HTML part of the draft that an update does not give again, by their count the
+  Cc and Bcc recipients of the draft that it gives in none of `to`, `cc` and `bcc`, a kept
+  conversation under another subject, and a subject that stays empty. (https://github.com/xippios/sdk-google-mail/issues/119,
+  https://github.com/xippios/sdk-google-mail/issues/131)
+- The fixture recorder takes an empty `subject` for an `update_draft` that names no original,
+  which keeps the draft's subject, read and held to the live tests' marker first. A caller of
+  the package sees no change. (https://github.com/xippios/sdk-google-mail/issues/131)
+- A mail without a plain-text part answers `text` from its first HTML part, its tags
+  dropped and each block's end a line break, in `get_message`, `get_thread` and `get_draft`,
+  where `text` was `None`. The decoded view's new field `text_from` names the part that
+  `text` came from, `text/plain` or `text/html`. (ADR-0002,
+  https://github.com/xippios/sdk-google-mail/issues/123)
+- `get_thread` with a `limit` that ends before the thread does says in `meta.notes` how many
+  messages the thread holds, the part asked for and the `start` to resume with, or, where the
+  answer is cut, to resume as the cut's note says. The descriptions of `list_messages`,
+  `search_messages` and `list_drafts` name `get_label` for a label's true count.
+  (https://github.com/xippios/sdk-google-mail/issues/124)
+
+### Changed
+
+- The documentation snapshot under `docs/upstream/` is of 2026-12-18. The quota page names the
+  per-tool costs of Google's Gmail MCP server and lists its tools on `/mcp/v1self` too, the
+  guide for web server applications says what `redirect_uri` takes after a popup flow, and the
+  discovery document changes its revision alone, to 20261214. The units and limits that the
+  package follows are unchanged. (https://github.com/xippios/sdk-google-mail/issues/133)
+- The message of a revoked or expired refresh token names the consent with `--scopes write`
+  for an account that the write tools serve, and with `--scopes read` for one that only reads.
+  (https://github.com/xippios/sdk-google-mail/issues/118)
+- A refusal of the token endpoint that the package does not word itself, any but
+  `invalid_grant` at a 400, `invalid_client` at a 401 and `deleted_client` at a 4xx, names
+  its `error` code after core's words for its status, such as `(error invalid_request)`. An
+  `error` field that is no code of lowercase letters joined by `_`, at most 64 characters, is
+  not shown, since the answer may echo what it was sent.
+  (https://github.com/xippios/sdk-google-mail/issues/130)
+- A refusal of a composed message names a refused address by its place in its list, `to[2]`,
+  never by the address, and the refusals of a line break in a subject, an address or a file's
+  name say that the value must not hold one.
+  (https://github.com/xippios/sdk-google-mail/issues/129)
+- A 404 of Gmail, and a 403 of a reason that the package does not word itself, keep Gmail's
+  `reason` and `message` whole, where 0.4.0 cut the answer's JSON at 200 characters. A 404 on
+  an id says that no such message, thread, draft, attachment or label stands in the account
+  and what to check, such as another account's id, a draft's id in place of its message's or a
+  label's name in place of its id, and a draft's deletion sent twice says so. Gmail's 400 on
+  an attachment's id or on an `Invalid label` of `messages.list` says how the attachment or the
+  label is named, and the classes stay `NotFoundError`, `AuthError` and `InvalidRequestError`.
+  (https://github.com/xippios/sdk-google-mail/issues/126)
+- `update_draft` without `in_reply_to_message_id` keeps the draft's conversation, its
+  `threadId`, In-Reply-To and References, where the draft answers a message, and an empty
+  `subject` keeps the draft's subject, where in 0.4.0 the new message left the conversation.
+  Its confirmed call reads the draft's headers first, one request and 20 quota units more.
+  Another subject than the draft's puts the conversation at risk, which the preview warns of.
+  (https://github.com/xippios/sdk-google-mail/issues/131)
+
+### Fixed
+
+- The README quotes Google's page on usage tiers in its words of 2026-12-18: from February 1,
+  2027 an external AI agent that calls a Google Workspace REST API directly is held to the
+  Standard Tier's quotas, and the exception for internal use asks for a project with no
+  external OAuth consent screen or client. The page words the sentence on enrolling that it
+  quoted before otherwise now, and the README quotes the words that changed.
+  (https://github.com/xippios/sdk-google-mail/issues/133)
+- The descriptions of `create_draft` and `delete_draft` name `google_mail_list_drafts` for the
+  check after a call whose outcome is unknown, in place of the list of messages, whose ids
+  are no draft's. (https://github.com/xippios/sdk-google-mail/issues/132)
+- A snippet reads with its HTML entities decoded, an apostrophe where Gmail sends `&#39;`,
+  in the decoded view, a search's rows and the message that a preview shows. (ADR-0002,
+  https://github.com/xippios/sdk-google-mail/issues/125)
+- A text part that declares Latin-1 or Windows-1252 while its bytes are UTF-8 reads as
+  written in `text` and `html`, where each letter outside ASCII read as two wrong
+  characters. A part that declares its charset rightly reads as before. (ADR-0002,
+  https://github.com/xippios/sdk-google-mail/issues/122)
+
+### Breaking
+
+- `get_message` and `get_draft` answer a text past the result cap in parts, where 0.4.0
+  answered it whole to a Python caller and over MCP as a preview whose inner JSON did not
+  parse: `start` and `limit` pick a window of the text, and of the HTML that `get_message`
+  shows on request, each part the most that fits, and a part short of the end names in
+  `meta.notes` the lengths and the `start` to resume with. `get_thread` cuts no text, and a
+  note names a message whose row alone passes the cap by its id and its place, with
+  `get_message` for its text and the `start` that goes on with the thread. A message, a draft
+  or a thread that fits the cap comes whole, as before, and so does a message or a draft whose
+  answer leaves no room under the cap for a part of its text, over MCP as a preview of its
+  first 64 KB.
+  (ADR-0002, https://github.com/xippios/sdk-google-mail/issues/38,
+  https://github.com/xippios/sdk-google-mail/issues/157)
+- The token endpoint's `deleted_client`, at any 4xx, is a `ConfigError` that names
+  `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, says that the client can be restored within
+  30 days of its deletion and names each account's consent with `--scopes write` or
+  `--scopes read`. Google gives the code no status, and 0.4.0 raised core's error for the
+  status with nothing but the status and its reason phrase, such as `AuthError` at a 401 or 403
+  and `UpstreamError` at a 400. An `except` of 0.4.0's class no longer catches it.
+  (https://github.com/xippios/sdk-google-mail/issues/130,
+  https://github.com/xippios/sdk-core/issues/658)
+- `list_messages` and `list_drafts` refuse a `max_results` below 1 or above 500, Gmail's
+  bound, before any request, with `Nothing was sent.`, where 0.4.0 sent it to Gmail as given.
+  (https://github.com/xippios/sdk-google-mail/issues/128)
+- `list_messages` and `search_messages` with `label_ids` and an answer without messages read
+  the account's labels once more, one `labels.list` of 1 quota unit, and refuse a label id that
+  no label has, naming it and `list_labels`, where 0.4.0 answered Gmail's empty list. A label
+  that stands and holds no such message still answers the empty list, and no label is looked
+  up by its name. Each tool's description names that read, and that of `list_messages` the
+  most that one call sends, 2 requests in 8 attempts, retries counted.
+  (https://github.com/xippios/sdk-google-mail/issues/127,
+  https://github.com/xippios/sdk-google-mail/issues/152)
+
 ## [0.4.0] - 2026-12-05
 
 ### Added
