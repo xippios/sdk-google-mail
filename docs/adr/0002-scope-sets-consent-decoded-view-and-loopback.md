@@ -1,6 +1,6 @@
 # ADR-0002: Two scope sets, one consent per account, the decoded view and servers on loopback
 
-Status: Accepted · Date: 2026-12-18 · Decided by https://github.com/xippios/sdk-google-mail/issues/134 · Supersedes ADR-0001 · Amended 2026-12-18 by https://github.com/xippios/sdk-google-mail/issues/135
+Status: Accepted · Date: 2026-12-18 · Decided by https://github.com/xippios/sdk-google-mail/issues/134 · Supersedes ADR-0001 · Amended 2026-12-18 by https://github.com/xippios/sdk-google-mail/issues/135 · Amended 2026-12-19 by https://github.com/xippios/sdk-google-mail/issues/157
 
 ## Context
 
@@ -51,6 +51,17 @@ inner one does not, and no argument reached the rest of the text
 (https://github.com/xippios/sdk-google-mail/issues/38). sdk-core's result cap answers so a
 result that holds no list and passes 65,536 bytes, and its paged `offset` leaves out an answer
 that holds no list (sdk-core ADR-0038, ADR-0047), so the way to the rest is this package's own.
+
+The check of this package's range amends point (e) a second time, the last amendment that this
+record takes. The maintainer decided to amend the family's rule and to keep the parts
+(https://github.com/xippios/sdk-google-mail/issues/151), and sdk-core's conventions §8 now admit
+a task's own cut of a long value of one answer, for every caller, by the task's own `start` and
+`limit` alone: a part that ends before the value does names the value's length and the `start`
+to resume with, and the parts read in turn give the whole value
+(https://github.com/xippios/sdk-core/issues/727). `get_message` met it. `get_draft` cut its text
+with no `start` and no `limit`, and `get_thread` cut a message's text to what its row carried
+while its own `start` and `limit` slice the thread's messages, so the rest of either text was
+read by another task (https://github.com/xippios/sdk-google-mail/issues/157).
 
 ## Decision
 
@@ -128,16 +139,23 @@ that holds no list (sdk-core ADR-0038, ADR-0047), so the way to the rest is this
      for being large, since the bound is not known before the mail is read. A `start` at or
      past the end of the longer of the text and the HTML is refused after the read, naming
      their lengths, and `start` 0 never, so a message without a text answers as before.
-     `get_draft` cuts a text to what its answer can carry, and `get_thread`, whose answer comes
-     whole where it fits, a message's text to what its own row can carry beside the answer's
-     `meta` and the room of sdk-core's note on a cut list, which only an answer past the cap
-     needs, measured the same way, each with a note that names the message by its id,
-     `get_message` and the `start` for the rest, and says nothing of the answer's rows, so it
-     stays true when sdk-core's cap drops rows of a thread. Where the headers or the
-     attachments' list alone pass the cap, no part of the text fits, and the answer is the
-     whole text, which sdk-core's preview shows. A Python caller reads in parts too, the
-     endpoint wrapper's `Message` keeps the whole tree as Gmail sends it, and an attachment's
-     content stays as point (a) has it (https://github.com/xippios/sdk-google-mail/issues/38).
+     `get_draft` takes `start` and `limit` as `get_message` does and answers a draft's text in
+     parts by the same window and the same rules, its note and its refusal naming the draft by
+     its id. `get_thread` cuts no text: its `start` and `limit` slice the thread's messages,
+     its answer comes whole where it fits, and over MCP sdk-core's cap cuts an answer past it
+     by its rows. Where a message's row alone does not fit beside the answer's `meta`, the
+     notes included, and the room of sdk-core's note on a cut list, measured the same way, a
+     note names the message by its id and its place in the thread, counted from 0, says that
+     `get_message` reads its text in parts by `start` and `limit`, and names the `start` that
+     goes on with the thread after it, so an agent to whom sdk-core shows none of that row
+     reads on, and the note says nothing of the answer's rows, so it stays true when
+     sdk-core's cap drops them. Where the headers or the attachments' list alone pass the cap,
+     no part of the text fits, and the answer is the whole text, which sdk-core's preview
+     shows. A Python caller reads a message and a draft in parts too and a thread's every text
+     whole, the endpoint wrapper's `Message` keeps the whole tree as Gmail sends it, and an
+     attachment's content stays as point (a) has it
+     (https://github.com/xippios/sdk-google-mail/issues/38,
+     https://github.com/xippios/sdk-google-mail/issues/157).
 4. **Both servers stay on loopback.** Over `--http` a server listens on `127.0.0.1`,
    `localhost` or `::1` unless `--allow-remote` is passed, with a gateway in front. Core holds
    every write server so. The read server asks for the same (`loopback_only`), since it reaches
@@ -174,7 +192,13 @@ Rejected:
 - a switch that answers a long text whole, which an MCP caller would meet as the preview
   again;
 - a `start` and a `limit` of the HTML's own, a second pair of arguments for a part that is
-  answered on request alone.
+  answered on request alone;
+- a thread's text cut to what its row carries and a draft's cut without a `start`, each with
+  `get_message` for the rest, since the parts of one task read in turn would not give the whole
+  text, which sdk-core's conventions §8 ask of a task's own cut
+  (https://github.com/xippios/sdk-google-mail/issues/157);
+- `start` and `limit` of `get_thread` that part one message's text beside the slice of the
+  thread's messages, a second meaning of one pair of arguments.
 
 ## Consequences
 
@@ -197,5 +221,11 @@ Rejected:
 - A caller who wants the whole of a text past the cap calls `get_message` again from the
   `start` that each part's note names, each call one `messages.get` of 60 quota units. A mail
   that fits the cap is read in one call, as before.
+- A draft's text past the cap is read the same way by `get_draft`, each call one `drafts.get`
+  of 60 quota units. A thread's every text comes whole to a Python caller; an agent reads a
+  message whose row alone passes the cap by `get_message` and goes on with the thread from the
+  `start` that the note names, each call of `get_thread` one `threads.get` of 120 units.
+- A third change of the decoded view is a record that supersedes this one, since this record
+  holds its two amendments (`docs/adr/README.md`).
 - The parts follow sdk-core's cap: its size is read from the tool's `ResultCap`, and a change of
   how sdk-core counts an answer changes the parts with it.

@@ -35,6 +35,10 @@
         {
           "date": "2026-12-18",
           "by": "https://github.com/xippios/sdk-google-mail/issues/135"
+        },
+        {
+          "date": "2026-12-19",
+          "by": "https://github.com/xippios/sdk-google-mail/issues/157"
         }
       ],
       "amends": [],
