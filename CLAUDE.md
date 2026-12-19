@@ -169,10 +169,12 @@ on the answer at hand (`_longest`), which `start` and `limit` pick, counted in c
 for, and the `start` to resume with (decision 3 (e); conventions §8). A `start` below 0 and a
 `limit` below 1 are refused before any request, and a `start` at or past the end after it,
 naming the lengths, and `start` 0 never, so a message without a text answers. Only a message
-whose headers or attachments' list alone pass the cap comes
-back as core's preview, the result's first 64 KB with the tool's note. `get_draft` answers its
-text the same way, by its own `start` and `limit` and the window that `get_message` uses
-(`_in_parts`), its notes and refusals naming the draft by its id. `get_thread` cuts no text:
+whose answer leaves no room under the cap for a part of its text, as where its headers or its
+attachments' list alone pass the cap, comes back uncut, over MCP as core's preview, the
+result's first 64 KB with the tool's note. `get_draft` answers its text the same way, a draft
+that leaves no such room included, by its own `start` and `limit` and the window that
+`get_message` uses (`_in_parts`), its notes and refusals naming the draft by its id.
+`get_thread` cuts no text:
 past the cap core cuts the answer by its rows, and a message whose row alone passes the cap,
 measured beside `meta` with its notes and `CUT_NOTE_ROOM` (`_alone_past_cap`), is named in
 `meta.notes` by its id and its place, with `get_message` for its text and the `start` that goes
