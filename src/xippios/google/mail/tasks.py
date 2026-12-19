@@ -442,8 +442,9 @@ async def list_messages_async(
     page; pass ``page_token`` from ``next_page_token`` for the next; the mailbox is
     unbounded, so no call collects every page. ``result_size_estimate`` is upstream's
     estimate of the matches, not a count. One call, five quota units; where ``label_ids`` is
-    given and the page holds no message, a second, the labels read for 1 unit.
-    ``google_mail_get_label`` reads a label's true count of messages and threads.
+    given and the page holds no message, a second, the labels read for 1 unit, so at most 2
+    requests in 8 attempts, retries counted. ``google_mail_get_label`` reads a label's true
+    count of messages and threads.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -540,8 +541,10 @@ async def search_messages_async(
     upstream lists them, at most ``max_results``, 23 at most: one list request, 5 quota
     units, and one request per message, 20 units each, so at most 24 requests in 96
     attempts, retries counted, and 465 of the 6,000 units an account may spend in a minute.
-    It returns one page; pass ``page_token`` from ``next_page_token`` for the next, and no
-    call collects every page. ``google_mail_get_message`` reads a message found, by ``id``.
+    A search with ``label_ids`` that finds no message reads the labels once, 1 unit: 2
+    requests in 8 attempts. It returns one page; pass ``page_token`` from
+    ``next_page_token`` for the next, and no call collects every page.
+    ``google_mail_get_message`` reads a message found, by ``id``.
     ``result_size_estimate`` is upstream's estimate of the matches, not a count;
     ``google_mail_get_label`` reads a label's true count of messages and threads.
 
