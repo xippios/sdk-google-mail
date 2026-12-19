@@ -272,8 +272,8 @@ def documented(
     NOT RECORDED: composed from the page, a sample's ``reason``, or a row of its table of
     status codes where it shows no sample (the 429, the 404), in the samples' ``error``
     shape, which the recorded refusals share (conventions §10, kind 2). ``classify`` reads
-    the ``reason`` of a 400, 401 or 403 and the ``message`` of a 400 alone, ``quota_spent``
-    the ``reason`` of a 403.
+    the ``reason`` of a 400, 401, 403 or 404 and the ``message`` of a 400, of a 404 and of a
+    403 of a reason that it does not word itself, ``quota_spent`` the ``reason`` of a 403.
     """
     body = {
         "error": {

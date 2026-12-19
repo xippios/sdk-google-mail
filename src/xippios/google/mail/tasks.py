@@ -113,8 +113,10 @@ MCP_CAPS: Mapping[str, ResultCap] = {
             "read the draft in a mail client"
         )
     ),
-    # An attachment is no list: over the default 64 KB its text or base64 is cut as a
-    # message's is (sdk-core ADR-0038), and no start resumes it.
+    # An attachment is no list: over the default 64 KB core returns the result's first 64 KB
+    # as a preview with this note (sdk-core ADR-0038). The task cuts nothing and takes no
+    # start, so no part of its text or base64 follows, where a message's text is read in
+    # parts (this package's ADR-0002, decision 3 (e)).
     "get_attachment": ResultCap(
         note=(
             "the preview is the first 64 KB of the result, so a long attachment's text or "
@@ -351,7 +353,9 @@ async def _read_labels(account: str) -> tuple[list[Label], datetime]:
     """The labels of ``account`` as ``list_labels`` shows them, and when they were read.
 
     One ``labels.list``, 1 quota unit, which the preview of ``modify_message`` sends too, so a
-    label id that the mailbox lacks is refused there before any write.
+    label id that the mailbox lacks is refused there before any write, and so do
+    ``list_messages`` and ``search_messages`` after an answer without messages
+    (``_check_label_ids``).
     """
     answer = await api.labels_list(client_for(account))
     return answer.payload.labels, answer.retrieved_at

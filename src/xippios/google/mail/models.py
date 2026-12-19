@@ -482,11 +482,13 @@ class ComposePreview(UpstreamModel):
     compose, the headers are those of the message the task built (``_compose``), as the
     standard library renders them, decoded: a header with characters outside ASCII goes out
     RFC 2047 encoded. For ``send_draft`` they are those of the draft's message as Gmail
-    stores it, read with ``drafts.get``, and the lines its text's, as ``get_draft`` decodes
-    it. ``From`` is not among them: Gmail sets it from the account, whose address the preview
-    of the three tasks that compose reads and shows in ``from_``. An HTML part is named, not
-    shown, and each attachment by its name, type and size, never its content. What the
-    confirmed call would lose or leave empty stands in ``warnings``, one sentence each
+    stores it, read with ``drafts.get``, and the lines those of its plain-text part, as
+    ``get_draft`` decodes it, none for a draft of HTML alone, whose ``text`` ``get_draft``
+    takes from its HTML part. ``From`` is not among them: Gmail sets it from the account,
+    whose address the preview of the three tasks that compose reads and shows in
+    ``from_``. An HTML part is named, not shown, and each attachment by its name, type and
+    size, never its content. What the confirmed call would lose or leave empty stands in
+    ``warnings``, one sentence each
     (https://github.com/xippios/sdk-google-mail/issues/119,
     https://github.com/xippios/sdk-google-mail/issues/131).
 
