@@ -25,6 +25,7 @@ import email
 import email.policy
 import importlib
 import json
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from email.message import EmailMessage
@@ -291,7 +292,7 @@ def test_get_draft_reads_it_whole_and_shows_its_message_as_the_decoded_view(
     assert draft.message.html is None, "no HTML: get_draft takes no include_html"
     assert route.call_count == 1
     assert httpx.URL(sent_urls(route)[-1]).params.get_list("format") == ["full"]
-    assert_meta(result, DRAFTS_GET, {"id": draft_id, "format": "full"})
+    assert_meta(result, DRAFTS_GET, {"id": draft_id, "format": "full", "start": 0})
     assert result.meta.notes == [], "the draft fits the cap whole"
 
 
@@ -339,37 +340,182 @@ def long_draft(text: str) -> dict[str, Any]:
     return draft
 
 
+RESUME = re.compile(r"; resume with start=(\d+)\.$")
+
+
+def holds(draft_id: str, text: str) -> str:
+    return f"Draft {draft_id}'s text holds {len(text)} characters"
+
+
+def read_in_parts(draft_id: str, start: int = 0, **arguments: Any) -> list[Result[DecodedDraft]]:
+    """Every part of a draft's text from Python, from ``start`` on, each next ``start`` the
+    one that its part's note names, until a part notes nothing."""
+    parts = []
+    while True:
+        part = tasks.get_draft(DEMO, draft_id, start=start, **arguments)
+        parts.append(part)
+        if not part.meta.notes:
+            return parts
+        (note,) = part.meta.notes
+        found = RESUME.search(note)
+        assert found, note
+        start = int(found.group(1))
+
+
+def test_a_recorded_draft_read_in_parts_joins_to_its_whole_text(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/157 (ADR-0002, decision 3 (e)):
+    ``get_draft/ok``'s text read 5 characters at a time, as ``get_message`` reads a message's;
+    each part that ends before the text does names the text's length and the ``start`` to
+    resume with, worded as ``get_message`` words it, the last names nothing, ``meta.total``
+    stays empty, and the parts join to the whole text, each one ``drafts.get``."""
+    replay_fixture("oauth2_token", "ok")
+    draft_id, route = stored(replay_fixture)
+    message = Message.model_validate(answer("get_draft", "ok")["message"])
+    whole = decode_message(message, endpoint=DRAFTS_GET).text or ""
+    parts = read_in_parts(draft_id, limit=5)
+    assert len(parts) == -(-len(whole) // 5) > 2
+    assert "".join(part.data.message.text or "" for part in parts) == whole
+    for number, part in enumerate(parts[:-1]):
+        start = 5 * number
+        assert part.meta.notes == [
+            f"{holds(draft_id, whole)}, of which this answer shows 5 from start={start}; "
+            f"resume with start={start + 5}."
+        ]
+        assert (part.meta.request["start"], part.meta.request["limit"]) == (start, 5)
+        assert part.meta.total is None
+        assert part.data.id == draft_id
+    assert route.call_count == len(parts), "each part is one request of the whole draft"
+
+
 @pytest.mark.anyio
-async def test_get_draft_cuts_a_text_past_the_cap_and_names_get_message(
+async def test_a_draft_past_the_cap_comes_in_parts_that_join_to_its_text(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
-    """https://github.com/xippios/sdk-google-mail/issues/38 (ADR-0002, decision 3 (e)): a
-    draft's text past the cap is cut to what the answer carries, the most characters that fit,
-    with a note that names its message's id, ``get_message`` and the ``start`` for the rest,
-    from Python and over MCP, where the answer stays within the cap and parses with no
-    preview. NOT RECORDED: ``long_draft``'s answer (conventions §10, kind 4)."""
+    """https://github.com/xippios/sdk-google-mail/issues/157 (ADR-0002, decision 3 (e)): a
+    draft's text past the cap read over MCP from ``start`` 0 by the notes. Each answer stays
+    within the cap as core counts it and parses whole, a part is the most that fits, so one
+    more character would pass the cap, its note names the text's length and the ``start`` to
+    resume with, and the parts join to the whole text, where 0.5.0's first steps cut it with a
+    note that sent the caller to ``get_message``. A Python caller reads the same parts. NOT
+    RECORDED: ``long_draft``'s answer (conventions §10, kind 4)."""
     replay_fixture("oauth2_token", "ok")
     text = "Zum Frühstück bringe ich Brot mit. " * 3_000
     draft = long_draft(text)
+    route = respx_mock.get(url__startswith=f"{BASE}/drafts/{draft['id']}").respond(200, json=draft)
+    parts, start = [], 0
+    while True:
+        arguments = {"account": DEMO, "id": draft["id"], "start": start}
+        raw = await mcp_call_text(read_server, "google_mail_get_draft", arguments)
+        assert len(raw.encode()) <= CAP, "within the cap, as core counts it"
+        payload = json.loads(raw)
+        assert not {"note", "preview"} & set(payload), "neither cut nor previewed by core"
+        parts.append(payload)
+        if not payload["meta"].get("notes"):
+            break
+        shown = len(payload["data"]["message"]["text"])
+        assert payload["meta"]["notes"] == [
+            f"{holds(draft['id'], text)}, of which this answer shows {shown} from "
+            f"start={start}, as many as fit under the result cap; resume with "
+            f"start={start + shown}."
+        ]
+        assert CAP - len(raw.encode()) < 2 + 3, "one more character would not fit"
+        start += shown
+    assert len(parts) > 1
+    assert "".join(payload["data"]["message"]["text"] for payload in parts) == text
+    assert route.call_count == len(parts), "each part is one request of the whole draft"
+    in_python = read_in_parts(draft["id"])
+    assert [part.data.message.text for part in in_python] == [
+        payload["data"]["message"]["text"] for payload in parts
+    ]
+    assert [part.meta.notes for part in in_python] == [
+        payload["meta"].get("notes", []) for payload in parts
+    ]
+
+
+@pytest.mark.parametrize(
+    ("start", "limit", "says"),
+    [
+        (-1, None, "start is -1; it counts the characters of the text from 0. Nothing was sent."),
+        (0, 0, "limit is 0; show at least 1 character, or omit it. Nothing was sent."),
+    ],
+    ids=["start", "limit"],
+)
+def test_get_draft_refuses_a_bad_part_before_any_request(
+    respx_mock: respx.MockRouter, start: int, limit: int | None, says: str
+) -> None:
+    """As ``get_message`` refuses them: a ``start`` below 0 and a ``limit`` below 1."""
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_draft(DEMO, "r-1234567890123456789", start=start, limit=limit)
+    assert info.value.message == says
+    assert not respx_mock.calls
+
+
+@pytest.mark.parametrize("past", [0, 1])
+def test_a_start_at_or_past_the_draft_s_text_end_is_refused_with_its_length(
+    replay_fixture: ReplayFixture, past: int
+) -> None:
+    """The task learns the text's length from its one request, so the refusal comes after it,
+    names the draft by its id and says what was sent, as ``get_message`` refuses a ``start``
+    past its text."""
+    replay_fixture("oauth2_token", "ok")
+    draft_id, route = stored(replay_fixture)
+    message = Message.model_validate(answer("get_draft", "ok")["message"])
+    length = len(decode_message(message, endpoint=DRAFTS_GET).text or "")
+    start = length + past
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_draft(DEMO, draft_id, start=start)
+    assert info.value.message == (
+        f"start is {start}; draft {draft_id}'s text holds {length} characters, counted from 0, "
+        f"so start is below {length}. The draft was read, one drafts.get request of 60 quota "
+        "units, and none of it is shown."
+    )
+    assert route.call_count == 1, "the one request, which found the length"
+
+
+def test_start_0_answers_a_draft_without_text_as_before(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``start`` 0 is never refused, so a draft with an empty text answers as before, and a
+    ``start`` past 0 is refused, the text holding nothing. NOT RECORDED: ``long_draft``'s
+    answer with an empty text (conventions §10, kind 4)."""
+    replay_fixture("oauth2_token", "ok")
+    draft = long_draft("")
     respx_mock.get(url__startswith=f"{BASE}/drafts/{draft['id']}").respond(200, json=draft)
     result = tasks.get_draft(DEMO, draft["id"])
-    shown = len(result.data.message.text or "")
-    assert 0 < shown < len(text)
-    assert result.data.message.text == text[:shown]
-    assert result.meta.notes == [
-        f"Message {draft['message']['id']}'s text holds {len(text)} characters, of which "
-        f"get_draft answers the first {shown}; get_message (over MCP, the tool "
-        f"google_mail_get_message) reads the rest from start={shown}."
-    ]
-    raw = await mcp_call_text(
-        read_server, "google_mail_get_draft", {"account": DEMO, "id": draft["id"]}
+    assert (result.data.message.text or "", result.meta.notes) == ("", [])
+    with pytest.raises(InvalidRequestError) as info:
+        tasks.get_draft(DEMO, draft["id"], start=1)
+    assert info.value.message.startswith(
+        f"start is 1; draft {draft['id']}'s text holds 0 characters, counted from 0, so start "
+        "is 0. The draft was read"
     )
-    assert len(raw.encode()) <= CAP, "within the cap, as core counts it"
-    assert CAP - len(raw.encode()) < 2 + 3, "one more character would not fit"
-    payload = json.loads(raw)
-    assert not {"note", "preview"} & set(payload), "neither cut nor previewed by core"
-    assert payload["data"]["message"]["text"] == text[:shown]
-    assert payload["meta"]["notes"] == result.meta.notes
+
+
+@pytest.mark.anyio
+async def test_get_draft_s_tool_takes_start_and_limit(replay_fixture: ReplayFixture) -> None:
+    """The tool's input schema takes ``start`` and ``limit``, ``start`` 0 by default, and a
+    call with both answers that part of ``get_draft/ok``'s text with its note and records
+    both in ``meta.request``."""
+    tools = {tool.name: tool for tool in await read_server.list_tools()}
+    schema = tools["google_mail_get_draft"].input_schema["properties"]
+    assert {"start", "limit"} <= set(schema)
+    assert schema["start"].get("default") == 0
+    replay_fixture("oauth2_token", "ok")
+    draft_id, _ = stored(replay_fixture)
+    message = Message.model_validate(answer("get_draft", "ok")["message"])
+    whole = decode_message(message, endpoint=DRAFTS_GET).text or ""
+    payload = await mcp_call(
+        read_server,
+        "google_mail_get_draft",
+        {"account": DEMO, "id": draft_id, "start": 3, "limit": 5},
+    )
+    assert payload["data"]["message"]["text"] == whole[3:8]
+    assert (payload["meta"]["request"]["start"], payload["meta"]["request"]["limit"]) == (3, 5)
+    assert payload["meta"]["notes"] == [
+        f"{holds(draft_id, whole)}, of which this answer shows 5 from start=3; resume with start=8."
+    ]
 
 
 # The previews read the draft ---------------------------------------------------------

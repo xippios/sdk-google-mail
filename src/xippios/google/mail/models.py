@@ -761,11 +761,10 @@ class DecodedMessage(UpstreamModel):
             them; every other header is left out.
         text: The first ``text/plain`` part's body, decoded; where there is none, the text
             of the first ``text/html`` part, its tags dropped and its entities decoded, a
-            block's end a line break; ``None`` when there is neither. A task answers it whole
-            where the answer fits the result cap, else a part: ``get_message`` the characters
-            that ``start`` and ``limit`` pick, the most that fit, and ``get_thread`` and
-            ``get_draft`` the first characters that their answer carries, each part with a note
-            (this package's ADR-0002, decision 3 (e)).
+            block's end a line break; ``None`` when there is neither. ``get_message`` and
+            ``get_draft`` answer it whole where the answer fits the result cap, else a part,
+            the characters that ``start`` and ``limit`` pick, the most that fit, with a note;
+            ``get_thread`` answers it whole (this package's ADR-0002, decision 3 (e)).
         text_from: The media type of the part ``text`` came from, ``text/plain`` or
             ``text/html``; ``None`` when there is neither.
         html: The first ``text/html`` part's body, decoded, when asked for
