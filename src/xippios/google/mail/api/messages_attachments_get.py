@@ -9,7 +9,7 @@ fixes, ``messageId`` the message's id and ``id`` the attachment's, a part's
 ``data``, base64url. 20 quota units (``docs/upstream/pages/quota.md``).
 
 ``tasks.get_attachment`` serves it, and a decoded message lists its attachments' metadata
-only (this package's ADR-0001, decision 3, as amended).
+only (this package's ADR-0002, decision 3 (a)).
 """
 
 from urllib.parse import quote

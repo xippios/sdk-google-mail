@@ -1811,8 +1811,8 @@ def test_the_decoder_walks_the_tree_by_role() -> None:
 
 
 def test_the_view_keeps_where_a_reply_goes_and_the_list_a_message_came_from() -> None:
-    """Reply-To, Sender, List-Id and List-Unsubscribe beside the nine headers (ADR-0001,
-    decision 3, as amended by https://github.com/xippios/sdk-google-mail/issues/25); every
+    """Reply-To, Sender, List-Id and List-Unsubscribe beside the nine headers (ADR-0002,
+    decision 3 (a), which carries https://github.com/xippios/sdk-google-mail/issues/25); every
     other header still goes. The message is an input of the test, not an answer from Gmail."""
     headers = [
         {"name": "From", "value": "Alice <alice@example.com>"},

@@ -33,7 +33,7 @@ descend into it, so a forwarded message attached as ``message/rfc822`` gives no 
 
 ``decode_attachment`` reads one attachment's content, the answer of
 ``messages.attachments.get``, which carries no media type, so the form follows the content
-(this package's ADR-0001, decision 3, as amended on the maintainer's decision of
+(this package's ADR-0002, decision 3 (a), which carries the maintainer's decision of
 2026-12-04): content that starts with ``%PDF-``, a PDF's header, is read with pypdf for its
 pages' text, as sdk-core's conventions §2 have a source read a PDF; else UTF-8 without a
 NUL byte is text, the rule by which git tells text from a binary file; and the rest, a PDF
@@ -101,8 +101,8 @@ HEADERS = (
     "List-Unsubscribe",
 )
 """The headers a decoded view keeps, compared without regard to case: the nine of sdk-core
-ADR-0025 and, by ADR-0001, decision 3, as amended, where a reply goes (Reply-To), who sent
-for From (Sender) and the list a message came from and how to leave it (List-Id,
+ADR-0025 and, by this package's ADR-0002, decision 3 (a), where a reply goes (Reply-To), who
+sent for From (Sender) and the list a message came from and how to leave it (List-Id,
 List-Unsubscribe)."""
 _KEPT = frozenset(name.lower() for name in HEADERS)
 

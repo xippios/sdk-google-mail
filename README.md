@@ -110,7 +110,11 @@ attached = tasks.get_attachment("work", message.id, message.attachments[0].attac
 attached.form, attached.text, attached.content  # "pdf": its text; content: the bytes whole
 ```
 
-`q` is Gmail's own search syntax, sent as given. `get_message` returns a decoded view of
+`q` is Gmail's own search syntax, sent as given. A search's row names the sender `from_`, as a
+write's preview below does, in Python and in every answer: sdk-core's conventions §3 spell a
+field's name as the language allows, `from` being a keyword of Python, and serialise no other
+name, so an agent reads the name that a Python caller reads, as sdk-eurostat answers
+JSON-stat's `class` as `class_`. `get_message` returns a decoded view of
 the message: its From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To, References,
 Reply-To, Sender, List-Id and List-Unsubscribe headers, the first plain-text part decoded, the first HTML part with `include_html=True`,
 and its attachments' names, types and sizes, never their content. A mail without a plain-text
@@ -126,8 +130,9 @@ which `start` and `limit` pick, counted in characters from 0 and cutting the HTM
 window: a part that ends before the text does names in `meta.notes` the text's length, and the
 HTML's where it is asked for, and the `start` to resume with, and says where the cap made it
 shorter than `limit`. A `limit` below 1 and a `start` below 0 are refused before any request,
-and a `start` at or past the end after it, naming the lengths. `get_thread` and `get_draft`
-cut a text to what their answer carries, with a note that names the message's id, `get_message`
+and a `start` at or past the end after it, naming the lengths, and `start` 0 never, so a
+message without a text answers. `get_thread` and `get_draft` cut a text to what their answer
+carries, with a note that names the message's id, `get_message`
 and the `start` for the rest (ADR-0002, decision 3 (e)). `get_attachment` reads one attachment by
 its `attachment_id`: a text file as text, a PDF as the text that pypdf extracts from its pages,
 and anything else as Gmail's base64, in `form`, `text` and `data`, and from Python the bytes
@@ -292,7 +297,8 @@ trash took, `INBOX` among them (`docs/upstream/OBSERVED.md`), which
 
 An id that names nothing in the account is refused with Gmail's reason and message and what to
 check: the id may belong to another account, a draft's id is not the id of its message, a label
-is named by its id, and a draft's deletion sent twice meets the same refusal.
+is named by its id, and a draft's deletion sent twice meets the same refusal. A 403 of a
+reason that the package does not word itself carries Gmail's reason and message whole too.
 `google_mail_list_messages` and `google_mail_list_drafts` take a `max_results` from 1 to 500,
 Gmail's bound, and refuse another before any request. `label_ids` takes ids as
 `google_mail_list_labels` lists them, a system label's in capitals (`INBOX`). Gmail refuses
@@ -318,19 +324,19 @@ Google's quota page for the Gmail API, as the snapshot of the documentation hold
 The package's two MCP servers give an agent a mailbox through the Gmail REST API, so the rule
 bears on an operator who runs them. The page that the quota page names for the policy's
 details, [Usage tiers and quotas for Google Workspace APIs and MCP
-servers](https://developers.google.com/workspace/guides/quota-usage-tiers), adds that from
-that day an external agent that calls the REST API directly is held to the quotas of the
-Standard Tier, whichever tier its project chose. It grants the internal-use exception only to
-a project used by the users of one Google Workspace organization that share no API or MCP
-access directly with third-party services, and it sets a second condition: "Enrolling
-requires Google Workspace super administrator privileges and a Cloud project that doesn't
-contain an OAuth client configured for an external audience."
+servers](https://developers.google.com/workspace/guides/quota-usage-tiers), which the snapshot
+does not keep, says: "Starting February 1, 2027, external AI agents or similar access tools
+that call Google Workspace REST APIs directly instead of MCP are limited to Standard Tier
+quotas, regardless of the tier selected." Its exception for internal use
+"applies only to projects used by users within the same Google Workspace organization" and
+asks for "a Cloud project that uses an internal OAuth audience, service accounts, or both,
+with no external OAuth consent screen or external OAuth clients".
 
-Neither page says whether a server that an operator runs on its own OAuth client, for its own
-mailboxes, is an external agent or an internal use; by that sentence, a project whose OAuth
-client is configured for an external audience cannot enroll in the exception either way. An
-operator reads both pages for its own case: the package's servers call the REST API, and
-nothing in the package changes on that day.
+The words quoted here do not say whether a server that an operator runs on its own OAuth
+client, for its own mailboxes, is an external agent or an internal use; by the exception's
+condition, a project with an external OAuth consent screen or an external OAuth client cannot
+hold the exception either way. An operator reads both pages for its own case: the package's
+servers call the REST API, and nothing in the package changes on that day.
 
 ## Status
 
@@ -346,12 +352,12 @@ exactly tasks.__all__ and tasks_write.__all__. -->
 | `GET gmail/v1/users/{userId}/profile` (`users.getProfile`) | `get_profile(account)` | `google_mail_get_profile` | available; `userId` `me`, the account's own |
 | `GET gmail/v1/users/{userId}/labels` (`users.labels.list`) | `list_labels(account)` | `google_mail_list_labels` | available; the label ids `label_ids` takes |
 | `GET gmail/v1/users/{userId}/labels/{id}` (`users.labels.get`) | `get_label(account, id)` | `google_mail_get_label` | available; one label with its message and thread counts and its colour |
-| `GET gmail/v1/users/{userId}/messages` (`users.messages.list`) | `list_messages(account, *, q=None, label_ids=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_messages` | available; ids only, one page; `q` in Gmail's search syntax, verbatim; `result_size_estimate` upstream's estimate, `meta.total` `None` |
-| `users.messages.list`, then `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=metadata`) per id | `search_messages(account, q, *, label_ids=None, max_results=20, page_token=None, include_spam_trash=False)` | `google_mail_search_messages` | available; one page: From, To, Cc, Subject, Date, labels, time, size and snippet per message, and `next_page_token`; `max_results` from 1 to 23 (5 quota units for the list, 20 a message) |
+| `GET gmail/v1/users/{userId}/messages` (`users.messages.list`) | `list_messages(account, *, q=None, label_ids=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_messages` | available; ids only, one page; `q` in Gmail's search syntax, verbatim; `result_size_estimate` upstream's estimate, `meta.total` `None`; `max_results` from 1 to 500; after a page without messages a label id that no label has refused (`users.labels.list`, 1 quota unit) |
+| `users.messages.list`, then `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=metadata`) per id | `search_messages(account, q, *, label_ids=None, max_results=20, page_token=None, include_spam_trash=False)` | `google_mail_search_messages` | available; one page: From, To, Cc, Subject, Date, labels, time, size and snippet per message, and `next_page_token`; `max_results` from 1 to 23 (5 quota units for the list, 20 a message); after a search without messages a label id that no label has refused (`users.labels.list`, 1 quota unit) |
 | `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=full`) | `get_message(account, id, *, include_html=False, start=0, limit=None)` | `google_mail_get_message` | available; the decoded view: thirteen headers, the plain text, else the text of the HTML, with `text_from`, the HTML on request, the attachments' metadata (no content); a text past the result cap in parts by `start` and `limit` |
 | `GET gmail/v1/users/{userId}/messages/{messageId}/attachments/{id}` (`users.messages.attachments.get`) | `get_attachment(account, message_id, id)` | `google_mail_get_attachment` | available; one attachment's content: a text file's text, a PDF's text by pypdf, else Gmail's base64; the bytes whole in Python (`content`) |
 | `GET gmail/v1/users/{userId}/threads/{id}` (`users.threads.get`, `format=full`) | `get_thread(account, id, *, start=0, limit=None)` | `google_mail_get_thread` | available; each message's decoded view, text only; `start` and `limit` read a long thread in parts, a part short of its end noted with the thread's length, a `start` past its end refused; a text that its row cannot carry cut, with a note naming `get_message` |
-| `GET gmail/v1/users/{userId}/drafts` (`users.drafts.list`) | `list_drafts(account, *, q=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_drafts` | available; ids only, one page, and `next_page_token`; `q` in Gmail's search syntax, verbatim |
+| `GET gmail/v1/users/{userId}/drafts` (`users.drafts.list`) | `list_drafts(account, *, q=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_drafts` | available; ids only, one page, and `next_page_token`; `q` in Gmail's search syntax, verbatim; `max_results` from 1 to 500 |
 | `GET gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.get`, `format=full`) | `get_draft(account, id)` | `google_mail_get_draft` | available; the draft's id and its message's decoded view, text only; a text past the result cap cut, with a note naming `get_message` |
 | `POST gmail/v1/users/{userId}/drafts` (`users.drafts.create`) | `create_draft(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_create_draft` (write server) | available; a preview unless `confirm=True`, which reads the account's address (`users.getProfile`); an HTML part and attachments on request, 500 recipients at most; a reply reads the original's headers (`users.messages.get`, `format=metadata`) |
 | `PUT gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.update`) | `update_draft(account, id, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_update_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and the account's address (`users.getProfile`) and refuses an unknown id, its `warnings` naming each file and HTML part of the draft that the call drops, the count of its Cc and Bcc recipients that it drops, and a kept conversation under another subject; an HTML part and attachments on request; a reply reads the original's headers, and without one the draft keeps its conversation and, for an empty `subject`, its subject, which the confirmed call reads first (`users.drafts.get`, `format=metadata`) |

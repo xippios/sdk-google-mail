@@ -129,9 +129,10 @@ apply:
   toward billing.
 
   By default, each tool call counts as 1 billing unit and 1 request toward
-  the Standard Tier daily limit. However, `list_drafts` and `search_threads`
-  each count as 10 billing units and 10 daily requests per call because they
-  make multiple API calls.
+  the Standard Tier daily limit. Some composite tools count as multiple
+  billing units and daily requests per call because they make multiple API
+  calls. For per-tool daily request costs, see [Gmail MCP
+  toolset quotas](https://developers.google.com/workspace/gmail/api/guides/quotas#gmail-mcp-toolsets).
 
 Non-billed responses, such as `304 Not Modified` and `4xx` or `5xx` error
 responses, still count toward 1-minute rate-limit quotas. Failed MCP
@@ -196,7 +197,7 @@ billing tier bucket:
 | --- | --- | --- |
 | `drafts.create` | 10 | Medium |
 | `drafts.delete` | 10 | Medium |
-| `drafts.get` | 20 (60 when `format` is `full`, `raw`, or `html`) | Light |
+| `drafts.get` | 20, or 60 when `format` is `full`, `raw`, or `html` | Light |
 | `drafts.list` | 5 | Light |
 | `drafts.send` | 100 | Medium |
 | `drafts.update` | 15 | Medium |
@@ -211,7 +212,7 @@ billing tier bucket:
 | `messages.batchDelete` | 50 | Premium |
 | `messages.batchModify` | 50 | Premium |
 | `messages.delete` | 10 | Medium |
-| `messages.get` | 20 (60 when `format` is `full`, `raw`, or `html`) | Medium |
+| `messages.get` | 20, or 60 when `format` is `full`, `raw`, or `html` | Medium |
 | `messages.import` | 25 | Medium |
 | `messages.insert` | 25 | Medium |
 | `messages.list` | 5 | Light |
@@ -247,7 +248,7 @@ billing tier bucket:
 | `settings.updateVacation` | 5 | Medium |
 | `stop` | 50 | Light |
 | `threads.delete` | 20 | Premium |
-| `threads.get` | 40 (120 when `format` is `full`) | Premium |
+| `threads.get` | 40, or 120 when `format` is `full` | Premium |
 | `threads.list` | 10 | Light |
 | `threads.modify` | 10 | Premium |
 | `threads.trash` | 20 | Premium |
@@ -281,9 +282,9 @@ The Gmail MCP server enforces three types of quotas:
   your Cloud project can make in one day on the Standard Tier,
   resetting at midnight Pacific Time (PT). Requesting a higher limit requires
   turning on the internal-use exception for eligible internal projects or
-  enrolling in the [Scaled Tier](https://developers.google.com/workspace/gmail/api/guides/quotas#usage-tiers). `list_drafts` and
-  `search_threads` each count as 10 requests per call toward this daily
-  limit, and all other listed tools count as 1 request per call.
+  enrolling in the [Scaled Tier](https://developers.google.com/workspace/gmail/api/guides/quotas#usage-tiers). Some composite tools count as
+  multiple requests per call toward this daily limit. For per-tool costs, see
+  [Gmail MCP toolset quotas](https://developers.google.com/workspace/gmail/api/guides/quotas#gmail-mcp-toolsets).
 
 The following table details these quotas:
 
@@ -291,17 +292,17 @@ The following table details these quotas:
 | --- | --- |
 | Per minute per project | 1,200,000 query cost units |
 | Per minute per user per project | 15,000 query cost units |
-| Per day per project (Standard Tier) | 5,000 requests |
+| Per day per project on the Standard Tier | 5,000 requests |
 
 ### Gmail MCP toolset quotas
 
 The following table details the query cost, daily request cost in billing
 units, and [billing tier
 bucket](https://developers.google.com/workspace/guides/quota-pricing#billing-buckets) for each generally
-available `gmailmcp.googleapis.com` tool on `/mcp/v1`. `list_drafts` and
-`search_threads` each count as 10 requests and 10 billing units per call toward
-the Standard Tier daily limit and Scaled Tier billing. All other listed tools
-count as 1 request and 1 billing unit per call.
+available `gmailmcp.googleapis.com` tool on `/mcp/v1` and `/mcp/v1self`.
+Composite tools that make multiple underlying API calls count as multiple
+requests toward the Standard Tier daily limit and multiple billing units toward
+Scaled Tier billing, as listed in the table.
 
 Calls to the [`/mcp/v1self`](https://developers.google.com/workspace/guides/mcp-elicitation#endpoints)
 fallback endpoint share the same per-tool query costs, daily request costs,
@@ -335,6 +336,31 @@ subset of these tools and omits tools that always require interactive approval.
 <tr><td><p><code>reply</code></p></td><td><p>160</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
 <tr><td><p><code>search_threads</code></p></td><td><p>700</p></td><td><p>10</p></td><td><p>Premium</p></td></tr>
 <tr><td><p><code>send_message</code></p></td><td><p>100</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>trash_message</code></p></td><td><p>20</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>trash_thread</code></p></td><td><p>20</p></td><td><p>1</p></td><td><p>Premium</p></td></tr>
+<tr><td><p><code>unlabel_message</code></p></td><td><p>5</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>unlabel_thread</code></p></td><td><p>10</p></td><td><p>1</p></td><td><p>Premium</p></td></tr>
+<tr><td><p><code>unmark_message_spam</code></p></td><td><p>5</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>unmark_thread_spam</code></p></td><td><p>10</p></td><td><p>1</p></td><td><p>Premium</p></td></tr>
+<tr><td><p><code>untrash_message</code></p></td><td><p>5</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>untrash_thread</code></p></td><td><p>10</p></td><td><p>1</p></td><td><p>Premium</p></td></tr>
+<tr><td><p><code>update_draft</code></p></td><td><p>15</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>update_label</code></p></td><td><p>5</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>update_message_labels</code></p></td><td><p>5</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td rowspan="25"><p>/mcp/v1self</p></td><td><p><code>create_draft</code></p></td><td><p>10</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>create_filter</code></p></td><td><p>5</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>create_label</code></p></td><td><p>5</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>get_draft</code></p></td><td><p>45</p></td><td><p>1</p></td><td><p>Light</p></td></tr>
+<tr><td><p><code>get_message</code></p></td><td><p>60</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>get_thread</code></p></td><td><p>110</p></td><td><p>1</p></td><td><p>Premium</p></td></tr>
+<tr><td><p><code>label_message</code></p></td><td><p>5</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>label_thread</code></p></td><td><p>10</p></td><td><p>1</p></td><td><p>Premium</p></td></tr>
+<tr><td><p><code>list_drafts</code></p></td><td><p>600</p></td><td><p>10</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>list_filters</code></p></td><td><p>1</p></td><td><p>1</p></td><td><p>Light</p></td></tr>
+<tr><td><p><code>list_labels</code></p></td><td><p>1</p></td><td><p>1</p></td><td><p>Light</p></td></tr>
+<tr><td><p><code>mark_message_spam</code></p></td><td><p>5</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
+<tr><td><p><code>mark_thread_spam</code></p></td><td><p>10</p></td><td><p>1</p></td><td><p>Premium</p></td></tr>
+<tr><td><p><code>search_threads</code></p></td><td><p>700</p></td><td><p>10</p></td><td><p>Premium</p></td></tr>
 <tr><td><p><code>trash_message</code></p></td><td><p>20</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
 <tr><td><p><code>trash_thread</code></p></td><td><p>20</p></td><td><p>1</p></td><td><p>Premium</p></td></tr>
 <tr><td><p><code>unlabel_message</code></p></td><td><p>5</p></td><td><p>1</p></td><td><p>Medium</p></td></tr>
@@ -438,4 +464,4 @@ Google Workspace MCP servers](https://developers.google.com/workspace/guides/con
 
 Except as otherwise noted, the content of this page is licensed under the [Creative Commons Attribution 4.0 License](https://creativecommons.org/licenses/by/4.0/), and code samples are licensed under the [Apache 2.0 License](https://www.apache.org/licenses/LICENSE-2.0). For details, see the [Google Developers Site Policies](https://developers.google.com/site-policies). Java is a registered trademark of Oracle and/or its affiliates.
 
-Last updated 2026-12-01 UTC.
+Last updated 2026-12-12 UTC.

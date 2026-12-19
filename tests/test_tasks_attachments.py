@@ -2,7 +2,7 @@
 
 ``get_attachment`` reads one attachment's content, as text where it is text, as a PDF's text by
 pypdf and as Gmail's base64 for the rest, with the bytes whole for a Python caller (this
-package's ADR-0001, decision 3, as amended on the maintainer's decision of 2026-12-04). The
+package's ADR-0002, decision 3 (a), which carries the maintainer's decision of 2026-12-04). The
 composing tasks take ``html`` and ``attachments``, their previews name each file with its type
 and size, and ``send_draft``'s preview names a stored draft's files and says whether it has a
 plain text (https://github.com/xippios/sdk-google-mail/issues/103). A recipient on a domain

@@ -505,7 +505,8 @@ class ComposePreview(UpstreamModel):
             or ``send_message`` composes, whose sender it shows.
         from_: The address the message goes out from, which Gmail sets as From: the
             account's own, read as ``get_profile`` reads it, for the three tasks that compose;
-            ``None`` for ``send_draft``, which shows the draft as Gmail stores it.
+            ``None`` for ``send_draft``, which shows the draft as Gmail stores it. An answer
+            names it ``from_``, as Python does, for the reason ``SearchRow.from_`` gives.
         thread_id: The ``threadId`` the confirmed call sends, the original's for a
             reply; for ``update_draft`` without an original the draft's own where the draft
             answers a message, which the update keeps; for ``send_draft`` the draft's
@@ -680,8 +681,8 @@ Gmail's base64url as it came in ``data``."""
 class AttachmentContent(UpstreamModel):
     r"""One attachment's content, as ``get_attachment`` reads it.
 
-    The form is the maintainer's decision of 2026-12-04 (this package's ADR-0001, decision
-    3, as amended). ``messages.attachments.get`` answers a ``MessagePartBody`` with the
+    The form is the maintainer's decision of 2026-12-04, which this package's ADR-0002,
+    decision 3 (a), carries. ``messages.attachments.get`` answers a ``MessagePartBody`` with the
     content in ``data``, base64url, and no media type, so the form follows the content: text
     where it is text, the text of a PDF by pypdf, and Gmail's base64 for the rest
     (``AttachmentForm``). ``content`` holds the bytes whole for a Python caller and is never
@@ -711,7 +712,7 @@ class Attachment(UpstreamModel):
 
     A part of the MIME tree that carries a ``filename`` or whose body is held as an
     attachment (``body.attachmentId``). ``get_attachment`` reads its content by
-    ``attachment_id`` (this package's ADR-0001, decision 3).
+    ``attachment_id`` (this package's ADR-0002, decision 3 (a)).
 
     Attributes:
         part_id: The part's ``partId``.
@@ -789,7 +790,7 @@ class DecodedDraft(UpstreamModel):
 
     ``id`` is the draft's own, which ``update_draft``, ``send_draft`` and ``delete_draft``
     take; ``message`` the view that ``get_message`` gives of a message, its HTML left out
-    (this package's ADR-0001, decision 3), built by ``_decode.decode_message`` from the
+    (this package's ADR-0002, decision 3 (a)), built by ``_decode.decode_message`` from the
     draft's ``message`` as ``drafts.get`` answers it with ``format=full``.
 
     Attributes:
@@ -810,7 +811,8 @@ class SearchRow(UpstreamModel):
     snippet's HTML entities decoded (this package's ADR-0002, decision 3 (d));
     ``from_``, ``to``, ``cc``, ``subject`` and ``date`` are the values of its first
     ``From``, ``To``, ``Cc``, ``Subject`` and ``Date`` header, as upstream gives them
-    (``from_`` with Python's trailing underscore, since ``from`` is a keyword).
+    (``from_`` with Python's trailing underscore, since ``from`` is a keyword, in every
+    answer too, as ``from_`` below says).
 
     Attributes:
         id: The message's ``id``.
@@ -819,7 +821,12 @@ class SearchRow(UpstreamModel):
         internal_date: Its ``internalDate``, an aware UTC ``datetime``, e.g.
             ``2026-10-29T09:54:34Z`` over MCP and HTTP.
         size_estimate: Its ``sizeEstimate``, in bytes.
-        from_: Its ``From`` header's value, e.g. ``Alice <alice@example.com>``.
+        from_: Its ``From`` header's value, e.g. ``Alice <alice@example.com>``. An answer
+            names it ``from_``, as Python does: sdk-core's conventions §3 spell a field's
+            name as the language allows, ``from`` being a keyword of Python, and serialise
+            no other name, so an agent reads the name that a Python caller reads, as
+            sdk-eurostat's ``class_`` keeps JSON-stat's ``class``
+            (https://github.com/xippios/sdk-google-mail/issues/120).
         to: Its ``To`` header's value; ``None`` where it has none.
         cc: Its ``Cc`` header's value; ``None`` where it has none.
         subject: Its ``Subject`` header's value.

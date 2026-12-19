@@ -430,6 +430,8 @@ def classify(
       ``WWW-Authenticate: Bearer error="insufficient_scope", scope="..."`` header listing
       the scopes the method accepts; the set to re-run with is the narrowest of
       ``SCOPE_SETS`` among them (``gmail.modify``, ``write``, for a write).
+    - HTTP 403 of any other reason: ``AuthError`` with Gmail's ``reason`` and ``message``
+      whole, ``<method> <path> answered HTTP 403 <reason>: <message>``.
     - HTTP 401 ``authError``, "Invalid Credentials": ``AuthError`` naming the account
       and the consent to re-run if the grant was revoked, with ``--scopes`` and the set
       the account's last refresh granted when that is one of ``SCOPE_SETS``. For a read it
@@ -437,9 +439,6 @@ def classify(
       sent the read again. A write is sent once (sdk-core ADR-0011), so its 401 is the first:
       Gmail refused the token before it acted, the call can be sent again, and the next call
       refreshes first. The message says which, by the method.
-
-    - HTTP 403 of any other reason: ``AuthError`` with Gmail's ``reason`` and ``message``
-      whole, ``<method> <path> answered HTTP 403 <reason>: <message>``.
     - HTTP 404: ``NotFoundError`` with Gmail's ``reason`` and ``message`` whole, and, where
       the path names a message, a thread, a draft, an attachment or a label by its id, a
       sentence that no such record stands in the account and what to check: the id may

@@ -14,17 +14,22 @@ instead, named after the service, and this file says so (conventions §2).
 ```
 src/xippios/google/mail/
   _auth.py         RefreshTokenAuth, the renewing bearer, a subclass of core's
-                   RenewingBearerAuth, and SCOPE_SETS
+                   RenewingBearerAuth, SCOPE_SETS, and the words of a refused refresh:
+                   invalid_grant with each scope set (SCOPE_SETS_NAMED), deleted_client with
+                   the restore of a client within 30 days (RESTORE_CLIENT), another code named
   _consent.py      xippios-google-mail-auth, the loopback PKCE consent that prints a
                    refresh token once
   _compose.py      the RFC 2822 text a write task sends (EmailMessage, 7-bit, CRLF; no
                    From; an HTML alternative and attached files on request), its base64url
-                   raw, the checks of the addresses (a domain outside ASCII in its IDNA form),
-                   their bound of 500, the subject and the files, a reply's headers from the
-                   original (Reply)
-  _decode.py       decode_message, the decoded view of a message's MIME tree, and
-                   decode_attachment, an attachment's content as text, a PDF's text by pypdf
-                   or Gmail's base64
+                   raw, the checks of the addresses (a domain outside ASCII in its IDNA form,
+                   a refused one named by its place in its list), their bound of 500, the
+                   subject and the files, a reply's headers from the original (Reply), and
+                   what an update that names no original keeps of its draft (Kept)
+  _decode.py       decode_message, the decoded view of a message's MIME tree, with the text
+                   of a mail of HTML alone (html_text), a charset declared Latin-1 or
+                   Windows-1252 over UTF-8 read as UTF-8 (READ_AS_UTF8) and a snippet's
+                   entities decoded (decode_snippet), and decode_attachment, an attachment's
+                   content as text, a PDF's text by pypdf or Gmail's base64
 src/xippios/google/mail/api/
   <operation>.py   one module per operation, named by its method id minus the shared
                    gmail.users. (conventions §2): the reads get_profile, labels_list,
@@ -35,10 +40,11 @@ src/xippios/google/mail/api/
                    messages_untrash
 scripts/
   record_fixture.py  records one exchange of the demo account, sent once by core's send_once,
-                     or every exchange of a task run for demo, a read's 400 or 404 among them
-                     and a write task under the write safety rule, naming the id of a write it
-                     sent; core's Scrub takes the credentials in their every form, then its own
-                     step the addresses, names, ids, links and tokens, inside core's frame
+                     or every exchange of a task run for demo, a read's 400, 403 or 404 among
+                     them and a write task under the write safety rule, naming the id of a
+                     write it sent; core's Scrub takes the credentials in their every form,
+                     then its own step the addresses, names, ids, links and tokens, inside
+                     core's frame
 tests/
   fixtures/        recorded responses, never hand-written: <wrapper>/<case>.json, or
                    <task>/<case>.json for an exchange recorded through a task (conventions
@@ -47,35 +53,52 @@ tests/
                    answers their times, profile, which replays the sender's read of a
                    composing preview, and no_writes, a session-wide audit hook
                    (sys.addaudithook) that watches every file write of the tests that take it
-  test_auth.py     RefreshTokenAuth: the refresh, a read's 401 sent again, the refusals, no disk
+  test_auth.py     RefreshTokenAuth: the refresh, a read's 401 sent again, the refusals and
+                   their words, a deleted client's and another code's among them, no disk
   test_consent.py  the consent tool, offline
   test_account_lock.py  the package's wiring of core's --account lock on both servers
   test_contract.py the package contract's own part: ENV_VARS, what each tasks module declares
                    for its server, the read server's hold to loopback among it, what a caller is
-                   told, the README's Scope against the discovery document, and no reference
-                   scaffold
+                   told, the README's Scope against the discovery document and its quote of the
+                   quota page against the snapshot, and no reference scaffold
   test_tasks_messages.py  the read tasks on labels, messages and threads: replays, Gmail's
-                   refusals of an unknown id and a bad page token, MCP calls, the search's
+                   refusals of an unknown id with what to check and of a bad page token, a
+                   label id that no label has refused after an empty answer and the labels
+                   Gmail refuses itself, the page size's bound, MCP calls, the search's
                    bound, its pages, the cap of a long page and its default page against the
-                   discovery document, the thread's slice, its end and its cut note, and the
-                   decoder's rules on messages built in memory
+                   discovery document, get_label named for a label's true count, a mail read
+                   in parts by start and limit and joined to its text and HTML, the refusals
+                   of a part, the thread's slice, its end, the note on a part short of it, its
+                   cut note and the texts cut to what a row carries, a message whose headers
+                   alone pass the cap, and the decoder's rules on messages built in memory: a
+                   charset declared Latin-1 or Windows-1252 over UTF-8, a mail of HTML alone
+                   and a snippet's entities
   test_tasks_drafts.py  the draft tasks: what each sends, the previews that read the draft
-                   first and refuse an unknown id, then the sender, the replays and MCP calls
+                   first and refuse an unknown id, then the sender, the replays and MCP calls,
+                   get_draft's text cut past the cap with its note, a deletion sent twice, the
+                   page size's bound, an update that names no original and keeps the draft's
+                   conversation and subject, its confirmed read of the draft's headers, the
+                   kept reply draft read back, and each warning of an update's preview
   test_tasks_labels.py  the label tasks: get_label's counts and colour, the previews of a
                    change and a deletion that read the label first and refuse an unknown id,
                    the fields checked before any request, what each write sends and the MCP
                    calls
   test_tasks_attachments.py  attachments in and out: get_attachment's three forms, its
-                   replays and MCP call, the composed message's parts, the files' checks and
+                   replays and MCP call, Gmail's 400 on an attachment id of no attachment with
+                   what to check, the composed message's parts, the files' checks and
                    previews, send_draft's preview of a stored draft's files, the IDNA form of
                    a domain and the bound of 500 recipients
   test_tasks_write.py  the write tasks: previews that send their reads alone, the sender's
                    and a message's as a search shows it, and refuse an unknown message or a
                    label id that the mailbox lacks, the refusals before any request, those of
-                   an id for the read tasks too, the composer, replays and MCP calls of the
-                   confirmed tools, a restore among them, the write server (core's
-                   assert_write_tools) and the live tests' safety helper
-  test_record_fixture.py  the recorder's step, its check and its write safety rule, offline
+                   an id for the read tasks too, a refused address named by its place and what
+                   a line-break refusal says, the warning of an empty subject, list_drafts
+                   named for the check after a draft call that failed, the composer,
+                   replays and MCP calls of the confirmed tools, a restore among them, the
+                   write server (core's assert_write_tools) and the live tests' safety helper
+  test_record_fixture.py  the recorder's step, its check, the refused reads it records, a
+                   spent quota's 403 not among them, and its write safety rule, an update's
+                   empty subject that keeps the draft's marked one among it, offline
   test_refresh_upstream.py  the capture script's declaration and its hook, offline
   test_observed.py  docs/upstream/OBSERVED.md: each note's operation, recording and date, no
                    recorded answer with a quota header, no dated note outside the file and no
@@ -85,7 +108,12 @@ docs/
                    the decoded view and both servers on loopback, superseded by ADR-0002
   adr/0002-scope-sets-consent-decoded-view-and-loopback.md  ADR-0001's four decisions in its
                    place, the decoded view's with a part's charset, the text of a mail of HTML
-                   alone with text_from and the snippet's entities decoded
+                   alone with text_from and the snippet's entities decoded, and its first
+                   amendment, point (e): a text past the result cap read in parts by
+                   get_message and cut by get_thread and get_draft, each with a note
+  upstream/OBSERVED.md  what Gmail and Google's token endpoint do that no page of the
+                   documentation states, each note with its probe: the one file under
+                   docs/upstream/ written by hand, which test_observed.py holds
 ```
 
 `tests/test_tasks.py`, the family's, holds beside the replays `classify` on the recorded and the

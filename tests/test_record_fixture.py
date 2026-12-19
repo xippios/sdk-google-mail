@@ -811,7 +811,7 @@ LEAVE = "https://lists.example.org/leave?u=8f3a2b&list=lunch"
 def test_a_list_s_headers_are_kept_and_its_links_to_leave_redacted(recorder: ModuleType) -> None:
     """Sender and Reply-To lose their names and addresses, List-Id stays as given, and each
     link of List-Unsubscribe reads ``<REDACTED>``, in the header and wherever the message
-    repeats it, an HTML body's ``&amp;`` among them (ADR-0001, decision 3, as amended)."""
+    repeats it, an HTML body's ``&amp;`` among them (ADR-0002, decision 3 (a))."""
     message = made_up_message()
     message["payload"]["headers"] += [
         {"name": "Sender", "value": "Lunch list <lunch-bounces@lists.example.org>"},
