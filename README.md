@@ -131,9 +131,11 @@ window: a part that ends before the text does names in `meta.notes` the text's l
 HTML's where it is asked for, and the `start` to resume with, and says where the cap made it
 shorter than `limit`. A `limit` below 1 and a `start` below 0 are refused before any request,
 and a `start` at or past the end after it, naming the lengths, and `start` 0 never, so a
-message without a text answers. `get_thread` and `get_draft` cut a text to what their answer
-carries, with a note that names the message's id, `get_message`
-and the `start` for the rest (ADR-0002, decision 3 (e)). `get_attachment` reads one attachment by
+message without a text answers. `get_draft` takes `start` and `limit` too and answers a draft's
+text in the same parts, its note naming the draft's id. `get_thread` cuts no text: a Python
+caller gets every text whole, and where a message's row alone passes the cap, a note names the
+message by its id and its place, `get_message` for its text and the `start` that goes on with
+the thread after it (ADR-0002, decision 3 (e)). `get_attachment` reads one attachment by
 its `attachment_id`: a text file as text, a PDF as the text that pypdf extracts from its pages,
 and anything else as Gmail's base64, in `form`, `text` and `data`, and from Python the bytes
 whole in `content`, which no JSON answer carries.
@@ -199,16 +201,17 @@ last row.
 `google_mail_get_thread` reads a long thread in parts with `start` and `limit`: a part that
 ends before the thread does says in `meta.notes` how many messages the thread holds, the part
 asked for and the `start` to resume with, which a cut answer's note replaces: it ends with
-where to resume. A thread whose answer fits the cap comes whole. Past it, a message's text
-that its row cannot carry is cut, with a note that names the message and the `start` from which
-`google_mail_get_message` reads the rest, and a message whose headers or attachments' list
-alone pass the cap is read in a mail client. A `start` past the thread's last message is
-refused, naming how many the thread holds.
+where to resume. A thread whose answer fits the cap comes whole, and a longer one is cut by its
+rows, each text whole: a message whose row alone passes the cap is named in `meta.notes` by its
+id and its place, with `google_mail_get_message`, which reads its text in parts, and the `start`
+that goes on with the thread after it, since the cut's note names no `start` past that row. A
+`start` past the thread's last message is refused, naming how many the thread holds.
 `google_mail_get_message` returns a message whose answer fits the cap whole, and a longer text
 in parts, the most that fits, which `start` and `limit` pick: each part's note names the
 text's length and the `start` to resume with. Only a message whose headers or attachments'
 list alone pass the cap comes back as its first 64 KB with a note, and is read in a mail
-client.
+client. `google_mail_get_draft` answers a draft's text past the cap in the same parts, by its
+own `start` and `limit`.
 `google_mail_get_label` reads one label with its message and thread counts and its colour,
 which `google_mail_list_labels` leaves out; the descriptions of `google_mail_list_messages`,
 `google_mail_search_messages` and `google_mail_list_drafts` name it for a label's true count,
@@ -356,9 +359,9 @@ exactly tasks.__all__ and tasks_write.__all__. -->
 | `users.messages.list`, then `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=metadata`) per id | `search_messages(account, q, *, label_ids=None, max_results=20, page_token=None, include_spam_trash=False)` | `google_mail_search_messages` | available; one page: From, To, Cc, Subject, Date, labels, time, size and snippet per message, and `next_page_token`; `max_results` from 1 to 23 (5 quota units for the list, 20 a message); after a search without messages a label id that no label has refused (`users.labels.list`, 1 quota unit) |
 | `GET gmail/v1/users/{userId}/messages/{id}` (`users.messages.get`, `format=full`) | `get_message(account, id, *, include_html=False, start=0, limit=None)` | `google_mail_get_message` | available; the decoded view: thirteen headers, the plain text, else the text of the HTML, with `text_from`, the HTML on request, the attachments' metadata (no content); a text past the result cap in parts by `start` and `limit` |
 | `GET gmail/v1/users/{userId}/messages/{messageId}/attachments/{id}` (`users.messages.attachments.get`) | `get_attachment(account, message_id, id)` | `google_mail_get_attachment` | available; one attachment's content: a text file's text, a PDF's text by pypdf, else Gmail's base64; the bytes whole in Python (`content`) |
-| `GET gmail/v1/users/{userId}/threads/{id}` (`users.threads.get`, `format=full`) | `get_thread(account, id, *, start=0, limit=None)` | `google_mail_get_thread` | available; each message's decoded view, text only; `start` and `limit` read a long thread in parts, a part short of its end noted with the thread's length, a `start` past its end refused; a text that its row cannot carry cut, with a note naming `get_message` |
+| `GET gmail/v1/users/{userId}/threads/{id}` (`users.threads.get`, `format=full`) | `get_thread(account, id, *, start=0, limit=None)` | `google_mail_get_thread` | available; each message's decoded view, text only; `start` and `limit` read a long thread in parts, a part short of its end noted with the thread's length, a `start` past its end refused; every text whole, a message whose row alone passes the result cap named in a note with `get_message` and the `start` after it |
 | `GET gmail/v1/users/{userId}/drafts` (`users.drafts.list`) | `list_drafts(account, *, q=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_drafts` | available; ids only, one page, and `next_page_token`; `q` in Gmail's search syntax, verbatim; `max_results` from 1 to 500 |
-| `GET gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.get`, `format=full`) | `get_draft(account, id)` | `google_mail_get_draft` | available; the draft's id and its message's decoded view, text only; a text past the result cap cut, with a note naming `get_message` |
+| `GET gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.get`, `format=full`) | `get_draft(account, id, *, start=0, limit=None)` | `google_mail_get_draft` | available; the draft's id and its message's decoded view, text only; a text past the result cap in parts by `start` and `limit` |
 | `POST gmail/v1/users/{userId}/drafts` (`users.drafts.create`) | `create_draft(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_create_draft` (write server) | available; a preview unless `confirm=True`, which reads the account's address (`users.getProfile`); an HTML part and attachments on request, 500 recipients at most; a reply reads the original's headers (`users.messages.get`, `format=metadata`) |
 | `PUT gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.update`) | `update_draft(account, id, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_update_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and the account's address (`users.getProfile`) and refuses an unknown id, its `warnings` naming each file and HTML part of the draft that the call drops, the count of its Cc and Bcc recipients that it drops, and a kept conversation under another subject; an HTML part and attachments on request; a reply reads the original's headers, and without one the draft keeps its conversation and, for an empty `subject`, its subject, which the confirmed call reads first (`users.drafts.get`, `format=metadata`) |
 | `POST gmail/v1/users/{userId}/drafts/send` (`users.drafts.send`) | `send_draft(account, id, *, confirm=False)` | `google_mail_send_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`), shows its headers, first lines and attachments and refuses an unknown id |

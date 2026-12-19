@@ -69,13 +69,15 @@ tests/
                    discovery document, get_label named for a label's true count, a mail read
                    in parts by start and limit and joined to its text and HTML, the refusals
                    of a part, the thread's slice, its end, the note on a part short of it, its
-                   cut note and the texts cut to what a row carries, a message whose headers
-                   alone pass the cap, and the decoder's rules on messages built in memory: a
-                   charset declared Latin-1 or Windows-1252 over UTF-8, a mail of HTML alone
-                   and a snippet's entities
+                   cut note, its every text whole and the note on a message whose row alone
+                   passes the cap while core shows none of it, what one part spends, a message
+                   whose headers alone pass the cap, and the decoder's rules on messages built
+                   in memory: a charset declared Latin-1 or Windows-1252 over UTF-8, a mail of
+                   HTML alone and a snippet's entities
   test_tasks_drafts.py  the draft tasks: what each sends, the previews that read the draft
                    first and refuse an unknown id, then the sender, the replays and MCP calls,
-                   get_draft's text cut past the cap with its note, a deletion sent twice, the
+                   get_draft's text read in parts by start and limit and joined, past the cap
+                   too, the refusals of a part and the tool's schema, a deletion sent twice, the
                    page size's bound, an update that names no original and keeps the draft's
                    conversation and subject, its confirmed read of the draft's headers, the
                    kept reply draft read back, and each warning of an update's preview
@@ -108,9 +110,10 @@ docs/
                    the decoded view and both servers on loopback, superseded by ADR-0002
   adr/0002-scope-sets-consent-decoded-view-and-loopback.md  ADR-0001's four decisions in its
                    place, the decoded view's with a part's charset, the text of a mail of HTML
-                   alone with text_from and the snippet's entities decoded, and its first
-                   amendment, point (e): a text past the result cap read in parts by
-                   get_message and cut by get_thread and get_draft, each with a note
+                   alone with text_from and the snippet's entities decoded, and its two
+                   amendments of point (e): a text past the result cap read in parts by
+                   get_message and get_draft, and get_thread's every text whole, a message
+                   whose row alone passes the cap named in a note
   upstream/OBSERVED.md  what Gmail and Google's token endpoint do that no page of the
                    documentation states, each note with its probe: the one file under
                    docs/upstream/ written by hand, which test_observed.py holds
