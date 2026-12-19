@@ -507,6 +507,63 @@ def test_a_404_on_a_path_that_names_no_record_keeps_gmail_s_words_alone(path: st
     assert error.message == f"GET /gmail/v1/users/me/{path} answered HTTP 404 notFound: Not Found"
 
 
+ATTACHMENT_NAMED = (
+    "An attachment is named by its message's id and the attachment_id that get_message (over "
+    "MCP, the tool google_mail_get_message) lists for that message."
+)
+"""What Gmail's 400 on an attachment's path adds after Gmail's words."""
+LABEL_NAMED = (
+    "A label is named by its id, not by its name, a system label's in capitals such as INBOX, "
+    "and list_labels (over MCP, the tool google_mail_list_labels) lists the account's labels "
+    "by id."
+)
+"""What Gmail's 400 ``Invalid label`` of ``messages.list`` adds after Gmail's words."""
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "case", "kind", "check"),
+    [
+        ("get_message", "missing", NotFoundError, NO_RECORD["message"]),
+        ("get_thread", "missing", NotFoundError, NO_RECORD["thread"]),
+        ("get_draft", "missing", NotFoundError, NO_RECORD["draft"]),
+        ("get_label", "missing", NotFoundError, NO_RECORD["label"]),
+        ("get_attachment", "missing", InvalidRequestError, ATTACHMENT_NAMED),
+        ("messages_list", "label_lowercase", InvalidRequestError, LABEL_NAMED),
+        ("messages_list", "label_name", InvalidRequestError, LABEL_NAMED),
+        ("list_messages", "bad_token", InvalidRequestError, None),
+    ],
+    ids=[
+        "message",
+        "thread",
+        "draft",
+        "label",
+        "attachment",
+        "label-lowercase",
+        "label-name",
+        "page-token",
+    ],
+)
+def test_a_recorded_refusal_keeps_gmail_s_words_and_says_what_to_check(
+    endpoint: str, case: str, kind: type[Exception], check: str | None
+) -> None:
+    """Each refusal that the package recorded and ``classify`` words, the recorded answer
+    itself through ``response_from_fixture`` (conventions §6;
+    https://github.com/xippios/sdk-google-mail/issues/153): Gmail's ``reason`` and
+    ``message`` whole, then what to check where the path or Gmail's message names it, and
+    nothing more for the bad page token, whose 400 names no attachment and no label."""
+    fixture = recorded(endpoint, case)
+    error = classify(response_from_fixture(fixture), auth=refresh_auth(DEMO))
+    said = json.loads(fixture.response.body)["error"]
+    path = httpx.URL(fixture.request.url).path
+    answered = (
+        f"{fixture.request.method} {path} answered HTTP {fixture.response.status} "
+        f"{said['errors'][0]['reason']}: {said['message']}"
+    )
+    assert isinstance(error, kind)
+    assert error.source == SOURCE
+    assert error.message == (answered if check is None else f"{answered.rstrip('.')}. {check}")
+
+
 def test_a_404_without_an_auth_names_the_account_in_words() -> None:
     error = classify(documented(404, "notFound", "Not Found.", path="labels/Label_1"))
     assert isinstance(error, NotFoundError)
