@@ -238,6 +238,24 @@ def test_a_deleted_client_is_a_config_error_with_the_way_to_restore_it(
     assert (token.call_count, profile.call_count) == (1, 0), "no retry, no Gmail request"
 
 
+def test_a_deleted_client_at_a_5xx_is_core_s_error_for_the_status_with_its_code(
+    respx_mock: respx.MockRouter, replay_fixture: ReplayFixture
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/172: the ``ConfigError`` above holds at
+    a 4xx alone, as ``token_refused`` bounds it, since a 5xx says the endpoint failed and not
+    that the configuration is wrong; there the error is core's for the status with the code, as
+    another code's is."""
+    token = respx_mock.post(TOKEN_URL).mock(
+        return_value=token_refusal(500, "deleted_client", DELETED)
+    )
+    profile = replay_fixture("get_profile", "ok")
+    with pytest.raises(UpstreamError) as info:
+        tasks.get_profile(DEMO)
+    assert str(info.value) == "500 from POST /token: Internal Server Error (error deleted_client)"
+    assert info.value.body == ""
+    assert (token.call_count, profile.call_count) == (1, 0), "no retry, no Gmail request"
+
+
 def test_another_refusal_of_the_token_endpoint_carries_its_code(
     respx_mock: respx.MockRouter, replay_fixture: ReplayFixture
 ) -> None:
