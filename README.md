@@ -208,10 +208,11 @@ that goes on with the thread after it, since the cut's note names no `start` pas
 `start` past the thread's last message is refused, naming how many the thread holds.
 `google_mail_get_message` returns a message whose answer fits the cap whole, and a longer text
 in parts, the most that fits, which `start` and `limit` pick: each part's note names the
-text's length and the `start` to resume with. Only a message whose headers or attachments'
-list alone pass the cap comes back as its first 64 KB with a note, and is read in a mail
-client. `google_mail_get_draft` answers a draft's text past the cap in the same parts, by its
-own `start` and `limit`.
+text's length and the `start` to resume with. Only a message whose answer leaves no room under
+the cap for a part of its text, as where its headers or its attachments' list alone pass the
+cap, comes back as its first 64 KB with a note, and is read in a mail client.
+`google_mail_get_draft` answers a draft's text past the cap in the same parts, by its own
+`start` and `limit`, and a draft whose answer leaves no such room as its first 64 KB.
 `google_mail_get_label` reads one label with its message and thread counts and its colour,
 which `google_mail_list_labels` leaves out; the descriptions of `google_mail_list_messages`,
 `google_mail_search_messages` and `google_mail_list_drafts` name it for a label's true count,
