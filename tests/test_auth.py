@@ -1,11 +1,15 @@
 """RefreshTokenAuth (sdk-core ADR-0025, D-b): the refresh, the 401 retry, the refusals, no disk.
 
-Every exchange is a recorded one: the refresh (``oauth2_token/ok``), the token endpoint's
+The recorded exchanges are the refresh (``oauth2_token/ok``), the token endpoint's
 ``invalid_grant`` and ``invalid_client``, the profile and its 401 to a garbage bearer
-(``get_profile/unauthenticated``). One test serves the refresh's answer changed in memory
-and says so (conventions §10). Offline, core's plugin sets the secret variables of
-``_client.ENV_VARS`` to its placeholder and pins ``RenewingBearerAuth.credential``, so the
-refresh sends the placeholder (``placeholder_api_key``).
+(``get_profile/unauthenticated``). The token endpoint's other answers are built, and the test
+or the helper that builds one says so (conventions §10): the refusals that ``token_refusal``
+composes from the documented codes, ``deleted_client`` at a 4xx and at a 5xx and
+``invalid_request`` (kind 2), the refresh's answer changed in memory in two tests (kind 4)
+and an ``error`` field of no documented shape (kind 5). Offline, core's plugin sets the
+secret variables of ``_client.ENV_VARS`` to its placeholder and pins
+``RenewingBearerAuth.credential``, so the refresh sends the placeholder
+(``placeholder_api_key``).
 """
 
 import json

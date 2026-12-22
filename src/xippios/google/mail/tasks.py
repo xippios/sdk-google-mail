@@ -670,8 +670,9 @@ def _in_parts[T](
     sdk-core conventions §8). One window cuts the text and the HTML, so one ``start`` resumes
     both. The part is the longest, of at most ``limit`` characters, whose answer fits the cap of
     ``MCP_CAPS[task]``, measured on the answer at hand as core counts it (sdk-core ADR-0038);
-    where not one character fits beside the headers, it is all that was asked for, and core's
-    preview carries the tool's note. A part short of the end says so in ``meta.notes``, worded
+    where not one character fits beside the rest of the answer, as where the headers or the
+    attachments' list alone pass the cap, it is all that was asked for, and core's preview
+    carries the tool's note. A part short of the end says so in ``meta.notes``, worded
     as ``get_thread`` words a part of a thread, and says where the cap made it shorter than
     asked; ``meta.total`` stays empty (conventions §4).
 
