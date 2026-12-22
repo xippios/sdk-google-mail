@@ -9,12 +9,13 @@ retrieved_at, request).
 ## Scope
 
 Gmail's discovery document (`docs/upstream/discovery.json`) gives each method an id, and the
-names here are what stands in it after `gmail.users.`. The package wraps 20 of the 79 methods:
-nine that read, `getProfile`, `labels.list`, `labels.get`, `messages.list`, `messages.get`,
-`messages.attachments.get`, `threads.get`, `drafts.list` and `drafts.get`, and eleven that
-write, `drafts.create`, `drafts.update`, `drafts.send`, `drafts.delete`, `labels.create`,
-`labels.patch`, `labels.delete`, `messages.send`, `messages.modify`, `messages.trash` and
-`messages.untrash`. The table under Status below gives the task of each.
+names here are what stands in it after `gmail.users.`. The package wraps 21 of the 79 methods:
+ten that read, `getProfile`, `labels.list`, `labels.get`, `messages.list`, `messages.get`,
+`messages.attachments.get`, `threads.get`, `drafts.list`, `drafts.get` and
+`settings.sendAs.list`, and eleven that write, `drafts.create`, `drafts.update`,
+`drafts.send`, `drafts.delete`, `labels.create`, `labels.patch`, `labels.delete`,
+`messages.send`, `messages.modify`, `messages.trash` and `messages.untrash`. The table under
+Status below gives the task of each.
 
 The package leaves out these methods:
 
@@ -30,8 +31,9 @@ The package leaves out these methods:
   (https://github.com/xippios/sdk-google-mail/issues/46);
 - the changes of a mailbox since a history id, `history.list`
   (https://github.com/xippios/sdk-google-mail/issues/44);
-- the 45 methods under `settings`, the vacation responder, forwarding, filters, send-as aliases,
-  delegates and the rest (https://github.com/xippios/sdk-google-mail/issues/45);
+- the 44 other methods under `settings`, the vacation responder, forwarding, filters, the
+  send-as aliases but their list, delegates and the rest
+  (https://github.com/xippios/sdk-google-mail/issues/45);
 - push notifications, `watch` and `stop` (https://github.com/xippios/sdk-google-mail/issues/49).
 
 A documented choice that a caller of a task cannot make stands here with its issue:
@@ -217,6 +219,11 @@ cap, comes back as its first 64 KB with a note, and is read in a mail client.
 which `google_mail_list_labels` leaves out; the descriptions of `google_mail_list_messages`,
 `google_mail_search_messages` and `google_mail_list_drafts` name it for a label's true count,
 since their `result_size_estimate` is Gmail's estimate.
+`google_mail_list_send_as` lists the addresses that the mailbox sends as, Gmail's "Send mail
+as": its primary and each alias, with the alias's verification status, `accepted` or
+`pending`, its display name, reply-to address, signature and SMTP relay, never the relay's
+username or password, which Gmail does not answer; one request of 1 quota unit, under either
+scope set.
 `google_mail_get_attachment` reads one attachment that `google_mail_get_message` lists, by its
 `attachment_id`: a text file as text, a PDF as its pages' text and anything else as base64,
 `form` naming which, and over the cap its first 64 KB with a note.
@@ -363,6 +370,7 @@ exactly tasks.__all__ and tasks_write.__all__. -->
 | `GET gmail/v1/users/{userId}/threads/{id}` (`users.threads.get`, `format=full`) | `get_thread(account, id, *, start=0, limit=None)` | `google_mail_get_thread` | available; each message's decoded view, text only; `start` and `limit` read a long thread in parts, a part short of its end noted with the thread's length, a `start` past its end refused; every text whole, a message whose row alone passes the result cap named in a note with `get_message` and the `start` after it |
 | `GET gmail/v1/users/{userId}/drafts` (`users.drafts.list`) | `list_drafts(account, *, q=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_drafts` | available; ids only, one page, and `next_page_token`; `q` in Gmail's search syntax, verbatim; `max_results` from 1 to 500 |
 | `GET gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.get`, `format=full`) | `get_draft(account, id, *, start=0, limit=None)` | `google_mail_get_draft` | available; the draft's id and its message's decoded view, text only; a text past the result cap in parts by `start` and `limit` |
+| `GET gmail/v1/users/{userId}/settings/sendAs` (`users.settings.sendAs.list`) | `list_send_as(account)` | `google_mail_list_send_as` | available; the primary address and each send-as alias, one row each: its display name, reply-to address, whether it is the primary and the default, an alias's verification status, its signature and its SMTP relay without the relay's username and password; 1 quota unit |
 | `POST gmail/v1/users/{userId}/drafts` (`users.drafts.create`) | `create_draft(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_create_draft` (write server) | available; a preview unless `confirm=True`, which reads the account's address (`users.getProfile`); an HTML part and attachments on request, 500 recipients at most; a reply reads the original's headers (`users.messages.get`, `format=metadata`) |
 | `PUT gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.update`) | `update_draft(account, id, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_update_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and the account's address (`users.getProfile`) and refuses an unknown id, its `warnings` naming each file and HTML part of the draft that the call drops, the count of its Cc and Bcc recipients that it drops, and a kept conversation under another subject; an HTML part and attachments on request; a reply reads the original's headers, and without one the draft keeps its conversation and, for an empty `subject`, its subject, which the confirmed call reads first (`users.drafts.get`, `format=metadata`) |
 | `POST gmail/v1/users/{userId}/drafts/send` (`users.drafts.send`) | `send_draft(account, id, *, confirm=False)` | `google_mail_send_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`), shows its headers, first lines and attachments and refuses an unknown id |

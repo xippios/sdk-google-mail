@@ -19,7 +19,9 @@ Three kinds of model live here. The models of the endpoint wrappers are faithful
 the MIME tree of a message whole under ``Message.payload``; ``Draft``, the answer of
 ``drafts.get``, ``drafts.create`` and ``drafts.update``, and ``ListDraftsResponse``;
 ``ModifyMessageRequest``, the body ``messages.modify`` takes, and ``LabelFields``, the
-fields of a ``Label`` that ``labels.create`` and ``labels.patch`` take. The models the read tasks
+fields of a ``Label`` that ``labels.create`` and ``labels.patch`` take; ``SendAs`` with its
+``SmtpMsa``, which leaves out the two fields that no answer fills, and ``ListSendAsResponse``,
+the answer of ``settings.sendAs.list``. The models the read tasks
 return beside them are projections: ``DecodedMessage`` with its ``Attachment`` items, the
 decoded view of sdk-core ADR-0025 that ``_decode.decode_message`` builds from a ``Message``
 by the parts' MIME roles (conventions §3), ``DecodedDraft``, a draft's id beside its
@@ -66,6 +68,7 @@ __all__ = [
     "ListDraftsResponse",
     "ListLabelsResponse",
     "ListMessagesResponse",
+    "ListSendAsResponse",
     "Message",
     "MessageListVisibility",
     "MessagePart",
@@ -77,8 +80,12 @@ __all__ = [
     "Profile",
     "SearchPage",
     "SearchRow",
+    "SecurityMode",
+    "SendAs",
+    "SmtpMsa",
     "TextFrom",
     "Thread",
+    "VerificationStatus",
 ]
 
 
@@ -258,6 +265,99 @@ class ListLabelsResponse(UpstreamModel):
     """
 
     labels: list[Label] = Field(default_factory=list)
+
+
+class VerificationStatus(StrEnum):
+    """``SendAs.verificationStatus``: whether a custom address is verified for sending as."""
+
+    VERIFICATION_STATUS_UNSPECIFIED = "verificationStatusUnspecified"
+    """Unspecified verification status."""
+    ACCEPTED = "accepted"
+    """The address is ready to use as a send-as alias."""
+    PENDING = "pending"
+    """The address is awaiting verification by the owner."""
+
+
+class SecurityMode(StrEnum):
+    """``SmtpMsa.securityMode``: how the connection to the SMTP service is secured."""
+
+    SECURITY_MODE_UNSPECIFIED = "securityModeUnspecified"
+    """Unspecified security mode."""
+    NONE = "none"
+    """Communication with the remote SMTP service is unsecured. Requires port 25."""
+    SSL = "ssl"
+    """Communication with the remote SMTP service is secured using SSL."""
+    STARTTLS = "starttls"
+    """Communication with the remote SMTP service is secured using STARTTLS."""
+
+
+class SmtpMsa(UpstreamModel):
+    """``schemas.SmtpMsa``, the SMTP service that relays a custom address's mail.
+
+    "Configuration for communication with an SMTP service."
+
+    The schema's ``username`` and ``password`` are left out: each is "a write-only field ...
+    never populated in responses", so no answer fills them (sdk-core conventions §3).
+
+    Attributes:
+        host: "The hostname of the SMTP service.", e.g. ``smtp.example.org``.
+        port: "The port of the SMTP service.", e.g. ``587``.
+        security_mode: ``securityMode``: ``none``, ``ssl`` or ``starttls``.
+    """
+
+    host: str | None = None
+    port: int | None = None
+    security_mode: SecurityMode | None = Field(default=None, validation_alias="securityMode")
+
+
+class SendAs(UpstreamModel):
+    """``schemas.SendAs``, one address the mailbox sends as: its primary or a custom alias.
+
+    "Send-as aliases correspond to the "Send Mail As" feature in the web interface."
+    ``settings.sendAs.list`` answers the primary address and every custom "from" alias.
+
+    Attributes:
+        send_as_email: ``sendAsEmail``, "The email address that appears in the "From:"
+            header for mail sent using this alias."
+        display_name: ``displayName``, "A name that appears in the "From:" header"; for a
+            custom address, empty means that Gmail writes the primary address's name.
+        reply_to_address: ``replyToAddress``, the "Reply-To:" address of mail sent with the
+            alias; empty, none.
+        is_primary: ``isPrimary``, "the primary address used to login to the account";
+            every account has exactly one.
+        is_default: ``isDefault``, the address chosen as "From:" for a new message; every
+            account has exactly one.
+        verification_status: ``verificationStatus``, a custom address's: ``accepted``, "ready
+            to use as a send-as alias", or ``pending``.
+        treat_as_alias: ``treatAsAlias``, whether Gmail treats a custom address as an alias
+            of the primary address.
+        signature: "An optional HTML signature that is included in messages composed with
+            this alias in the Gmail web UI. This signature is added to new emails only."
+        smtp_msa: ``smtpMsa``, the SMTP service that relays a custom address's mail; ``None``
+            where Gmail sends it itself.
+    """
+
+    send_as_email: str = Field(validation_alias="sendAsEmail")
+    display_name: str | None = Field(default=None, validation_alias="displayName")
+    reply_to_address: str | None = Field(default=None, validation_alias="replyToAddress")
+    is_primary: bool | None = Field(default=None, validation_alias="isPrimary")
+    is_default: bool | None = Field(default=None, validation_alias="isDefault")
+    verification_status: VerificationStatus | None = Field(
+        default=None, validation_alias="verificationStatus"
+    )
+    treat_as_alias: bool | None = Field(default=None, validation_alias="treatAsAlias")
+    signature: str | None = None
+    smtp_msa: SmtpMsa | None = Field(default=None, validation_alias="smtpMsa")
+
+
+class ListSendAsResponse(UpstreamModel):
+    """``schemas.ListSendAsResponse``, the answer of ``users.settings.sendAs.list``.
+
+    Attributes:
+        send_as: ``sendAs``, "List of send-as aliases."
+    """
+
+    send_as: list[SendAs] = Field(default_factory=list, validation_alias="sendAs")
 
 
 class MessageRef(UpstreamModel):

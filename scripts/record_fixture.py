@@ -13,6 +13,7 @@ With ``R`` for ``direnv exec . uv run scripts/record_fixture.py``::
     R messages_list one maxResults=1
     R messages_modify insufficient_permissions id=<a message id>
     R list_labels ok
+    R list_send_as primary
     R list_messages ok max_results=2
     R list_messages page max_results=2 page_token=<ok.json's nextPageToken>
     R list_messages query q=newer_than:1y
@@ -192,10 +193,12 @@ and 2), on the scrubbed ``Fixture``:
 - the token answer's ``access_token``, ``id_token`` and ``refresh_token`` become
   ``REDACTED`` by key;
 - every e-mail address, in the URL, the response headers and both bodies, ``@`` plain or
-  ``%40``, becomes ``user@example.com``, the profile's ``emailAddress`` among them.
+  ``%40``, becomes ``user@example.com``, the profile's ``emailAddress`` among them, and a
+  send-as placeholder stays as it is.
 
 Before those text rewrites, ``MessageScrub`` reads a JSON answer as JSON and applies this
-list to messages and threads (sdk-core ADR-0025), numbering within the one fixture:
+list to messages, threads and send-as lists (sdk-core ADR-0025), numbering within the one
+fixture:
 
 - every part's ``headers``, at any depth of the MIME tree, are cut to ``HEADER_ALLOWLIST``
   (From, To, Cc, Bcc, Date, Subject, Message-ID, In-Reply-To, References, Reply-To, Sender,
@@ -226,7 +229,17 @@ list to messages and threads (sdk-core ADR-0025), numbering within the one fixtu
   in a body and in every string, since it identifies the person whose address went;
 - every other string of the answer has its addresses made ``user@example.com``, so a
   ``snippet`` keeps none and no address beside a JSON escape (Google may write ``<`` as
-  one) is cut through by the text rewrite.
+  one) is cut through by the text rewrite;
+- in a send-as list (``settings.sendAs.list``, ``list_send_as``), each row's ``sendAsEmail``
+  becomes a placeholder of its own, ``send-as-<n>@example.com`` numbered from 1 in the list's
+  order, and so does the same address, compared without regard to case, wherever else the
+  answer names it, a ``replyToAddress`` among them, so that a replay tells the rows apart and
+  an alias from the primary; a ``displayName`` that is not empty becomes ``User``, a
+  ``signature`` that is not empty ``Signature``, an ``smtpMsa``'s ``host``
+  ``smtp.example.com``, and its ``username`` and ``password``, which Gmail never fills,
+  ``REDACTED`` should they come; an empty name or signature stays empty, which tells a row
+  without one, and the flags, the verification status and the relay's port and security mode
+  stay as given.
 
 Message and thread ids are kept: replay matches the path. A JSON answer the step changed
 is written again as JSON (two-space indent, UTF-8), one it left alone as upstream sent
@@ -234,19 +247,22 @@ it. The step ends with ``check``, which searches the fixture's text, every decod
 string of a JSON body and every decoded ``body.data`` for the shape of what must never be
 written: Google's token shapes (``ya29.``, ``1//``,
 ``GOCSPX-``, ``apps.googleusercontent.com``), also percent-decoded, an address other than
-``user@example.com``, a ``<...@...>`` other than ``<n@example.com>`` and
+``user@example.com`` and a send-as placeholder, a ``<...@...>`` other than ``<n@example.com>`` and
 ``<user@example.com>``, a profile-picture URL, a token field whose value is not
 ``REDACTED``, a part's header
 outside the allowlist, a link of ``List-Unsubscribe`` that is not ``<REDACTED>``, an
 ``attachmentId`` that is not ``att-<n>`` and a ``raw`` field, a request's that is exactly
-``REDACTED`` aside.
+``REDACTED`` aside; and in a send-as row, a ``sendAsEmail`` that is no placeholder, two rows
+under one placeholder, and a name, a signature or a host other than its fixed word or empty,
+and a relay's username or password that is not ``REDACTED``.
 The step returns every value that it replaced, as it stood: a request's ``raw``, a token,
 an address, a ``Name <addr>``, a Message-ID, a link to leave a list, an attachment id, a
-picture's URL and a ``body.data``, and no header that it left out, which ``check`` refuses
-by name. Core then refuses the exchange where one of them still stands. Any refusal means
-nothing is written and the exit status is 1; it names what, never a value. Only the status,
-the method, the scrubbed URL, the quota units and the id that a write's answer names are
-printed.
+picture's URL, a ``body.data`` and a relay's username or password, and no header that it
+left out, which ``check`` refuses by name, nor a send-as row's name, signature or host,
+which ``check`` holds to its fixed word. Core then refuses the exchange where one of them
+still stands. Any refusal means nothing is written and the exit status is 1; it names what,
+never a value. Only the status, the method, the scrubbed URL, the quota units and the id
+that a write's answer names are printed, so no send-as address is.
 """
 
 import argparse
@@ -354,6 +370,7 @@ TASKS: dict[str, Callable[..., Awaitable[Any]]] = {
     "get_draft": tasks.get_draft_async,
     "get_attachment": tasks.get_attachment_async,
     "get_label": tasks.get_label_async,
+    "list_send_as": tasks.list_send_as_async,
 }
 """The read tasks recorded through themselves, by name (fixture directory); module doc."""
 
@@ -394,11 +411,11 @@ def units_of(url: str, method: str = "GET") -> int | None:
     ``messages.get`` costs 20, 60 with ``format`` ``full`` (its default) or ``raw``;
     ``threads.get`` 40, 120 with ``format`` ``full`` (its default); ``drafts.list`` 5,
     ``drafts.get`` 20, 60 with ``format`` ``full`` (its default), ``raw`` or ``html``;
-    ``labels.get`` 1; the writes ``drafts.create`` 10, ``drafts.update`` 15, ``drafts.send``
-    100, ``drafts.delete`` 10, ``messages.send`` 100, ``messages.modify`` 5,
-    ``messages.trash`` 20, ``messages.untrash`` 5, ``labels.create`` 5, ``labels.delete`` 5
-    and ``labels.patch`` 5, which the page does not list: those of ``labels.update``, the
-    same change.
+    ``labels.get`` and ``settings.sendAs.list`` 1; the writes ``drafts.create`` 10,
+    ``drafts.update`` 15, ``drafts.send`` 100, ``drafts.delete`` 10, ``messages.send`` 100,
+    ``messages.modify`` 5, ``messages.trash`` 20, ``messages.untrash`` 5, ``labels.create``
+    5, ``labels.delete`` 5 and ``labels.patch`` 5, which the page does not list: those of
+    ``labels.update``, the same change.
     """
     parsed = httpx.URL(url)
     base = httpx.URL(BASE_URL).path + "/"
@@ -433,7 +450,7 @@ def units_of(url: str, method: str = "GET") -> int | None:
                 return 5
         return None
     match segments:
-        case ["profile"] | ["labels"] | ["labels", _]:
+        case ["profile"] | ["labels"] | ["labels", _] | ["settings", "sendAs"]:
             return 1
         case ["messages"] | ["drafts"]:
             return 5
@@ -653,6 +670,7 @@ class MessageScrub:
         self._message_ids: dict[str, int] = {}
         self._attachment_ids: dict[str, int] = {}
         self._links: list[str] = []
+        self._send_as: dict[str, str] = {}
 
     def _noted(self, value: str, scrubbed: str) -> str:
         """``scrubbed``, with ``value`` noted as replaced where the two differ."""
@@ -693,7 +711,51 @@ class MessageScrub:
                 if form in text:
                     self.replaced.append(form)
                     text = text.replace(form, REDACTED)
-        return scrub_avatars(scrub_emails(text, self.replaced), self.replaced)
+        return scrub_avatars(scrub_emails(text, self.replaced, self._send_as), self.replaced)
+
+    def send_as_rows(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """A send-as list: each address numbered first, then each row scrubbed.
+
+        So an address that another row names, as its ``replyToAddress`` say, takes the
+        placeholder of its own row wherever it stands.
+        """
+        for row in rows:
+            address = row.get("sendAsEmail")
+            if isinstance(address, str):
+                placeholder = SEND_AS_EMAIL.format(len(self._send_as) + 1)
+                self._send_as.setdefault(address.lower(), placeholder)
+        return [self.send_as_row(row) for row in rows]
+
+    def send_as_row(self, row: dict[str, Any]) -> dict[str, Any]:
+        """One row: a name, a signature and a host as their fixed words, an SMTP login redacted.
+
+        An empty name or signature stays empty, since Gmail tells by it a row without one; a
+        name, a signature or a host alone is not noted as replaced, since it may stand
+        elsewhere by right, and ``check`` holds each to its fixed word instead.
+        """
+        fixed = {"displayName": SEND_AS_NAME, "signature": SEND_AS_SIGNATURE}
+        scrubbed: dict[str, Any] = {}
+        for key, value in row.items():
+            if key in fixed and isinstance(value, str):
+                scrubbed[key] = fixed[key] if value else value
+            elif key == "smtpMsa" and isinstance(value, dict):
+                scrubbed[key] = self.smtp_msa(value)
+            else:
+                scrubbed[key] = self.node(value)
+        return scrubbed
+
+    def smtp_msa(self, relay: dict[str, Any]) -> dict[str, Any]:
+        """An ``smtpMsa``: its ``host`` ``SEND_AS_HOST``, a username or password ``REDACTED``."""
+        scrubbed: dict[str, Any] = {}
+        for key, value in relay.items():
+            if key == "host" and isinstance(value, str):
+                scrubbed[key] = SEND_AS_HOST
+            elif key in SMTP_SECRETS:
+                self.replaced.extend(text for text in _strings(value) if text != REDACTED)
+                scrubbed[key] = REDACTED
+            else:
+                scrubbed[key] = self.node(value)
+        return scrubbed
 
     def unsubscribe(self, value: str) -> str:
         """A ``List-Unsubscribe`` value with each link ``<REDACTED>``; all of it without one."""
@@ -749,6 +811,8 @@ class MessageScrub:
                 scrubbed[key] = self.data(value)
             elif key == "attachmentId" and isinstance(value, str):
                 scrubbed[key] = self.attachment_id(value)
+            elif key == "sendAs" and _is_row_list(value):
+                scrubbed[key] = self.send_as_rows(value)
             else:
                 scrubbed[key] = self.node(value, sent=sent)
         return scrubbed
@@ -790,6 +854,11 @@ def _is_header_list(value: Any) -> TypeGuard[list[dict[str, Any]]]:
 
 def _allowed(item: dict[str, Any]) -> bool:
     return str(item["name"]).lower() in _ALLOWED
+
+
+def _is_row_list(value: Any) -> TypeGuard[list[dict[str, Any]]]:
+    """A list of JSON objects, as a send-as list's ``sendAs`` is."""
+    return isinstance(value, list) and all(isinstance(item, dict) for item in value)
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
@@ -1019,20 +1088,38 @@ def scrub_avatars(text: str, replaced: list[str] | None = None) -> str:
 
 NUMBERED_ID = re.compile(r"\d+@example\.com")
 """The address part of a scrubbed Message-ID, ``<n@example.com>``, which stays as it is."""
+SEND_AS_EMAIL = "send-as-{}@example.com"
+"""The placeholder of a send-as list's n-th address, numbered from 1 in the list's order."""
+SEND_AS_SHAPE = re.compile(r"send-as-\d+(?:@|%40)example\.com")
+"""A send-as placeholder, which stays as it is wherever it stands."""
+SEND_AS_NAME = "User"
+"""A send-as row's ``displayName`` that is not empty, as a message's display names are."""
+SEND_AS_SIGNATURE = "Signature"
+"""A send-as row's ``signature`` that is not empty, an HTML text that names its person."""
+SEND_AS_HOST = "smtp.example.com"
+"""An ``smtpMsa``'s ``host``, the relay of an alias's own domain."""
+SMTP_SECRETS = ("username", "password")
+"""An ``smtpMsa``'s fields that Gmail never fills, ``REDACTED`` should one come."""
 
 
-def _scrubbed_email(match: re.Match[str]) -> str:
-    if NUMBERED_ID.fullmatch(match.group(0)):
-        return match.group(0)
-    return SCRUBBED_EMAIL.replace("@", match["at"]) if match["at"] else SCRUBBED_EMAIL
-
-
-def scrub_emails(text: str, replaced: list[str] | None = None) -> str:
+def scrub_emails(
+    text: str, replaced: list[str] | None = None, known: dict[str, str] | None = None
+) -> str:
     """``text`` with every e-mail address made ``user@example.com`` (``%40`` kept as such).
 
-    A scrubbed Message-ID's ``n@example.com`` is no address and is left alone.
+    A scrubbed Message-ID's ``n@example.com`` and a send-as placeholder are no address and
+    are left alone. ``known`` gives an address, lower-cased, a placeholder of its own: a
+    send-as address its ``send-as-<n>@example.com``.
     """
-    return _sub(EMAIL, _scrubbed_email, text, replaced)
+
+    def scrubbed(match: re.Match[str]) -> str:
+        found = match.group(0)
+        if NUMBERED_ID.fullmatch(found) or SEND_AS_SHAPE.fullmatch(found):
+            return found
+        address = (known or {}).get(found.replace("%40", "@").lower(), SCRUBBED_EMAIL)
+        return address.replace("@", match["at"])
+
+    return _sub(EMAIL, scrubbed, text, replaced)
 
 
 def scrub_token_fields(text: str, replaced: list[str] | None = None) -> str:
@@ -1171,6 +1258,23 @@ def _unredacted_link(header: dict[str, Any]) -> bool:
     return not links or bool(rest) or any(link != f"<{REDACTED}>" for link in links)
 
 
+def _send_as_leaks(row: dict[str, Any]) -> Iterator[str]:
+    """What breaks the module doc's list in one send-as row, ``row`` holding ``sendAsEmail``."""
+    address = row["sendAsEmail"]
+    if not (isinstance(address, str) and SEND_AS_SHAPE.fullmatch(address) and "@" in address):
+        yield "a send-as row whose sendAsEmail is not send-as-<n>@example.com"
+    if row.get("displayName", "") not in ("", SEND_AS_NAME):
+        yield f"a send-as displayName other than {SEND_AS_NAME}"
+    if row.get("signature", "") not in ("", SEND_AS_SIGNATURE):
+        yield f"a send-as signature other than {SEND_AS_SIGNATURE}"
+    relay = row.get("smtpMsa")
+    if isinstance(relay, dict):
+        if relay.get("host", SEND_AS_HOST) != SEND_AS_HOST:
+            yield f"an SMTP host other than {SEND_AS_HOST}"
+        if any(relay.get(key, REDACTED) != REDACTED for key in SMTP_SECRETS):
+            yield f"an SMTP username or password that is not {REDACTED}"
+
+
 def _message_leaks(decoded: Any, url: str, *, sent: bool = False) -> tuple[list[str], list[str]]:
     """What breaks the module doc's list in a decoded JSON answer, and its decoded bodies' text.
 
@@ -1179,6 +1283,7 @@ def _message_leaks(decoded: Any, url: str, *, sent: bool = False) -> tuple[list[
     leaks: list[str] = []
     bodies: list[str] = []
     outside: set[str] = set()
+    placeholders: list[str] = []
     for item in _objects(decoded):
         if "raw" in item and not (sent and item["raw"] == REDACTED):
             leaks.append("a raw field, a whole message")
@@ -1196,6 +1301,12 @@ def _message_leaks(decoded: Any, url: str, *, sent: bool = False) -> tuple[list[
         attachment = item.get("attachmentId")
         if isinstance(attachment, str) and not _ATTACHMENT_ID.fullmatch(attachment):
             leaks.append("an attachmentId that is not att-<n>")
+        if "sendAsEmail" in item:
+            leaks.extend(_send_as_leaks(item))
+            if isinstance(item["sendAsEmail"], str):
+                placeholders.append(item["sendAsEmail"].lower())
+    if len(placeholders) != len(set(placeholders)):
+        leaks.append("two send-as rows under one placeholder")
     if outside:
         leaks.append(f"a MIME header outside the allowlist ({', '.join(sorted(outside))})")
     if any(not _ATTACHMENT_ID.fullmatch(m["id"]) for m in _ATTACHMENT_PATH.finditer(url)):
@@ -1239,9 +1350,13 @@ def check(text: str, fixture: Fixture) -> list[str]:
         if any(shape in item for item in texts):
             leaks.append(what)
     addresses = {match.group(0) for item in texts for match in EMAIL.finditer(item)}
-    addresses = {address for address in addresses if not NUMBERED_ID.fullmatch(address)}
+    addresses = {
+        address
+        for address in addresses
+        if not NUMBERED_ID.fullmatch(address) and not SEND_AS_SHAPE.fullmatch(address)
+    }
     if addresses - {SCRUBBED_EMAIL, SCRUBBED_EMAIL.replace("@", "%40")}:
-        leaks.append("an e-mail address other than user@example.com")
+        leaks.append("an e-mail address other than user@example.com and send-as-<n>@example.com")
     angled_in = [
         where
         for where, searched in (
