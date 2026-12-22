@@ -1,11 +1,15 @@
 """RefreshTokenAuth (sdk-core ADR-0025, D-b): the refresh, the 401 retry, the refusals, no disk.
 
-Every exchange is a recorded one: the refresh (``oauth2_token/ok``), the token endpoint's
+The recorded exchanges are the refresh (``oauth2_token/ok``), the token endpoint's
 ``invalid_grant`` and ``invalid_client``, the profile and its 401 to a garbage bearer
-(``get_profile/unauthenticated``). One test serves the refresh's answer changed in memory
-and says so (conventions §10). Offline, core's plugin sets the secret variables of
-``_client.ENV_VARS`` to its placeholder and pins ``RenewingBearerAuth.credential``, so the
-refresh sends the placeholder (``placeholder_api_key``).
+(``get_profile/unauthenticated``). The token endpoint's other answers are built, and the test
+or the helper that builds one says so (conventions §10): the refusals that ``token_refusal``
+composes from the documented codes, ``deleted_client`` at a 4xx and at a 5xx and
+``invalid_request`` (kind 2), the refresh's answer changed in memory in two tests (kind 4)
+and an ``error`` field of no documented shape (kind 5). Offline, core's plugin sets the
+secret variables of ``_client.ENV_VARS`` to its placeholder and pins
+``RenewingBearerAuth.credential``, so the refresh sends the placeholder
+(``placeholder_api_key``).
 """
 
 import json
@@ -235,6 +239,24 @@ def test_a_deleted_client_is_a_config_error_with_the_way_to_restore_it(
     )
     assert SCOPE_SETS_NAMED in info.value.message, "the scope sets in the lapsed grant's words"
     assert DELETED not in info.value.message, "nothing of the answer but its code"
+    assert (token.call_count, profile.call_count) == (1, 0), "no retry, no Gmail request"
+
+
+def test_a_deleted_client_at_a_5xx_is_core_s_error_for_the_status_with_its_code(
+    respx_mock: respx.MockRouter, replay_fixture: ReplayFixture
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/172: the ``ConfigError`` above holds at
+    a 4xx alone, as ``token_refused`` bounds it, since a 5xx says the endpoint failed and not
+    that the configuration is wrong; there the error is core's for the status with the code, as
+    another code's is."""
+    token = respx_mock.post(TOKEN_URL).mock(
+        return_value=token_refusal(500, "deleted_client", DELETED)
+    )
+    profile = replay_fixture("get_profile", "ok")
+    with pytest.raises(UpstreamError) as info:
+        tasks.get_profile(DEMO)
+    assert str(info.value) == "500 from POST /token: Internal Server Error (error deleted_client)"
+    assert info.value.body == ""
     assert (token.call_count, profile.call_count) == (1, 0), "no retry, no Gmail request"
 
 

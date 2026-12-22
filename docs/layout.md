@@ -77,10 +77,11 @@ tests/
   test_tasks_drafts.py  the draft tasks: what each sends, the previews that read the draft
                    first and refuse an unknown id, then the sender, the replays and MCP calls,
                    get_draft's text read in parts by start and limit and joined, past the cap
-                   too, the refusals of a part and the tool's schema, a deletion sent twice, the
-                   page size's bound, an update that names no original and keeps the draft's
-                   conversation and subject, its confirmed read of the draft's headers, the
-                   kept reply draft read back, and each warning of an update's preview
+                   too, a draft whose headers alone pass the cap, the refusals of a part and
+                   the tool's schema, a deletion sent twice, the page size's bound, an update
+                   that names no original and keeps the draft's conversation and subject, its
+                   confirmed read of the draft's headers, the kept reply draft read back, and
+                   each warning of an update's preview
   test_tasks_labels.py  the label tasks: get_label's counts and colour, the previews of a
                    change and a deletion that read the label first and refuse an unknown id,
                    the fields checked before any request, what each write sends and the MCP

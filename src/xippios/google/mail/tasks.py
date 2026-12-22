@@ -96,23 +96,25 @@ MCP_CAPS: Mapping[str, ResultCap] = {
     # A message is no list: over the default 64 KB core returns the result's first 64 KB
     # as a preview after "result is <n> bytes, over the cap of 65536; " and this note
     # (sdk-core ADR-0038). The task answers a part of the text, the longest that fits this
-    # cap, so only an answer whose headers or attachments' list alone pass it comes back so
-    # (this package's ADR-0002, decision 3 (e)).
+    # cap, so an answer comes back so only where not one character of the text fits under it
+    # beside the rest of the answer, as where the headers or the attachments' list alone pass
+    # it (_in_parts; this package's ADR-0002, decision 3 (e)).
     "get_message": ResultCap(
         note=(
-            "the preview is the first 64 KB of the result, since its headers or its list of "
-            "attachments alone pass the cap and leave no room for a part of its text; read the "
-            "message in a mail client"
+            "the preview is the first 64 KB of the result, since the rest of the answer leaves "
+            "no room under the cap for a part of the message's text, as where its headers or "
+            "its list of attachments alone pass the cap; read the message in a mail client"
         )
     ),
     # A draft is no list either: the task answers a part of its text, the longest that fits
-    # this cap, which its start and limit pick as get_message's do, so only a draft whose
-    # headers or attachments' list alone pass it comes back as the preview.
+    # this cap, which its start and limit pick as get_message's do, so a draft comes back as
+    # the preview only where not one character of its text fits under the cap beside the rest
+    # of the answer, as where its headers or attachments' list alone pass it.
     "get_draft": ResultCap(
         note=(
-            "the preview is the first 64 KB of the result, since the draft's headers or its "
-            "list of attachments alone pass the cap and leave no room for a part of its text; "
-            "read the draft in a mail client"
+            "the preview is the first 64 KB of the result, since the rest of the answer leaves "
+            "no room under the cap for a part of the draft's text, as where its headers or its "
+            "list of attachments alone pass the cap; read the draft in a mail client"
         )
     ),
     # An attachment is no list: over the default 64 KB core returns the result's first 64 KB
@@ -668,8 +670,9 @@ def _in_parts[T](
     sdk-core conventions §8). One window cuts the text and the HTML, so one ``start`` resumes
     both. The part is the longest, of at most ``limit`` characters, whose answer fits the cap of
     ``MCP_CAPS[task]``, measured on the answer at hand as core counts it (sdk-core ADR-0038);
-    where not one character fits beside the headers, it is all that was asked for, and core's
-    preview carries the tool's note. A part short of the end says so in ``meta.notes``, worded
+    where not one character fits beside the rest of the answer, as where the headers or the
+    attachments' list alone pass the cap, it is all that was asked for, and core's preview
+    carries the tool's note. A part short of the end says so in ``meta.notes``, worded
     as ``get_thread`` words a part of a thread, and says where the cap made it shorter than
     asked; ``meta.total`` stays empty (conventions §4).
 

@@ -330,13 +330,23 @@ CAP = ResultCap().max_bytes
 """Core's result cap in bytes, the size of the draft's tool (sdk-core ADR-0038)."""
 
 
-def long_draft(text: str) -> dict[str, Any]:
+NAMED = '"Person {n:03d}" <person{n:03d}@example.com>'
+"""A named address, as ``test_tasks_messages.py`` writes one: 40 bytes as JSON writes it."""
+
+
+def long_draft(text: str, recipients: int = 0) -> dict[str, Any]:
     """NOT RECORDED: ``get_draft/ok``'s answer changed in memory, its message's one
-    ``text/plain`` part holding ``text``, a draft longer than any recorded one (conventions
-    §10, kind 4)."""
+    ``text/plain`` part holding ``text`` and, where ``recipients`` is given, its To and Cc
+    that many named addresses each, a draft longer than any recorded one (conventions §10,
+    kind 4)."""
     draft: dict[str, Any] = answer("get_draft", "ok")
+    payload = draft["message"]["payload"]
     data = text.encode()
-    draft["message"]["payload"]["body"] = {"size": len(data), "data": b64url(data)}
+    payload["body"] = {"size": len(data), "data": b64url(data)}
+    if recipients:
+        many = ", ".join(NAMED.format(n=n) for n in range(recipients))
+        payload["headers"] = [h for h in payload["headers"] if h["name"] not in ("To", "Cc")]
+        payload["headers"] += [{"name": "To", "value": many}, {"name": "Cc", "value": many}]
     return draft
 
 
@@ -432,6 +442,47 @@ async def test_a_draft_past_the_cap_comes_in_parts_that_join_to_its_text(
     assert [part.meta.notes for part in in_python] == [
         payload["meta"].get("notes", []) for payload in parts
     ]
+
+
+@pytest.mark.anyio
+async def test_a_draft_whose_headers_alone_pass_the_cap_keeps_the_preview_and_its_note(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """https://github.com/xippios/sdk-google-mail/issues/171 (sdk-core ADR-0038; ADR-0002,
+    decision 3 (e)): as a message's, where the headers alone pass the cap, here a To and a Cc
+    of 2,000 named addresses each, no part of the text fits beside them, so the task answers
+    all that was asked for: the whole text with no note of its own, or the part that ``start``
+    and ``limit`` pick with its note. Over MCP core's preview, the result's first 64 KB,
+    carries the tool's note, which gives the cause as ``_in_parts`` applies it
+    (https://github.com/xippios/sdk-google-mail/issues/170). NOT RECORDED: ``long_draft``'s
+    answer (conventions §10, kind 4)."""
+    replay_fixture("oauth2_token", "ok")
+    text = "Bis morgen."
+    draft = long_draft(text, recipients=2_000)
+    respx_mock.get(url__startswith=f"{BASE}/drafts/{draft['id']}").respond(200, json=draft)
+    result = tasks.get_draft(DEMO, draft["id"])
+    assert (result.data.message.text, result.meta.notes) == (text, [])
+    part = tasks.get_draft(DEMO, draft["id"], start=2, limit=3)
+    assert part.data.message.text == text[2:5]
+    assert part.meta.notes == [
+        f"{holds(draft['id'], text)}, of which this answer shows 3 from start=2; resume with "
+        "start=5."
+    ]
+    raw = await mcp_call_text(
+        read_server, "google_mail_get_draft", {"account": DEMO, "id": draft["id"]}
+    )
+    capped = json.loads(raw)
+    assert set(capped) == {"note", "preview"}
+    assert len(capped["preview"].encode()) == CAP, "the result's first 64 KB"
+    cap = tasks.MCP_CAPS["get_draft"]
+    assert re.fullmatch(
+        rf"result is \d+ bytes, over the cap of {CAP}; {re.escape(cap.note or '')}", capped["note"]
+    )
+    assert cap.note == (
+        "the preview is the first 64 KB of the result, since the rest of the answer leaves no "
+        "room under the cap for a part of the draft's text, as where its headers or its list "
+        "of attachments alone pass the cap; read the draft in a mail client"
+    )
 
 
 @pytest.mark.parametrize(
