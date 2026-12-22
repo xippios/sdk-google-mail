@@ -1686,7 +1686,8 @@ def test_mcp_caps_name_five_tools_and_the_search_alone_passes_the_default_bytes(
         "in parts, and the start that it names goes on with the thread after it"
     )
     for name in ("get_message", "get_draft"):
-        assert "alone pass the cap" in (tasks.MCP_CAPS[name].note or ""), name
+        note = tasks.MCP_CAPS[name].note or ""
+        assert "leaves no room under the cap for a part of" in note, name
     search = tasks.MCP_CAPS["search_messages"]
     assert (search.max_rows, search.max_bytes) == (ResultCap().max_rows, 160 * 1024)
     assert not search.paged, "a second run of the search reads Gmail again"
@@ -1700,8 +1701,10 @@ async def test_a_message_whose_headers_alone_pass_the_cap_keeps_the_preview_and_
     note. Where the headers alone pass the cap, here a To and a Cc of 2,000 named addresses
     each, no part of the text fits beside them, so the task answers the whole text with no
     note of its own, and over MCP core's preview carries the tool's note, which says why and
-    no longer that no ``start`` resumes the text. NOT RECORDED: ``long_mail``'s answer
-    (conventions §10, kind 4)."""
+    no longer that no ``start`` resumes the text. The note gives the cause as ``_in_parts``
+    applies it, no room beside the rest of the answer, of which such headers are one case
+    (https://github.com/xippios/sdk-google-mail/issues/170). NOT RECORDED: ``long_mail``'s
+    answer (conventions §10, kind 4)."""
     replay_fixture("oauth2_token", "ok")
     message = long_mail("Bis morgen.", recipients=2_000)
     respx_mock.get(url__startswith=f"{BASE}/messages/{message['id']}").respond(200, json=message)
@@ -1717,9 +1720,9 @@ async def test_a_message_whose_headers_alone_pass_the_cap_keeps_the_preview_and_
         rf"result is \d+ bytes, over the cap of {CAP}; {re.escape(cap.note or '')}", capped["note"]
     )
     assert cap.note == (
-        "the preview is the first 64 KB of the result, since its headers or its list of "
-        "attachments alone pass the cap and leave no room for a part of its text; read the "
-        "message in a mail client"
+        "the preview is the first 64 KB of the result, since the rest of the answer leaves no "
+        "room under the cap for a part of the message's text, as where its headers or its list "
+        "of attachments alone pass the cap; read the message in a mail client"
     )
     assert "no start to resume with" not in capped["note"]
 
