@@ -48,8 +48,9 @@ caller's text, and a call that names no sender sends the requests that 0.5.0 sen
   and never the value. Given, the preview and the confirmed call each read the list, one
   request of 1 unit, and an address that the list lacks, or holds neither as the primary nor
   as an alias whose `verification_status` is `accepted`, compared without regard to case, is
-  refused after that read: the refusal says that the list was read and nothing was written,
-  and names `list_send_as` (`_read_sender`).
+  refused after that read: the refusal words each read that the call sent, the draft's or the
+  original's before the list's, says that nothing was written, and names `list_send_as`
+  (`_read_sender`).
 - (c) **The From from the listing.** The header is built with `email.headerregistry.Address`
   from the row, its `display_name` and its `send_as_email`, never from the caller's text
   (`sender_address`). A line break in the name is taken as a space, an empty name writes the
