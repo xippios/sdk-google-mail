@@ -13,7 +13,7 @@ With ``R`` for ``direnv exec . uv run scripts/record_fixture.py``::
     R messages_list one maxResults=1
     R messages_modify insufficient_permissions id=<a message id>
     R list_labels ok
-    R list_send_as primary
+    R list_send_as ok
     R list_messages ok max_results=2
     R list_messages page max_results=2 page_token=<ok.json's nextPageToken>
     R list_messages query q=newer_than:1y

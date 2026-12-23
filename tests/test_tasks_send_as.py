@@ -1,11 +1,11 @@
 """The listing of a mailbox's send-as addresses, ``list_send_as`` (``users.settings.sendAs.list``).
 
 Its wrapper's answer, its models and their fields against the discovery document's ``SendAs``
-and ``SmtpMsa``, its tool and route, and the replays of ``list_send_as/primary``, demo's list
-recorded through the task after the refresh, ``oauth2_token/ok``. Values are read from the
-fixture, not pinned, so a re-recording breaks no assertion on content. The rows built in
-memory, for the rules of the models that the recording does not show, are inputs of their
-tests.
+and ``SmtpMsa``, its tool and route, and the replays of ``list_send_as/ok``, demo's list of
+its primary address and a second one, recorded through the task after the refresh,
+``oauth2_token/ok``. Values are read from the fixture, not pinned, so a re-recording breaks no
+assertion on content. The rows built in memory, for the rules of the models that the
+recording does not show, are inputs of their tests.
 """
 
 import json
@@ -46,8 +46,8 @@ ENDPOINT = "gmail.users.settings.sendAs.list"
 
 
 def recorded_rows() -> list[dict[str, Any]]:
-    """The rows of the recorded list, ``list_send_as/primary``, as Gmail sent them."""
-    fixture = load_fixture(fixture_path(ROOT / "tests" / "fixtures", "list_send_as", "primary"))
+    """The rows of the recorded list, ``list_send_as/ok``, as Gmail sent them."""
+    fixture = load_fixture(fixture_path(ROOT / "tests" / "fixtures", "list_send_as", "ok"))
     rows: list[dict[str, Any]] = json.loads(fixture.response.body)["sendAs"]
     return rows
 
@@ -174,7 +174,7 @@ def test_list_send_as_returns_the_recorded_rows(replay_fixture: ReplayFixture) -
     """One row per address under upstream's fields: one primary and one default, as "Every
     Gmail account has" (``schemas.SendAs``), and the placeholders tell the rows apart."""
     token = replay_fixture("oauth2_token", "ok")
-    route = replay_fixture("list_send_as", "primary")
+    route = replay_fixture("list_send_as", "ok")
     expected = recorded_rows()
     before = datetime.now(UTC)
     result = tasks.list_send_as(DEMO)
@@ -210,7 +210,7 @@ def test_list_send_as_states_when_its_answer_was_retrieved(
     """The time the wrapper's answer came (conventions §4)."""
     at = datetime(2026, 12, 23, 6, 30, tzinfo=UTC)
     replay_fixture("oauth2_token", "ok")
-    replay_fixture("list_send_as", "primary")
+    replay_fixture("list_send_as", "ok")
     dated("settings_send_as_list", at)
     assert tasks.list_send_as(DEMO).meta.retrieved_at == at
 
@@ -219,7 +219,7 @@ def test_list_send_as_states_when_its_answer_was_retrieved(
 async def test_list_send_as_over_mcp(replay_fixture: ReplayFixture) -> None:
     """Each row under the Python names, the relay without a username or a password."""
     replay_fixture("oauth2_token", "ok")
-    replay_fixture("list_send_as", "primary")
+    replay_fixture("list_send_as", "ok")
     payload = await mcp_call(server, "google_mail_list_send_as", {"account": DEMO})
     assert len(payload["data"]) == len(recorded_rows())
     assert "note" not in payload, "the list fits the default cap"

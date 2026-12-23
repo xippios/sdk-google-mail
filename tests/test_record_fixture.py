@@ -300,7 +300,7 @@ def test_a_task_s_arguments_are_typed_by_its_signature(recorder: ModuleType) -> 
     args = recorder.parse_args(["get_message", "ok", "id=abc", "include_html=true"])
     assert args.task_arguments == {"id": "abc", "include_html": True}
     assert recorder.parse_args(["list_labels", "ok"]).task_arguments == {}
-    assert recorder.parse_args(["list_send_as", "primary"]).task_arguments == {}
+    assert recorder.parse_args(["list_send_as", "ok"]).task_arguments == {}
     args = recorder.parse_args(["get_attachment", "text", "message_id=m1", "id=a1"])
     assert args.task_arguments == {"message_id": "m1", "id": "a1"}
 
