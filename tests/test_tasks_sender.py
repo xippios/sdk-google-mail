@@ -9,7 +9,7 @@ accepted, is refused after that read; the From is built from the row, its ``disp
 its ``send_as_email``; an update that names no sender keeps the From of its draft; a reply
 writes no From unless a sender is given.
 
-The tests replay ``list_send_as/ok``, demo's list of 2026-12-22, its primary address with no
+The tests replay ``list_send_as/ok``, demo's list of 2026-12-23, its primary address with no
 name and an accepted alias, each under a placeholder of its own, read from the fixture and
 never pinned; ``get_profile/ok`` and the draft and write recordings of the other test modules
 serve the reads and the writes around it. The recordings of 2026-12-23, one run of the demo
@@ -87,6 +87,23 @@ MESSAGES_GET = "gmail.users.messages.get"
 SENDER_READ = (
     "The mailbox's send-as list was read, one settings.sendAs.list request of 1 quota unit, "
     "and nothing was written."
+)
+DRAFT_THEN_LIST = (
+    "The draft and the mailbox's send-as list were read, a drafts.get of 60 quota units and a "
+    "settings.sendAs.list of 1, and nothing was written."
+)
+HEADERS_THEN_LIST = (
+    "The draft's headers and the mailbox's send-as list were read, a drafts.get of 20 quota "
+    "units and a settings.sendAs.list of 1, and nothing was written."
+)
+ORIGINAL_THEN_LIST = (
+    "The original's headers and the mailbox's send-as list were read, a messages.get of 20 "
+    "quota units and a settings.sendAs.list of 1, and nothing was written."
+)
+DRAFT_ORIGINAL_THEN_LIST = (
+    "The draft, the original's headers and the mailbox's send-as list were read, a drafts.get "
+    "of 60 quota units, a messages.get of 20 and a settings.sendAs.list of 1, and nothing was "
+    "written."
 )
 COMPOSING = ("create_draft", "send_message", "update_draft")
 ANOTHER_SENDER = (
@@ -328,12 +345,26 @@ def test_the_sender_is_matched_without_regard_to_case_and_written_as_listed(
     assert shown(preview)[0] == ("From", from_of(alias))
 
 
-@pytest.mark.parametrize("name", COMPOSING)
-@pytest.mark.parametrize("confirm", [False, True])
+@pytest.mark.parametrize(
+    ("name", "confirm", "said"),
+    [
+        ("create_draft", False, SENDER_READ),
+        ("create_draft", True, SENDER_READ),
+        ("send_message", False, SENDER_READ),
+        ("send_message", True, SENDER_READ),
+        ("update_draft", False, DRAFT_THEN_LIST),
+        ("update_draft", True, HEADERS_THEN_LIST),
+    ],
+)
 def test_an_address_the_list_lacks_is_refused_after_its_read(
-    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter, name: str, confirm: bool
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    name: str,
+    confirm: bool,
+    said: str,
 ) -> None:
-    """Point (b): the refusal says that the list was read and nothing was written, names
+    """Point (b) and conventions §5: the refusal words each read that the call sent, an
+    update's of its draft before the list's, says that nothing was written, names
     ``list_send_as``, and names no address; no write is sent.
 
     NOT RECORDED as such: ``get_draft/ok``, recorded with ``format=full``, answers the
@@ -352,10 +383,51 @@ def test_an_address_the_list_lacks_is_refused_after_its_read(
         "list holds it neither as its primary address nor as an alias; list_send_as (over MCP, "
         "the tool google_mail_list_send_as on the read server) lists them"
     )
-    assert text.endswith(SENDER_READ)
+    assert text.endswith(said)
     assert "example.org" not in text
     assert all(call.startswith("GET ") for call in gmail_calls(respx_mock)), "no write"
     assert gmail_calls(respx_mock)[-1] == "GET settings/sendAs"
+
+
+@pytest.mark.parametrize(
+    ("name", "confirm", "said"),
+    [
+        ("create_draft", False, ORIGINAL_THEN_LIST),
+        ("send_message", True, ORIGINAL_THEN_LIST),
+        ("update_draft", False, DRAFT_ORIGINAL_THEN_LIST),
+        ("update_draft", True, ORIGINAL_THEN_LIST),
+    ],
+)
+def test_a_reply_s_refused_sender_words_the_original_s_read_too(
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    name: str,
+    confirm: bool,
+    said: str,
+) -> None:
+    """Point (b) and conventions §5: a reply reads its original's headers before the list, and
+    an update's preview its draft before both, so the refusal words those reads too; an
+    update that names an original reads no draft when confirmed."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("create_draft", "reply")
+    replay_fixture("list_send_as", "ok")
+    if name == "update_draft" and not confirm:
+        replay_fixture("get_draft", "ok")
+    original = answer("create_draft", "reply")["id"]
+    with pytest.raises(InvalidRequestError) as info:
+        compose_call(
+            name,
+            in_reply_to_message_id=original,
+            send_as_email="nobody@example.org",
+            confirm=confirm,
+        )
+    text = info.value.message
+    assert text.startswith("send_as_email is not an address that account demo sends as")
+    assert text.endswith(said)
+    assert "example.org" not in text
+    calls = gmail_calls(respx_mock)
+    assert all(call.startswith("GET ") for call in calls), "no write"
+    assert calls[-2:] == [f"GET messages/{original}", "GET settings/sendAs"]
 
 
 @pytest.mark.parametrize("status", ["pending", None])
@@ -709,6 +781,19 @@ async def test_each_composing_tool_says_how_to_choose_the_sender(name: str) -> N
     description = " ".join((tool.description or "").split())
     assert "``send_as_email``" in description
     assert "signature" in description
+
+
+@pytest.mark.anyio
+async def test_the_draft_tools_say_that_a_draft_goes_out_from_its_from() -> None:
+    """Points (c) and (d): a draft holds the From that it was stored or updated with, an
+    alias's among them, so ``send_draft`` says that Gmail sends it from that From, and
+    ``update_draft`` that its preview shows the From that it keeps."""
+    tools = {tool.name: tool for tool in await write_server.list_tools()}
+    send = " ".join((tools["google_mail_send_draft"].description or "").split())
+    assert "from the From that it holds, the account's address where it holds none" in send
+    assert "from the account's address," not in send
+    update = " ".join((tools["google_mail_update_draft"].description or "").split())
+    assert "and shows it as ``from_``, or the From that it keeps;" in update
 
 
 # The recordings of 2026-12-23 ------------------------------------------------------------
