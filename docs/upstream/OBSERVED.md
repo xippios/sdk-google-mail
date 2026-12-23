@@ -197,7 +197,7 @@ each `UNREAD`, `TRASH` and `SENT`. The draft, read before and after its update, 
 message carry one `From`.
 
 Which address that From names the recordings do not hold: the recorder writes every address of
-a fixture `user@example.com` and keeps a write's `raw` as `REDACTED`, so the From of a
+a message `user@example.com` and keeps a write's `raw` as `REDACTED`, so the From of a
 read-back reads the same whether Gmail kept the alias's address or put the primary's in its
 place. The live test that sends from the alias compares the address at run time.
 
