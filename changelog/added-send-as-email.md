@@ -5,5 +5,4 @@
   the confirmed call reads it too. An update that names neither an original nor a sender
   keeps the From of its draft, and a preview shows From among the headers where the message
   or the stored draft carries one.
-  (https://github.com/xippios/sdk-google-mail/issues/150,
-  https://github.com/xippios/sdk-google-mail/issues/179)
+  (ADR-0003, https://github.com/xippios/sdk-google-mail/issues/150)
