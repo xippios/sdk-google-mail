@@ -970,15 +970,15 @@ async def update_draft_async(
 ) -> Result[DraftOutcome]:
     r"""Replace a draft's message, sending nothing.
 
-    It keeps its ``id`` and, without ``in_reply_to_message_id``, its conversation and From,
-    or ``send_as_email``'s, with no signature; ``warnings`` names what it drops or risks.
-    Without ``confirm=true`` nothing changes: the answer is a preview. 15 quota units. The
+    It keeps its ``id`` and, without ``in_reply_to_message_id``, its conversation and its
+    From where it names one address, or ``send_as_email``'s, with no signature; ``warnings``
+    names what it drops or risks. Without ``confirm=true`` nothing changes. 15 quota units. The
     preview reads the draft first, as ``google_mail_get_draft`` does, 60 units, and refuses
     an id that names no draft, then the account's address, as ``google_mail_get_profile``
     does, or with ``send_as_email`` the send-as list, 1 unit, and shows it as ``from_``, or
     the From that it keeps; a reply reads the original too, 20 units. The preview sends 2
     requests in 8 attempts, retries counted, 3 in 12 for a reply; the preview's ``reads``
-    names what it read. The confirmed call reads the draft's headers first, 20 units, or the
+    names them. The confirmed call reads the draft's headers first, 20 units, or the
     original, and sends 2 in 5, 3 in 9 with a sender. If the confirmed call fails,
     ``google_mail_get_draft`` on the read server, by ``id``, shows whether it was applied.
 
@@ -1025,9 +1025,10 @@ async def update_draft_async(
             request. The preview reads the send-as list, 1 unit, in the place of the account's
             address, and the confirmed call reads it too, one request more in 4 attempts. No
             signature is added, which Gmail adds in its web interface alone. Omitted, the
-            draft keeps the From it holds, whose address the preview shows as ``from_``; with
-            ``in_reply_to_message_id`` the confirmed call reads no draft, so Gmail sets From
-            to the account's address, and the preview warns where the draft had another.
+            draft keeps the From it holds where that From names one address, which the
+            preview shows as ``from_``; with ``in_reply_to_message_id`` the confirmed call
+            reads no draft, so Gmail sets From to the account's address, and the preview
+            warns where the draft had another.
         confirm: ``true`` replaces the draft's message; ``false`` (the default) only
             previews it.
     """

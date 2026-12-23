@@ -6,8 +6,8 @@ https://github.com/xippios/sdk-google-mail/issues/179, points (b) to (e): a disp
 line break is refused before any request; the mailbox's send-as list is read, 1 unit, in the
 place of the account's address, and an address that it lacks, or holds as an alias not
 accepted, is refused after that read; the From is built from the row, its ``display_name`` and
-its ``send_as_email``; an update that names no sender keeps the From of its draft; a reply
-writes no From unless a sender is given.
+its ``send_as_email``; an update that names no sender keeps the From of its draft where it
+names one address; a reply writes no From unless a sender is given.
 
 The tests replay ``list_send_as/ok``, demo's list of 2026-12-23, its primary address with no
 name and an accepted alias, each under a placeholder of its own, read from the fixture and

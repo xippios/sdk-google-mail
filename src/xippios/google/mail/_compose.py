@@ -56,8 +56,8 @@ An update of a draft that names no original keeps what the draft holds (``Kept``
 draft's ``drafts.get`` read): a draft that answers a message stays in its conversation, its
 ``threadId``, In-Reply-To and References sent again as they stand, an empty Subject keeps
 the draft's (https://github.com/xippios/sdk-google-mail/issues/131), and its From goes again
-where the call chooses no sender (https://github.com/xippios/sdk-google-mail/issues/179, point
-(d)).
+where it names one address and the call chooses no sender
+(https://github.com/xippios/sdk-google-mail/issues/179, point (d)).
 """
 
 import base64
