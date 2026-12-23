@@ -1,6 +1,6 @@
 # ADR-0003: A chosen sender from the send-as list
 
-Status: Accepted · Date: 2026-12-23 · Decided by https://github.com/xippios/sdk-google-mail/issues/179
+Status: Accepted · Date: 2026-12-23 · Decided by https://github.com/xippios/sdk-google-mail/issues/179 · Amended 2026-12-23 by https://github.com/xippios/sdk-google-mail/issues/184
 
 ## Context
 
@@ -28,12 +28,14 @@ The facts it rests on are the snapshot's, under `docs/upstream/`:
 Gmail answered HTTP 200 to `drafts.create`, `drafts.update`, `drafts.send` and
 `messages.send` of messages that the package wrote with the From of an accepted alias, and
 each read-back carries one From (`docs/upstream/OBSERVED.md`). The recorded fixtures write
-every address `user@example.com`, so they do not hold which address that From names.
+every address of a message `user@example.com`, so they do not hold which address that From
+names.
 
 ## Decision
 
 A caller names one of the mailbox's own addresses and nothing else, no From is written from a
-caller's text, and a call that names no sender sends the requests that 0.5.0 sends.
+caller's text, and a call that names no sender sends the requests that 0.5.0 sends, in number
+and order, but for the From that an update keeps by point (d).
 
 - (a) **The listing.** `list_send_as(account)` reads `settings.sendAs.list`, 1 quota unit,
   under either scope set, so it needs no new consent. It answers one row per address, the
@@ -77,8 +79,9 @@ caller's text, and a call that names no sender sends the requests that 0.5.0 sen
 
 - A call with `send_as_email` reads the send-as list, `settings.sendAs.list` of 1 unit: its
   preview in the place of the account's address, `users.getProfile` of 1 unit, and its
-  confirmed call as one request more. A refused address costs that read and writes nothing. A
-  call without it sends the requests that it sent before.
+  confirmed call as one request more. A refused address costs the reads sent up to and with
+  the list's, and writes nothing. A call without it sends the requests that it sent before, in
+  number and order, but for the From that a confirmed update keeps of its draft.
 - A draft whose sender a person chose in Gmail keeps it through an update that names no
   original, and the preview of an update that names one warns that it would lose a From other
   than the account's address.
