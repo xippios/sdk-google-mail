@@ -4,6 +4,49 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: breaking changes bump the minor).
 
+## [0.5.1] - 2026-12-23
+
+### Added
+
+- `create_draft`, `update_draft` and `send_message` take `send_as_email`, one bare address
+  that the mailbox sends as, its primary or an alias that `list_send_as` lists as
+  `accepted`: the From carries that row's display name and address, and no signature. The
+  preview reads the send-as list, 1 quota unit, in the place of the account's address, and
+  the confirmed call reads it too, so a confirmed reply or update with a sender sends 3
+  requests in 9 attempts at most, as each tool's description states, and a sender refused
+  as empty or as not one bare address, or because the list lacks it or holds it as an alias
+  not accepted, is told to choose from `list_send_as`, over MCP `google_mail_list_send_as`
+  on the read server, while one that holds a line break is refused without the list. An
+  update that names neither an original nor a sender keeps the From of its draft where that
+  From names one address, else Gmail sets the account's address, and a preview shows From
+  among the headers where the message or the stored draft carries one.
+  (ADR-0003, https://github.com/xippios/sdk-google-mail/issues/150)
+- `list_send_as` (over MCP `google_mail_list_send_as`) lists the addresses that a mailbox
+  sends as, its primary and each send-as alias, one row each with upstream's fields: the
+  display name, the reply-to address, whether it is the primary and the default, an alias's
+  verification status, its signature and its SMTP relay without the relay's username and
+  password. One request of 1 quota unit, under either scope set.
+  (ADR-0003, https://github.com/xippios/sdk-google-mail/issues/176)
+
+### Changed
+
+- `CLAUDE.md`, the instructions for an agent that works on the package, states the write
+  safety rule with the sender: demo writes to itself and under its own addresses only, and a
+  recording from its alias (`--from-alias`) and the live test of the sender take the first
+  address that the send-as list holds as `accepted` and not as the primary, read at runtime
+  and printed nowhere. Where the list holds none, the recording is refused and the live test
+  fails. It also says how the recorder writes a send-as list into a fixture, which From the
+  composer writes and what a call with `send_as_email` reads.
+  (ADR-0003, https://github.com/xippios/sdk-google-mail/issues/150)
+
+### Fixed
+
+- The note that `google_mail_get_message` and `google_mail_get_draft` give a preview of the
+  result's first 64 KB names its cause as the tasks apply it: the rest of the answer leaves no
+  room under the cap for a part of the text, of which headers or an attachments' list that
+  alone pass the cap are one case, where 0.5.0's note named that case alone.
+  (ADR-0002, https://github.com/xippios/sdk-google-mail/issues/170)
+
 ## [0.5.0] - 2026-12-19
 
 ### Added
