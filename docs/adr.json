@@ -56,7 +56,12 @@
       "status": "Accepted",
       "date": "2026-12-23",
       "decided_by": "https://github.com/xippios/sdk-google-mail/issues/179",
-      "amended": [],
+      "amended": [
+        {
+          "date": "2026-12-23",
+          "by": "https://github.com/xippios/sdk-google-mail/issues/184"
+        }
+      ],
       "amends": [],
       "supersedes": [],
       "other": [],

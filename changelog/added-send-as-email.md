@@ -3,6 +3,6 @@
   `accepted`: the From carries that row's display name and address, and no signature. The
   preview reads the send-as list, 1 quota unit, in the place of the account's address, and
   the confirmed call reads it too. An update that names neither an original nor a sender
-  keeps the From of its draft, and the previews show From among the headers.
-  (https://github.com/xippios/sdk-google-mail/issues/150,
-  https://github.com/xippios/sdk-google-mail/issues/179)
+  keeps the From of its draft, and a preview shows From among the headers where the message
+  or the stored draft carries one.
+  (ADR-0003, https://github.com/xippios/sdk-google-mail/issues/150)
