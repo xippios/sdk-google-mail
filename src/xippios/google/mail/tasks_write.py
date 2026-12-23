@@ -116,6 +116,7 @@ from xippios.core import ValidationError as AnswerShapeError
 from xippios.google.mail import api
 from xippios.google.mail._client import SOURCE, client_for, refused, refused_after
 from xippios.google.mail._compose import (
+    LIST_SEND_AS,
     PREVIEW_LINES,
     REPLY_HEADERS,
     File,
@@ -373,10 +374,7 @@ async def _read_sender(
     wanted = send_as_email.lower()
     rows = answer.payload.send_as
     row = next((each for each in rows if each.send_as_email.lower() == wanted), None)
-    listing = (
-        "list_send_as (over MCP, the tool google_mail_list_send_as on the read server) lists "
-        "them, each alias with its verification status"
-    )
+    listing = f"{LIST_SEND_AS} lists them, each alias with its verification status"
     if row is None:
         raise refused_after(
             f"send_as_email is not an address that account {account} sends as: the mailbox's "
@@ -723,16 +721,16 @@ async def create_draft_async(
     r"""Store a new message as a draft in an account's mailbox, sending nothing.
 
     The draft waits in Drafts until it is sent from Gmail or ``google_mail_delete_draft``
-    deletes it by the ``id`` returned. Gmail sets From to the account's address, or
-    ``send_as_email``'s, and adds no signature. Without ``confirm=true`` nothing is
-    stored: the answer is a preview (``performed`` false) with the sender, the headers, the
-    body's first 10 lines, the attachments and ``warnings``; call again with
-    ``confirm=true``. 10 quota units. The preview reads the account's address, as
-    ``google_mail_get_profile`` does, 1 unit, and shows it as ``from_``; a reply reads the
-    original first, 20 units more. The preview sends 1 request in 4 attempts, retries
-    counted, 2 in 8 for a reply, and the confirmed call 1, 2 in 5 for a reply; the preview's
-    ``reads`` names what it read. If the confirmed call fails, ``google_mail_list_drafts`` on
-    the read server, by ``q``, e.g. ``q="subject:lunch"``, shows whether it was applied.
+    deletes it by its ``id``. From is the account's address, or ``send_as_email``'s, with no
+    signature. Without ``confirm=true`` nothing is stored: the answer is a preview
+    (``performed`` false) with the sender, the headers, the body's first 10 lines, the
+    attachments and ``warnings``. 10 quota units. The preview reads the account's address,
+    as ``google_mail_get_profile`` does, or with ``send_as_email`` the send-as list, 1 unit,
+    and shows it as ``from_``; a reply reads the original first, 20 units. The preview sends
+    1 request in 4 attempts, retries counted, 2 in 8 for a reply, and the confirmed call 1, 2
+    in 5 for a reply or with a sender, 3 in 9 for both; the preview's ``reads`` names what it
+    read. If the confirmed call fails, ``google_mail_list_drafts`` on the read server, by
+    ``q``, shows whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -870,16 +868,15 @@ async def send_message_async(
 ) -> Result[SendOutcome]:
     r"""Send a message from an account to its To, Cc and Bcc recipients, 500 at most.
 
-    Gmail sets From to the account's address, or ``send_as_email``'s, adds no signature and
-    keeps the message in its Sent label; a message sent cannot be called back. Without
-    ``confirm=true`` nothing is sent: the answer is a preview (``performed`` false) with the
-    sender, the headers, the body's first 10 lines, the attachments and ``warnings``, which
-    names a subject left empty; call again with ``confirm=true``. 100 quota units.
-    The preview reads the account's address, as ``google_mail_get_profile`` does, 1 unit,
-    and shows it as ``from_``; a reply reads the original first, 20 units more. The preview
-    sends 1 request in 4 attempts, retries counted, 2 in 8 for a reply, and the confirmed
-    call 1, 2 in 5 for a reply; the preview's ``reads`` names what it read. If the
-    confirmed call fails,
+    From is the account's address, or ``send_as_email``'s, with no signature; the message
+    stays in Sent and cannot be called back. Without ``confirm=true`` nothing is sent: the
+    answer is a preview (``performed`` false) with the sender, the headers, the body's first
+    10 lines, the attachments and ``warnings``, which names a subject left empty. 100 quota
+    units. The preview reads the account's address, as ``google_mail_get_profile`` does, or
+    with ``send_as_email`` the send-as list, 1 unit, and shows it as ``from_``; a reply reads
+    the original first, 20 units. The preview sends 1 request in 4 attempts, retries counted,
+    2 in 8 for a reply, and the confirmed call 1, 2 in 5 for a reply or with a sender, 3 in 9
+    for both; the preview's ``reads`` names what it read. If the confirmed call fails,
     ``google_mail_search_messages`` on the read server with ``q="in:sent"`` shows whether it
     was applied.
 
@@ -971,20 +968,19 @@ async def update_draft_async(
     send_as_email: str | None = None,
     confirm: bool = False,
 ) -> Result[DraftOutcome]:
-    r"""Replace a stored draft's message, sending nothing.
+    r"""Replace a draft's message, sending nothing.
 
-    The draft keeps its ``id`` and, without ``in_reply_to_message_id``, its conversation and
-    From, or ``send_as_email``'s, with no signature; ``warnings`` names what it drops or
-    risks. Without ``confirm=true`` nothing changes: the answer is a preview; call again with
-    ``confirm=true``. 15 quota units. The preview reads the draft first, as
-    ``google_mail_get_draft`` does, 60 units, and refuses an id that names no draft, then the
-    account's address, as ``google_mail_get_profile`` does, 1 unit, and shows it as
-    ``from_``, or the From that it keeps; a reply reads the original too, 20 units. The
-    confirmed call reads the draft's headers first, 20 units, or a reply's original. The
-    preview sends 2 requests in 8 attempts, retries counted, 3 in 12 for a reply, and the
-    confirmed call 2 in 5; the preview's ``reads`` names what it read. If the confirmed call
-    fails, ``google_mail_get_draft`` on the read server, by ``id``, shows whether it was
-    applied.
+    It keeps its ``id`` and, without ``in_reply_to_message_id``, its conversation and From,
+    or ``send_as_email``'s, with no signature; ``warnings`` names what it drops or risks.
+    Without ``confirm=true`` nothing changes: the answer is a preview. 15 quota units. The
+    preview reads the draft first, as ``google_mail_get_draft`` does, 60 units, and refuses
+    an id that names no draft, then the account's address, as ``google_mail_get_profile``
+    does, or with ``send_as_email`` the send-as list, 1 unit, and shows it as ``from_``, or
+    the From that it keeps; a reply reads the original too, 20 units. The preview sends 2
+    requests in 8 attempts, retries counted, 3 in 12 for a reply; the preview's ``reads``
+    names what it read. The confirmed call reads the draft's headers first, 20 units, or the
+    original, and sends 2 in 5, 3 in 9 with a sender. If the confirmed call fails,
+    ``google_mail_get_draft`` on the read server, by ``id``, shows whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
