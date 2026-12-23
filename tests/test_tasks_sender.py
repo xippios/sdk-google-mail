@@ -873,6 +873,20 @@ async def test_the_draft_tools_say_that_a_draft_goes_out_from_its_from() -> None
     assert "and shows it as ``from_``, or the From that it keeps;" in update
 
 
+@pytest.mark.anyio
+async def test_update_draft_says_that_it_keeps_a_from_of_one_address_alone() -> None:
+    """Point (d): ``Kept.of`` keeps the draft's From where it names one address and no other
+    (``test_an_update_keeps_a_from_that_names_one_address_and_no_other``), so the tool's
+    description and the line of ``send_as_email`` name that limit
+    (https://github.com/xippios/sdk-google-mail/issues/193)."""
+    tools = {tool.name: tool for tool in await write_server.list_tools()}
+    tool = tools["google_mail_update_draft"]
+    description = " ".join((tool.description or "").split())
+    assert "its conversation and its From where it names one address," in description
+    line = " ".join(str(tool.input_schema["properties"]["send_as_email"]["description"]).split())
+    assert "Omitted, the draft keeps the From it holds where that From names one address" in line
+
+
 # The recordings of 2026-12-23 ------------------------------------------------------------
 
 RECORDED_SUBJECT = f"{MARK} alias"
