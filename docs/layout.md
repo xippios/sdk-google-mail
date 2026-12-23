@@ -103,7 +103,8 @@ tests/
                    write server (core's assert_write_tools) and the live tests' safety helper
   test_tasks_send_as.py  list_send_as: its wrapper's answer, its models' fields against the
                    discovery document's SendAs and SmtpMsa, a relay's username and password
-                   left out, and its tool of the read server and its HTTP route
+                   left out, its tool of the read server and its HTTP route, and the replays
+                   of the recorded list, its time and its MCP call
   test_record_fixture.py  the recorder's step, its check, the refused reads it records, a
                    spent quota's 403 not among them, a send-as list's placeholders and fixed
                    words, and its write safety rule, an update's empty subject that keeps

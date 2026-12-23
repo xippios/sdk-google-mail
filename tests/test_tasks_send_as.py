@@ -1,19 +1,33 @@
 """The listing of a mailbox's send-as addresses, ``list_send_as`` (``users.settings.sendAs.list``).
 
 Its wrapper's answer, its models and their fields against the discovery document's ``SendAs``
-and ``SmtpMsa``, and its tool and route; the rows built in memory, for the rules of the
-models that a recording of demo's mailbox does not show, are inputs of their tests.
+and ``SmtpMsa``, its tool and route, and the replays of ``list_send_as/primary``, demo's list
+recorded through the task after the refresh, ``oauth2_token/ok``. Values are read from the
+fixture, not pinned, so a re-recording breaks no assertion on content. The rows built in
+memory, for the rules of the models that the recording does not show, are inputs of their
+tests.
 """
 
 import json
 import typing
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 from xippios.core import Answer
+from xippios.core.testing import (
+    ReplayFixture,
+    assert_time_between,
+    fixture_path,
+    load_fixture,
+    mcp_call,
+    sent_urls,
+)
 
-from xippios.google.mail import api
+from xippios.google.mail import api, tasks
+from xippios.google.mail._client import DEMO, SOURCE
 from xippios.google.mail.http import router
 from xippios.google.mail.mcp import server
 from xippios.google.mail.models import (
@@ -27,6 +41,15 @@ from xippios.google.mail.models import (
 ROOT = Path(__file__).resolve().parents[1]
 DISCOVERY = json.loads((ROOT / "docs/upstream/discovery.json").read_text("utf-8"))
 SCHEMAS = DISCOVERY["schemas"]
+BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
+ENDPOINT = "gmail.users.settings.sendAs.list"
+
+
+def recorded_rows() -> list[dict[str, Any]]:
+    """The rows of the recorded list, ``list_send_as/primary``, as Gmail sent them."""
+    fixture = load_fixture(fixture_path(ROOT / "tests" / "fixtures", "list_send_as", "primary"))
+    rows: list[dict[str, Any]] = json.loads(fixture.response.body)["sendAs"]
+    return rows
 
 
 def test_the_wrapper_returns_core_s_answer_of_the_list() -> None:
@@ -142,3 +165,64 @@ async def test_the_read_server_serves_the_list_as_a_tool_of_the_account_alone() 
     assert len(tool.description or "") < 1000
     routes = {(route.path, *sorted(route.methods)) for route in router.routes}  # type: ignore[attr-defined]
     assert ("/google-mail/list_send_as", "GET") in routes
+
+
+# The recorded list ---------------------------------------------------------------------
+
+
+def test_list_send_as_returns_the_recorded_rows(replay_fixture: ReplayFixture) -> None:
+    """One row per address under upstream's fields: one primary and one default, as "Every
+    Gmail account has" (``schemas.SendAs``), and the placeholders tell the rows apart."""
+    token = replay_fixture("oauth2_token", "ok")
+    route = replay_fixture("list_send_as", "primary")
+    expected = recorded_rows()
+    before = datetime.now(UTC)
+    result = tasks.list_send_as(DEMO)
+    after = datetime.now(UTC)
+    rows = result.data
+    assert all(isinstance(row, SendAs) for row in rows)
+    assert [row.send_as_email for row in rows] == [row["sendAsEmail"] for row in expected]
+    assert len({row.send_as_email for row in rows}) == len(rows), "a placeholder each"
+    assert [row.is_primary for row in rows] == [row.get("isPrimary") for row in expected]
+    assert [row.is_default for row in rows] == [row.get("isDefault") for row in expected]
+    assert [row.verification_status for row in rows] == [
+        row.get("verificationStatus") for row in expected
+    ]
+    assert [row.display_name for row in rows] == [row.get("displayName") for row in expected]
+    assert [row.signature for row in rows] == [row.get("signature") for row in expected]
+    assert sum(1 for row in rows if row.is_primary) == 1
+    assert sum(1 for row in rows if row.is_default) == 1
+    for row, sent in zip(rows, expected, strict=True):
+        relay = sent.get("smtpMsa")
+        assert row.smtp_msa == (None if relay is None else SmtpMsa.model_validate(relay))
+    meta = result.meta
+    assert (meta.source, meta.endpoint, meta.tenant) == (SOURCE, ENDPOINT, DEMO)
+    assert meta.request == {"account": DEMO}
+    assert (meta.published_at, meta.vintage, meta.total, meta.notes) == (None, None, None, [])
+    assert_time_between(meta.retrieved_at, before, after)
+    assert sent_urls(route) == [f"{BASE}/settings/sendAs"]
+    assert token.call_count == 1
+
+
+def test_list_send_as_states_when_its_answer_was_retrieved(
+    replay_fixture: ReplayFixture, dated: Callable[..., None]
+) -> None:
+    """The time the wrapper's answer came (conventions §4)."""
+    at = datetime(2026, 12, 23, 6, 30, tzinfo=UTC)
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("list_send_as", "primary")
+    dated("settings_send_as_list", at)
+    assert tasks.list_send_as(DEMO).meta.retrieved_at == at
+
+
+@pytest.mark.anyio
+async def test_list_send_as_over_mcp(replay_fixture: ReplayFixture) -> None:
+    """Each row under the Python names, the relay without a username or a password."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("list_send_as", "primary")
+    payload = await mcp_call(server, "google_mail_list_send_as", {"account": DEMO})
+    assert len(payload["data"]) == len(recorded_rows())
+    assert "note" not in payload, "the list fits the default cap"
+    assert {"send_as_email", "is_primary", "is_default"} <= set(payload["data"][0])
+    relays = [row["smtp_msa"] for row in payload["data"] if row["smtp_msa"] is not None]
+    assert all(set(relay) == {"host", "port", "security_mode"} for relay in relays)
