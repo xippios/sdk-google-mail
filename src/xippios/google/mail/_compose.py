@@ -16,10 +16,19 @@ size: Gmail's refusal of a message too large for ``raw`` is classified as it com
 upload that a larger message takes stays out (https://github.com/xippios/sdk-google-mail/issues/95).
 
 The message carries To, Cc, Bcc, Subject and, for a reply, In-Reply-To and References;
-``From`` is left out, and so are ``Date`` and ``Message-ID``: Gmail sets them for the
-account whose bearer sends (``docs/upstream/OBSERVED.md``).
+``Date`` and ``Message-ID`` are left out, and so is ``From`` unless the caller chose a sender
+or an update keeps its draft's: Gmail sets them for the account whose bearer sends
+(``docs/upstream/OBSERVED.md``).
 ``Bcc`` stays in the text: ``messages.send`` "Sends the specified message to the
 recipients in the ``To``, ``Cc``, and ``Bcc`` headers".
+
+A chosen sender is one bare address, ``send_as_email``, checked before any request
+(``check_sender``), never a display name or a header the caller writes: the From is built
+from the row of the mailbox's send-as list that names it (``sender_address``), its
+``display_name`` and its ``send_as_email``, a line break in the name taken as a space and an
+empty name written as the bare address (https://github.com/xippios/sdk-google-mail/issues/179,
+point (c)). Gmail adds an address's signature in its web interface alone, so the message
+carries none.
 
 Every value is checked before anything is sent (``addresses``, ``check_recipients``,
 ``check_subject``, ``check_attachments``, ``check_html``): an address list is a list, each
@@ -45,8 +54,10 @@ value, goes out as a space, the whitespace that a folded header unfolds to (``Re
 
 An update of a draft that names no original keeps what the draft holds (``Kept``, from the
 draft's ``drafts.get`` read): a draft that answers a message stays in its conversation, its
-``threadId``, In-Reply-To and References sent again as they stand, and an empty Subject keeps
-the draft's (https://github.com/xippios/sdk-google-mail/issues/131).
+``threadId``, In-Reply-To and References sent again as they stand, an empty Subject keeps
+the draft's (https://github.com/xippios/sdk-google-mail/issues/131), and its From goes again
+where the call chooses no sender (https://github.com/xippios/sdk-google-mail/issues/179, point
+(d)).
 """
 
 import base64
@@ -60,14 +71,17 @@ from email.message import EmailMessage
 
 import idna
 import pydantic
+from xippios.core import ValidationError as AnswerShapeError
 
-from xippios.google.mail._client import refused
+from xippios.google.mail._client import SOURCE, refused
 from xippios.google.mail._decode import header_value
+from xippios.google.mail.api.settings_send_as_list import ENDPOINT as SEND_AS_LIST
 from xippios.google.mail.models import (
     AttachedFile,
     Message,
     MessagePartHeader,
     OutgoingAttachment,
+    SendAs,
 )
 
 __all__ = [
@@ -83,16 +97,18 @@ __all__ = [
     "check_attachments",
     "check_html",
     "check_recipients",
+    "check_sender",
     "check_subject",
     "compose",
     "encode_raw",
     "preview_headers",
+    "sender_address",
     "stored_headers",
 ]
 
 POLICY = email.policy.SMTP.clone(cte_type="7bit")
 """CRLF line ends, 78-character lines, and nothing but US-ASCII in the text."""
-PREVIEW_HEADERS = ("To", "Cc", "Bcc", "Subject", "In-Reply-To", "References")
+PREVIEW_HEADERS = ("From", "To", "Cc", "Bcc", "Subject", "In-Reply-To", "References")
 """The headers a preview shows, each only when set, in this order."""
 PREVIEW_LINES = 10
 """How many of the body's lines a preview shows."""
@@ -182,6 +198,82 @@ def addresses(name: str, values: object, *, required: bool) -> list[Address]:
     if required and not values:
         raise refused(f"{name} takes one address at least, e.g. ['alice@example.com']")
     return [_one_address(f"{name}[{index}]", value) for index, value in enumerate(values)]
+
+
+def check_sender(value: object) -> str | None:
+    """``send_as_email`` when it is ``None`` or one bare address, checked before any request.
+
+    The address alone, as a row of ``list_send_as`` names it, ``alias@example.com``: no
+    display name, no angle brackets and no line break, since the From's name comes from the
+    mailbox's send-as list and never from the caller's text.
+
+    Raises:
+        InvalidRequestError: ``value`` is not text, holds a line break, or is not one address
+            with a domain and nothing else; the refusal names the argument, never the value.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise refused(
+            "send_as_email is one bare address that the mailbox sends as, e.g. "
+            "'alias@example.com', as list_send_as lists them"
+        )
+    if _breaks_a_line(value):
+        raise refused("send_as_email must not hold a line break")
+    header = _REGISTRY("From", value)
+    found: tuple[Address, ...] = getattr(header, "addresses", ())
+    bare = (
+        not header.defects
+        and len(found) == 1
+        and bool(found[0].username)
+        and bool(found[0].domain)
+        and not found[0].display_name
+        and found[0].addr_spec == value.strip()
+    )
+    if not bare:
+        raise refused(
+            "send_as_email is one bare address, e.g. 'alias@example.com', without a display "
+            "name or angle brackets: the From takes its name from the mailbox's send-as list, "
+            "which list_send_as lists"
+        )
+    return value.strip()
+
+
+def sender_address(row: SendAs) -> Address:
+    """The From of a message sent as ``row``, a row of the mailbox's send-as list.
+
+    Its ``display_name`` and its ``send_as_email``, never the caller's text: a line break in
+    the name, which the library refuses in a header value, is taken as a space, and an empty
+    name writes the bare address. A domain outside ASCII goes out in its IDNA form, as a
+    recipient's does.
+
+    Raises:
+        ValidationError: The row's ``send_as_email`` is not one address with a domain.
+    """
+    parsed = _REGISTRY("From", row.send_as_email)
+    found: tuple[Address, ...] = getattr(parsed, "addresses", ())
+    if parsed.defects or len(found) != 1 or not found[0].username or not found[0].domain:
+        raise AnswerShapeError(
+            f"{SEND_AS_LIST} answered a send_as_email that is not one address",
+            raw=None,
+            source=SOURCE,
+        )
+    (address,) = found
+    domain = address.domain
+    if not domain.isascii():
+        try:
+            domain = idna.encode(domain, uts46=True).decode("ascii")
+        except idna.IDNAError:
+            raise AnswerShapeError(
+                f"{SEND_AS_LIST} answered a send_as_email whose domain is no valid "
+                "internationalized domain name",
+                raw=None,
+                source=SOURCE,
+            ) from None
+    name = _one_line(row.display_name) or ""
+    return Address(
+        display_name=name if name.strip() else "", username=address.username, domain=domain
+    )
 
 
 def check_recipients(*lists: Sequence[Address]) -> None:
@@ -382,6 +474,29 @@ def _stated(value: str | None) -> str | None:
     return line if line is not None and line.strip() else None
 
 
+def _stored_sender(value: str | None) -> Address | None:
+    """A stored From as one address, on one line, a domain outside ASCII in its IDNA form.
+
+    ``None`` where ``value`` is empty or names no single address with a domain, which the
+    update then does not write.
+    """
+    line = _stated(value)
+    if line is None:
+        return None
+    parsed = _REGISTRY("From", line)
+    found: tuple[Address, ...] = getattr(parsed, "addresses", ())
+    if parsed.defects or len(found) != 1 or not found[0].username or not found[0].domain:
+        return None
+    (address,) = found
+    if address.domain.isascii():
+        return address
+    try:
+        domain = idna.encode(address.domain, uts46=True).decode("ascii")
+    except idna.IDNAError:
+        return None
+    return Address(display_name=address.display_name, username=address.username, domain=domain)
+
+
 @dataclass(frozen=True, slots=True)
 class Kept:
     """What an update keeps of the draft it changes, where the call names no original.
@@ -391,20 +506,25 @@ class Kept:
     update sends its ``threadId`` and both headers again as the draft holds them, the
     discovery document's rule for joining a thread (the module docstring). A draft that
     answers none keeps no ``threadId``, and Gmail gives the new message a conversation of its
-    own, which held the draft alone. An empty Subject keeps the draft's. Each header is taken
-    on one line, as ``Reply.of`` takes the original's.
+    own, which held the draft alone. An empty Subject keeps the draft's. The draft's From
+    goes again where the call chooses no sender, as Gmail stored it, where it names one
+    address; a From that names none or several is not kept, and Gmail sets the account's.
+    Each header is taken on one line, as ``Reply.of`` takes the original's.
 
     Attributes:
         thread_id: The draft's ``threadId`` where it answers a message; else ``None``.
         in_reply_to: The draft's In-Reply-To, if any.
         references: The draft's References, if any.
         subject: The draft's Subject, if any.
+        sender: The draft's From as one address, its display name kept; ``None`` where the
+            draft has no From that names one address.
     """
 
     thread_id: str | None
     in_reply_to: str | None
     references: str | None
     subject: str | None
+    sender: Address | None = None
 
     @classmethod
     def of(cls, thread_id: str | None, headers: list[MessagePartHeader]) -> "Kept":
@@ -417,6 +537,7 @@ class Kept:
             in_reply_to=in_reply_to,
             references=references,
             subject=_stated(header_value(headers, "Subject")),
+            sender=_stored_sender(header_value(headers, "From")),
         )
 
     def in_reply_to_header(self) -> str | None:
@@ -442,8 +563,9 @@ def compose(
     reply: Reply | Kept | None = None,
     html: str | None = None,
     files: Sequence[File] = (),
+    sender: Address | None = None,
 ) -> EmailMessage:
-    """The message: its headers, its ``text/plain`` part in UTF-8, no ``From``.
+    """The message: its headers, its ``text/plain`` part in UTF-8, a ``From`` where given.
 
     An ``html`` part goes beside the text in a ``multipart/alternative``, and the files after
     them in a ``multipart/mixed`` (the module docstring).
@@ -460,8 +582,13 @@ def compose(
         html: The HTML part, e.g. ``"<p>Thanks, see you on <b>Friday</b>.</p>"``; ``None``
             for none.
         files: The attachments, from ``check_attachments``.
+        sender: The From, a row of the send-as list as ``sender_address`` builds it or what
+            an update keeps of its draft (``Kept.sender``); ``None`` writes none, and Gmail
+            sets the account's address.
     """
     message = EmailMessage(policy=POLICY)
+    if sender is not None:
+        message["From"] = sender
     message["To"] = ", ".join(str(address) for address in to)
     if cc:
         message["Cc"] = ", ".join(str(address) for address in cc)

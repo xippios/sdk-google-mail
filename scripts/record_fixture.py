@@ -80,6 +80,22 @@ and, under demo's write grant (``gmail.modify``), in this order::
     R delete_draft kept id=<that id> confirm=true
     R trash_message kept id=<the id send_message/kept.json answered> confirm=true
 
+and, once demo's mailbox holds an alias that Gmail lists as ``accepted``, the recordings of a
+chosen sender, in this order, each id printed by the ``sent:`` line of the write before it::
+
+    R create_draft alias_preview subject="xippios-live alias" body=<text> --from-alias
+    R create_draft alias subject="xippios-live alias" body=<text> --from-alias confirm=true
+    R get_draft alias id=<the id create_draft/alias_2.json answered>
+    R update_draft alias id=<that id> subject= body=<text> confirm=true
+    R get_draft alias_updated id=<that id>
+    R send_draft alias id=<that id> confirm=true
+    R get_message alias id=<the id send_draft/alias.json answered>
+    R trash_message alias id=<that id> confirm=true
+    R send_message alias subject="xippios-live alias send" body=<text> --from-alias
+      confirm=true
+    R get_message alias_sent id=<the id send_message/alias_2.json answered>
+    R trash_message alias_sent id=<that id> confirm=true
+
 the reads of the drafts, the sent draft and its reply's thread, those of the attached
 message and its two files, the reads of the label between its making and its change and
 after its deletion, the search of a marked message in the trash before its restore, and the
@@ -116,14 +132,20 @@ grant without ``gmail.modify`` upstream refuses it (the scope refusal,
 ``docs/upstream/OBSERVED.md``), and under one with it, an empty modify changes no label.
 
 A write task's name (``WRITE_TASKS``) records through the task the same way, under the
-write safety rule (``CLAUDE.md``, Gmail specifics): demo writes to itself only, and every
-message it writes carries ``MARK``, ``xippios-live``, in its Subject.
+write safety rule (``CLAUDE.md``, Gmail specifics): demo writes to itself only, under its own
+addresses only, and every message it writes carries ``MARK``, ``xippios-live``, in its
+Subject.
 
 - ``to``, ``cc`` and ``bcc`` are no parameters of a recording, refused before any
   request: a composing task (``create_draft``, ``update_draft``, ``send_message``) is sent
   to demo's own address alone, which the recorder reads from ``users.getProfile`` at the moment it
   records (1 unit, not recorded), never from a file or a variable; ``self_only`` then
   refuses, before the task runs, a To, Cc or Bcc that is not that address.
+- ``send_as_email`` is no parameter of a recording either, refused before any request: a
+  composing task goes from demo's default address, or, with ``--from-alias``, from the first
+  address that ``users.settings.sendAs.list`` holds as ``accepted`` and not as the primary,
+  read at the moment it records (1 unit, not recorded) and printed nowhere; a list without
+  such an alias refuses the recording before any write (``alias_of``).
 - A composing task's ``subject`` carries ``MARK``, or the recording is refused before any
   request; an ``update_draft`` that names no original may take an empty ``subject``, which
   keeps the draft's own, held to the marker below (``keeps_subject``).
@@ -316,7 +338,7 @@ from xippios.google.mail._client import (
     client_for,
     refresh_auth,
 )
-from xippios.google.mail.models import OutgoingAttachment
+from xippios.google.mail.models import OutgoingAttachment, SendAs, VerificationStatus
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -403,6 +425,9 @@ MARKED_LABELS = frozenset({"update_label", "delete_label"})
 """The write tasks on a stored label: only one whose name carries ``MARK``."""
 RECIPIENTS = ("to", "cc", "bcc")
 """The address parameters, which the recorder fills and the command line never names."""
+SENDER = "send_as_email"
+"""The sender parameter of a composing task, which the recorder fills with ``--from-alias``
+alone and the command line never names."""
 
 
 def units_of(url: str, method: str = "GET") -> int | None:
@@ -499,7 +524,7 @@ def task_arguments(name: str, pairs: Sequence[tuple[str, str]]) -> dict[str, Any
     paths (``attached_file``), a ``bool`` takes ``true`` or ``false``, an ``int`` digits, a
     model, such as a label's ``LabelColor``, a JSON object;
     ``account`` is never one, the recorder's account is demo, and neither are a composing
-    task's ``to``, ``cc`` and ``bcc``, which it fills.
+    task's ``to``, ``cc``, ``bcc`` and ``send_as_email``, which it fills.
 
     Raises:
         ValueError: An unknown or repeated parameter, a value of the wrong kind, a file to
@@ -507,7 +532,7 @@ def task_arguments(name: str, pairs: Sequence[tuple[str, str]]) -> dict[str, Any
     """
     fn = RECORDED_TASKS[name]
     hints = typing.get_type_hints(fn)
-    filled = ("account", *RECIPIENTS) if name in COMPOSING else ("account",)
+    filled = ("account", *RECIPIENTS, SENDER) if name in COMPOSING else ("account",)
     parameters = {
         key: p for key, p in inspect.signature(fn).parameters.items() if key not in filled
     }
@@ -893,7 +918,15 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         action="store_true",
         help="a Gmail operation: a nonsense bearer and no refresh",
     )
+    parser.add_argument(
+        "--from-alias",
+        action="store_true",
+        help=f"{', '.join(sorted(COMPOSING))}: send as demo's first accepted alias, read from "
+        "users.settings.sendAs.list",
+    )
     args = parser.parse_intermixed_args(argv)
+    if args.from_alias and args.operation not in COMPOSING:
+        parser.error(f"--from-alias is for {', '.join(sorted(COMPOSING))}")
     if args.operation != TOKEN and args.operation not in OPERATIONS | RECORDED_TASKS.keys():
         parser.error(
             f"operation {args.operation!r}: use {TOKEN}, one of {sorted(OPERATIONS)} or a task "
@@ -916,6 +949,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
             parser.error(
                 "demo writes to itself only: the recorder sends to demo's own address, read "
                 "from users.getProfile; to, cc and bcc are not parameters"
+            )
+        if args.operation in COMPOSING and SENDER in args.params:
+            parser.error(
+                "demo sends under its own addresses only: --from-alias sends as demo's alias, "
+                "read from users.settings.sendAs.list; send_as_email is not a parameter"
             )
         try:
             args.task_arguments = task_arguments(args.operation, pairs)
@@ -986,6 +1024,30 @@ async def demo_address_async() -> str:
     return answer.payload.email_address
 
 
+def alias_of(rows: Sequence[SendAs]) -> str | None:
+    """The first address of ``rows`` that Gmail holds as an accepted alias.
+
+    In the list's order, ``accepted`` and not the primary; ``None`` where it holds none.
+    """
+    return next(
+        (
+            row.send_as_email
+            for row in rows
+            if row.is_primary is not True and row.verification_status == VerificationStatus.ACCEPTED
+        ),
+        None,
+    )
+
+
+async def demo_alias_async() -> str | None:
+    """Demo's alias, ``alias_of`` its send-as list, outside any recording; never printed.
+
+    One ``settings.sendAs.list``, 1 unit, read at the moment the recorder records.
+    """
+    answer = await api.settings_send_as_list(client_for(DEMO))
+    return alias_of(answer.payload.send_as)
+
+
 async def draft_headers_async(draft_id: str) -> dict[str, list[str]]:
     """The headers of a draft's message, by lower-case name (``format=metadata``, 20 units).
 
@@ -1017,12 +1079,16 @@ async def label_name_async(label_id: str) -> str:
     return answer.payload.name
 
 
-def prepare_write(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+def prepare_write(
+    name: str, arguments: dict[str, Any], *, from_alias: bool = False
+) -> dict[str, Any]:
     """A write task's arguments under the write safety rule, checked before it runs.
 
     A draft to change, send or delete must carry ``MARK``, read first; a composing task is
     addressed to demo's own address alone (``to``), which ``self_only`` checks, and so is a
-    draft to send, by the To, Cc and Bcc that it holds; a message to modify or trash must
+    draft to send, by the To, Cc and Bcc that it holds; with ``from_alias`` a composing task
+    goes from demo's alias (``send_as_email``), the first that its send-as list holds as
+    accepted and not as the primary, read after the profile; a message to modify or trash must
     carry ``MARK``, and so must the name of a label to change or delete, read first.
 
     Raises:
@@ -1045,6 +1111,15 @@ def prepare_write(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         print("checked: GET profile (1 quota unit)")  # noqa: T201
         arguments = {**arguments, "to": [own]}
         self_only(arguments, own)
+        if from_alias:
+            alias = sync(demo_alias_async)()
+            print("checked: GET the send-as list (1 quota unit)")  # noqa: T201
+            if alias is None:
+                raise ValueError(
+                    "demo's send-as list holds no alias that Gmail accepted beside the primary "
+                    "address"
+                )
+            arguments = {**arguments, SENDER: alias}
     elif name in MARKED_MESSAGES:
         marked = sync(is_marked_async)(arguments["id"])
         print("checked: GET the message's Subject (20 quota units)")  # noqa: T201
@@ -1549,7 +1624,7 @@ def record_task(args: argparse.Namespace) -> int:
     error: XippiosError | None = None
     try:
         if args.operation in WRITE_TASKS:
-            arguments = prepare_write(args.operation, arguments)
+            arguments = prepare_write(args.operation, arguments, from_alias=args.from_alias)
         task_exchanges(args.operation, arguments, responses)
     except ValueError as refused:  # the write safety rule; names why, never a value
         print(f"nothing written: {args.operation} refused: {refused}")  # noqa: T201
