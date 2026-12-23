@@ -23,7 +23,9 @@ the recordings of that day, whose requests were sent for an update that keeps a 
 conversation (https://github.com/xippios/sdk-google-mail/issues/131) and, in three reads, for
 the refusals of an attachment id and of label ids
 (https://github.com/xippios/sdk-google-mail/issues/126,
-https://github.com/xippios/sdk-google-mail/issues/127).
+https://github.com/xippios/sdk-google-mail/issues/127). Those of 2026-12-23 come from the
+recordings of that day, whose requests were sent for a message from one of the mailbox's
+addresses (https://github.com/xippios/sdk-google-mail/issues/150).
 
 ## Refusals
 
@@ -178,6 +180,39 @@ Probe: 2026-12-04, `gmail.users.messages.send` of a message with a text file and
 each file; samples `tests/fixtures/send_message/attached.json`,
 `tests/fixtures/get_message/attached.json`, `tests/fixtures/get_attachment/text.json` and
 `tests/fixtures/get_attachment/pdf.json`.
+
+### Gmail takes a message whose From names an accepted alias
+
+`discovery.json` says of a send-as row's `sendAsEmail` "The email address that appears in the
+"From:" header for mail sent using this alias." and of its `smtpMsa` that it is "An optional
+SMTP service that will be used as an outbound relay for mail sent using this alias.", but not
+how a message sent through the API names its alias. The package writes such a message's From
+from the row of `settings.sendAs.list` that `send_as_email` names. Gmail answered HTTP 200 to
+`drafts.create` and `messages.send` of a message with the From of the mailbox's one accepted
+alias, whose row names a relay in `smtpMsa`, to `drafts.update` of that draft with the From
+that the package kept from it, and to `drafts.send` of the updated draft. The two messages,
+each sent to the mailbox itself, came back in the send's answer under `UNREAD`, `SENT` and
+`INBOX`, as the message of the note on `messages.untrash` below did, and `messages.trash` left
+each `UNREAD`, `TRASH` and `SENT`. The draft, read before and after its update, and each sent
+message carry one `From`.
+
+Which address that From names the recordings do not hold: the recorder writes every address of
+a fixture `user@example.com` and keeps a write's `raw` as `REDACTED`, so the From of a
+read-back reads the same whether Gmail kept the alias's address or put the primary's in its
+place. The live test that sends from the alias compares the address at run time.
+
+Probe: 2026-12-23, `gmail.users.settings.sendAs.list`, then `gmail.users.drafts.create`,
+`gmail.users.drafts.get` with `format=full`, `gmail.users.drafts.update` after its read with
+`format=metadata`, `gmail.users.drafts.get` again, `gmail.users.drafts.send`,
+`gmail.users.messages.get` with `format=full` and `gmail.users.messages.trash` of the sent
+message, then `gmail.users.messages.send`, `gmail.users.messages.get` and
+`gmail.users.messages.trash` of a message from the alias; samples
+`tests/fixtures/create_draft/alias.json`, `tests/fixtures/create_draft/alias_2.json`,
+`tests/fixtures/get_draft/alias.json`, `tests/fixtures/update_draft/alias_2.json`,
+`tests/fixtures/get_draft/alias_updated.json`, `tests/fixtures/send_draft/alias.json`,
+`tests/fixtures/get_message/alias.json`, `tests/fixtures/trash_message/alias.json`,
+`tests/fixtures/send_message/alias_2.json`, `tests/fixtures/get_message/alias_sent.json` and
+`tests/fixtures/trash_message/alias_sent.json`.
 
 ## Messages
 

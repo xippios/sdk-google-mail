@@ -1,0 +1,61 @@
+{
+  "recorded_at": "2026-12-23T07:31:36.603486Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts/r-4004519547065468788?format=metadata"
+  },
+  "response": {
+    "body": "{\n  \"id\": \"r-4004519547065468788\",\n  \"message\": {\n    \"id\": \"1a2a1cfca88550b8\",\n    \"threadId\": \"1a2a1cfca88550b8\",\n    \"labelIds\": [\n      \"DRAFT\"\n    ],\n    \"snippet\": \"Written by the xippios-google-mail fixture recorder.\",\n    \"payload\": {\n      \"mimeType\": \"text/plain\",\n      \"headers\": [\n        {\n          \"name\": \"From\",\n          \"value\": \"User <user@example.com>\"\n        },\n        {\n          \"name\": \"To\",\n          \"value\": \"user@example.com\"\n        },\n        {\n          \"name\": \"Subject\",\n          \"value\": \"xippios-live alias\"\n        },\n        {\n          \"name\": \"Content-Type\",\n          \"value\": \"text/plain; charset=\\\"utf-8\\\"\"\n        },\n        {\n          \"name\": \"MIME-Version\",\n          \"value\": \"1.0\"\n        },\n        {\n          \"name\": \"Date\",\n          \"value\": \"Tue, 22 Dec 2026 23:31:19 -0800\"\n        },\n        {\n          \"name\": \"Message-Id\",\n          \"value\": \"<1@example.com>\"\n        }\n      ]\n    },\n    \"sizeEstimate\": 495,\n    \"historyId\": \"9144\",\n    \"internalDate\": \"1798011079000\"\n  }\n}\n",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=UTF-8"
+      ],
+      [
+        "vary",
+        "Origin"
+      ],
+      [
+        "vary",
+        "X-Origin"
+      ],
+      [
+        "vary",
+        "Referer"
+      ],
+      [
+        "date",
+        "Wed, 23 Dec 2026 07:31:38 GMT"
+      ],
+      [
+        "server",
+        "ESF"
+      ],
+      [
+        "x-xss-protection",
+        "0"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "server-timing",
+        "gfet4t7; dur=67"
+      ],
+      [
+        "alt-svc",
+        "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"
+      ]
+    ],
+    "status": 200
+  }
+}

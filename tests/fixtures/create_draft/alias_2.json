@@ -1,0 +1,61 @@
+{
+  "recorded_at": "2026-12-23T07:31:18.703610Z",
+  "request": {
+    "body": "{\n  \"message\": {\n    \"raw\": \"REDACTED\"\n  }\n}\n",
+    "body_base64": false,
+    "content_type": "application/json",
+    "method": "POST",
+    "url": "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
+  },
+  "response": {
+    "body": "{\n  \"id\": \"r-4004519547065468788\",\n  \"message\": {\n    \"id\": \"1a2a1cfca88550b8\",\n    \"threadId\": \"1a2a1cfca88550b8\",\n    \"labelIds\": [\n      \"DRAFT\"\n    ]\n  }\n}\n",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=UTF-8"
+      ],
+      [
+        "vary",
+        "Origin"
+      ],
+      [
+        "vary",
+        "X-Origin"
+      ],
+      [
+        "vary",
+        "Referer"
+      ],
+      [
+        "date",
+        "Wed, 23 Dec 2026 07:31:19 GMT"
+      ],
+      [
+        "server",
+        "ESF"
+      ],
+      [
+        "x-xss-protection",
+        "0"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "server-timing",
+        "gfet4t7; dur=257"
+      ],
+      [
+        "alt-svc",
+        "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"
+      ]
+    ],
+    "status": 200
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "recorded_at": "2026-12-23T07:32:45.995899Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "POST",
+    "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/1a2a1d0d0f1f0b9b/trash"
+  },
+  "response": {
+    "body": "{\n  \"id\": \"1a2a1d0d0f1f0b9b\",\n  \"threadId\": \"1a2a1d0d0f1f0b9b\",\n  \"labelIds\": [\n    \"UNREAD\",\n    \"TRASH\",\n    \"SENT\"\n  ]\n}\n",
+    "body_base64": false,
+    "headers": [
+      [
+        "content-type",
+        "application/json; charset=UTF-8"
+      ],
+      [
+        "vary",
+        "Origin"
+      ],
+      [
+        "vary",
+        "X-Origin"
+      ],
+      [
+        "vary",
+        "Referer"
+      ],
+      [
+        "date",
+        "Wed, 23 Dec 2026 07:32:48 GMT"
+      ],
+      [
+        "server",
+        "ESF"
+      ],
+      [
+        "x-xss-protection",
+        "0"
+      ],
+      [
+        "x-frame-options",
+        "SAMEORIGIN"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "server-timing",
+        "gfet4t7; dur=1508"
+      ],
+      [
+        "alt-svc",
+        "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"
+      ]
+    ],
+    "status": 200
+  }
+}

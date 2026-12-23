@@ -19,12 +19,14 @@ src/xippios/google/mail/
                    the restore of a client within 30 days (RESTORE_CLIENT), another code named
   _consent.py      xippios-google-mail-auth, the loopback PKCE consent that prints a
                    refresh token once
-  _compose.py      the RFC 2822 text a write task sends (EmailMessage, 7-bit, CRLF; no
-                   From; an HTML alternative and attached files on request), its base64url
-                   raw, the checks of the addresses (a domain outside ASCII in its IDNA form,
-                   a refused one named by its place in its list), their bound of 500, the
-                   subject and the files, a reply's headers from the original (Reply), and
-                   what an update that names no original keeps of its draft (Kept)
+  _compose.py      the RFC 2822 text a write task sends (EmailMessage, 7-bit, CRLF; a From
+                   only from a row of the send-as list (sender_address) or as an update keeps
+                   its draft's; an HTML alternative and attached files on request), its
+                   base64url raw, the checks of the addresses (a domain outside ASCII in its
+                   IDNA form, a refused one named by its place in its list), their bound of
+                   500, the sender (check_sender, one bare address), the subject and the
+                   files, a reply's headers from the original (Reply), and what an update
+                   that names no original keeps of its draft, its From among it (Kept)
   _decode.py       decode_message, the decoded view of a message's MIME tree, with the text
                    of a mail of HTML alone (html_text), a charset declared Latin-1 or
                    Windows-1252 over UTF-8 read as UTF-8 (READ_AS_UTF8) and a snippet's
@@ -43,10 +45,12 @@ scripts/
   record_fixture.py  records one exchange of the demo account, sent once by core's send_once,
                      or every exchange of a task run for demo, a read's 400, 403 or 404 among
                      them and a write task under the write safety rule, naming the id of a
-                     write it sent; core's Scrub takes the credentials in their every form,
-                     then its own step the addresses, names, ids, links and tokens, a
-                     send-as address's placeholder of its own and a send-as row's name,
-                     signature and SMTP host as fixed words among them, inside core's frame
+                     write it sent, a composing task from demo's first accepted alias with
+                     --from-alias, read when it records and never a parameter; core's Scrub
+                     takes the credentials in their every form, then its own step the
+                     addresses, names, ids, links and tokens, a send-as address's placeholder
+                     of its own and a send-as row's name, signature and SMTP host as fixed
+                     words among them, inside core's frame
 tests/
   fixtures/        recorded responses, never hand-written: <wrapper>/<case>.json, or
                    <task>/<case>.json for an exchange recorded through a task (conventions
@@ -81,9 +85,9 @@ tests/
                    get_draft's text read in parts by start and limit and joined, past the cap
                    too, a draft whose headers alone pass the cap, the refusals of a part and
                    the tool's schema, a deletion sent twice, the page size's bound, an update
-                   that names no original and keeps the draft's conversation and subject, its
-                   confirmed read of the draft's headers, the kept reply draft read back, and
-                   each warning of an update's preview
+                   that names no original and keeps the draft's conversation, subject and
+                   From, its confirmed read of the draft's headers, the kept reply draft read
+                   back, and each warning of an update's preview
   test_tasks_labels.py  the label tasks: get_label's counts and colour, the previews of a
                    change and a deletion that read the label first and refuse an unknown id,
                    the fields checked before any request, what each write sends and the MCP
@@ -101,6 +105,12 @@ tests/
                    named for the check after a draft call that failed, the composer,
                    replays and MCP calls of the confirmed tools, a restore among them, the
                    write server (core's assert_write_tools) and the live tests' safety helper
+                   and their alias
+  test_tasks_sender.py  send_as_email: the refusals before any request, the send-as list read
+                   in the place of the account's address, an address it lacks and an alias not
+                   accepted refused after it, the From from the row's name and address on
+                   every Python that CI runs, the confirmed calls' From, the From an update
+                   keeps and the warning of a reply's update, and what the tools say
   test_tasks_send_as.py  list_send_as: its wrapper's answer, its models' fields against the
                    discovery document's SendAs and SmtpMsa, a relay's username and password
                    left out, its tool of the read server and its HTTP route, and the replays
@@ -108,7 +118,8 @@ tests/
   test_record_fixture.py  the recorder's step, its check, the refused reads it records, a
                    spent quota's 403 not among them, a send-as list's placeholders and fixed
                    words, and its write safety rule, an update's empty subject that keeps
-                   the draft's marked one among it, offline
+                   the draft's marked one and a recording from demo's alias among it, and the
+                   commands of the recordings of a chosen sender, offline
   test_refresh_upstream.py  the capture script's declaration and its hook, offline
   test_observed.py  docs/upstream/OBSERVED.md: each note's operation, recording and date, no
                    recorded answer with a quota header, no dated note outside the file and no
@@ -122,6 +133,10 @@ docs/
                    amendments of point (e): a text past the result cap read in parts by
                    get_message and get_draft, and get_thread's every text whole, a message
                    whose row alone passes the cap named in a note
+  adr/0003-a-chosen-sender-from-the-send-as-list.md  the rules of a chosen sender: the
+                   send-as listing, send_as_email and its two refusals, the From from the
+                   listing's row with no signature, the From that an update keeps and a reply
+                   that writes none unless a sender is given
   upstream/OBSERVED.md  what Gmail and Google's token endpoint do that no page of the
                    documentation states, each note with its probe: the one file under
                    docs/upstream/ written by hand, which test_observed.py holds

@@ -48,8 +48,7 @@ A documented choice that a caller of a task cannot make stands here with its iss
 - The media upload that Gmail offers beside the JSON field `raw` for a message sent or a draft
   written, of 36,700,160 bytes at most, for a message too large for `raw`
   (https://github.com/xippios/sdk-google-mail/issues/95): the package sets no size bound of its
-  own, and Gmail's refusal of a message too large is raised as it comes. An alias as a
-  message's sender (https://github.com/xippios/sdk-google-mail/issues/45).
+  own, and Gmail's refusal of a message too large is raised as it comes.
 - The scopes of a grant: `xippios-google-mail-auth` asks for `gmail.readonly` or for
   `gmail.modify`, and for none of the narrower scopes that the discovery document names
   (https://github.com/xippios/sdk-google-mail/issues/86).
@@ -162,6 +161,13 @@ sent = tasks_write.send_message(
     "work", to=["alice@example.com"], subject="Lunch on Friday", body="See you!", confirm=True
 )
 sent.data.id, sent.data.label_ids  # upstream's answer: ["SENT"], ...
+tasks_write.send_message(
+    "work",
+    to=["alice@example.com"],
+    subject="Lunch",
+    body="See you!",
+    send_as_email="sales@example.com",  # an address that list_send_as lists
+).data.reads  # ["gmail.users.settings.sendAs.list"]
 ```
 
 The read and write tasks are listed in the status table below.
@@ -268,8 +274,10 @@ make, change and delete a label (`google_mail_create_label`, `google_mail_update
 `google_mail_delete_label`). Every one returns a preview and changes nothing unless it is
 called with `confirm=true`, and `reads` names what the preview read. The preview of a
 message to send or to store shows the address that it goes out from, `from_`, which it reads
-as `google_mail_get_profile` does, its To, Cc, Bcc, Subject, In-Reply-To and References and
-the body's first 10 lines. The tools that change, trash and restore a message read it first,
+as `google_mail_get_profile` does, or as the mailbox's send-as list holds it where
+`send_as_email` names one, or as the draft holds it where `google_mail_update_draft` keeps its
+From, its From where the message carries one, To, Cc, Bcc, Subject,
+In-Reply-To and References and the body's first 10 lines. The tools that change, trash and restore a message read it first,
 as `google_mail_search_messages` shows one, show its sender, subject and labels and refuse an
 id that names no message; `google_mail_modify_message` reads the mailbox's labels too and
 refuses a label id that no label has. The three tools that take a draft's `id` read the draft
@@ -300,9 +308,21 @@ names with its type and size; the preview of `google_mail_send_draft` names a st
 files too and says whether the draft has a plain text and an HTML part. To, Cc and Bcc hold
 500 recipients together at most, more are refused before any request, and a recipient's
 domain outside ASCII is sent in its IDNA form (`xn--bcher-kva.example` for
-`bücher.example`). Gmail sets From to the account's address; a reply
-(`in_reply_to_message_id`) joins the original's conversation and reads the original's
-headers first, its preview too. A message taken out of the trash gets back no label that the
+`bücher.example`). Gmail sets From to the account's address unless `send_as_email` names
+another address that the mailbox sends as: its primary address or an alias that
+`google_mail_list_send_as` lists as `accepted`, compared without regard to case. The From
+then carries that row's display name and address, and no signature, which Gmail adds in its
+web interface alone. A display name or a line break in `send_as_email` is refused before any
+request, and an address that the list lacks or holds as an alias not accepted after the
+list's read, 1 quota unit in the place of the account's address, which the confirmed call
+reads too, and the refusal names each read that the call sent, the draft's or the
+original's among them (https://github.com/xippios/sdk-google-mail/issues/150).
+`google_mail_send_draft` sends a draft from the From that it holds.
+`google_mail_update_draft` without `send_as_email` keeps the From of its draft, and with
+`in_reply_to_message_id` writes none, so Gmail sets the account's address, which its preview
+warns of where the draft went from another. A reply (`in_reply_to_message_id`) joins the
+original's conversation and reads the original's headers first, its preview too, and takes
+no From but the one that `send_as_email` names. A message taken out of the trash gets back no label that the
 trash took, `INBOX` among them (`docs/upstream/OBSERVED.md`), which
 `google_mail_modify_message` adds again. The write tools are no HTTP routes.
 
@@ -371,11 +391,11 @@ exactly tasks.__all__ and tasks_write.__all__. -->
 | `GET gmail/v1/users/{userId}/drafts` (`users.drafts.list`) | `list_drafts(account, *, q=None, max_results=None, page_token=None, include_spam_trash=False)` | `google_mail_list_drafts` | available; ids only, one page, and `next_page_token`; `q` in Gmail's search syntax, verbatim; `max_results` from 1 to 500 |
 | `GET gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.get`, `format=full`) | `get_draft(account, id, *, start=0, limit=None)` | `google_mail_get_draft` | available; the draft's id and its message's decoded view, text only; a text past the result cap in parts by `start` and `limit` |
 | `GET gmail/v1/users/{userId}/settings/sendAs` (`users.settings.sendAs.list`) | `list_send_as(account)` | `google_mail_list_send_as` | available; the primary address and each send-as alias, one row each: its display name, reply-to address, whether it is the primary and the default, an alias's verification status, its signature and its SMTP relay without the relay's username and password; 1 quota unit |
-| `POST gmail/v1/users/{userId}/drafts` (`users.drafts.create`) | `create_draft(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_create_draft` (write server) | available; a preview unless `confirm=True`, which reads the account's address (`users.getProfile`); an HTML part and attachments on request, 500 recipients at most; a reply reads the original's headers (`users.messages.get`, `format=metadata`) |
-| `PUT gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.update`) | `update_draft(account, id, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_update_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and the account's address (`users.getProfile`) and refuses an unknown id, its `warnings` naming each file and HTML part of the draft that the call drops, the count of its Cc and Bcc recipients that it drops, and a kept conversation under another subject; an HTML part and attachments on request; a reply reads the original's headers, and without one the draft keeps its conversation and, for an empty `subject`, its subject, which the confirmed call reads first (`users.drafts.get`, `format=metadata`) |
+| `POST gmail/v1/users/{userId}/drafts` (`users.drafts.create`) | `create_draft(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, send_as_email=None, confirm=False)` | `google_mail_create_draft` (write server) | available; a preview unless `confirm=True`, which reads the account's address (`users.getProfile`), or with `send_as_email` the mailbox's send-as list (`users.settings.sendAs.list`), which the confirmed call reads too and whose row gives the From; an HTML part and attachments on request, 500 recipients at most; a reply reads the original's headers (`users.messages.get`, `format=metadata`) |
+| `PUT gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.update`) | `update_draft(account, id, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, send_as_email=None, confirm=False)` | `google_mail_update_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and the account's address (`users.getProfile`), or with `send_as_email` the mailbox's send-as list (`users.settings.sendAs.list`), and refuses an unknown id, its `warnings` naming each file and HTML part of the draft that the call drops, the count of its Cc and Bcc recipients that it drops, a kept conversation under another subject and a draft's other sender that a reply does not keep; an HTML part and attachments on request; a reply reads the original's headers, and without one the draft keeps its conversation, its From unless `send_as_email` names another, and, for an empty `subject`, its subject, which the confirmed call reads first (`users.drafts.get`, `format=metadata`) |
 | `POST gmail/v1/users/{userId}/drafts/send` (`users.drafts.send`) | `send_draft(account, id, *, confirm=False)` | `google_mail_send_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`), shows its headers, first lines and attachments and refuses an unknown id |
 | `DELETE gmail/v1/users/{userId}/drafts/{id}` (`users.drafts.delete`) | `delete_draft(account, id, *, confirm=False)` | `google_mail_delete_draft` (write server) | available; without `confirm=True` a preview that reads the draft (`users.drafts.get`) and refuses an unknown id; deleted permanently, not trashed |
-| `POST gmail/v1/users/{userId}/messages/send` (`users.messages.send`) | `send_message(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, confirm=False)` | `google_mail_send_message` (write server) | available; a preview unless `confirm=True`, which reads the account's address (`users.getProfile`); plain text in UTF-8, an HTML part and attachments on request, 500 recipients at most, From set by Gmail |
+| `POST gmail/v1/users/{userId}/messages/send` (`users.messages.send`) | `send_message(account, *, to, subject, body, cc=None, bcc=None, in_reply_to_message_id=None, html=None, attachments=None, send_as_email=None, confirm=False)` | `google_mail_send_message` (write server) | available; a preview unless `confirm=True`, which reads the account's address (`users.getProfile`), or with `send_as_email` the mailbox's send-as list (`users.settings.sendAs.list`), which the confirmed call reads too; plain text in UTF-8, an HTML part and attachments on request, 500 recipients at most, From set by Gmail or, with `send_as_email`, the row of the send-as list that it names |
 | `POST gmail/v1/users/{userId}/messages/{id}/modify` (`users.messages.modify`) | `modify_message(account, id, *, add_label_ids=None, remove_label_ids=None, confirm=False)` | `google_mail_modify_message` (write server) | available; without `confirm=True` a preview that reads the message (`users.messages.get`, `format=metadata`) and the labels (`users.labels.list`) and refuses an unknown id or label id; label ids only, 100 each at most |
 | `POST gmail/v1/users/{userId}/messages/{id}/trash` (`users.messages.trash`) | `trash_message(account, id, *, confirm=False)` | `google_mail_trash_message` (write server) | available; without `confirm=True` a preview that reads the message (`users.messages.get`, `format=metadata`) and refuses an unknown id; `untrash_message` undoes it |
 | `POST gmail/v1/users/{userId}/messages/{id}/untrash` (`users.messages.untrash`) | `untrash_message(account, id, *, confirm=False)` | `google_mail_untrash_message` (write server) | available; without `confirm=True` a preview that reads the message (`users.messages.get`, `format=metadata`) and refuses an unknown id; a message in the trash, which `search_messages` finds with `include_spam_trash=True`; no label that the trash took comes back |

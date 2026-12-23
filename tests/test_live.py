@@ -1,7 +1,7 @@
 """Live smoke tests, skipped unless XIPPIOS_LIVE_TESTS=1 (conventions §10).
 
 One test per read task but the reads of a draft, an attachment and a label, and the eleven
-write tasks with those reads in three sequences, so every task is called once at least; the
+write tasks with those reads in four sequences, so every task is called once at least; the
 reads pass ``page_token`` (the inbox's next page, where Gmail names one), ``include_html``,
 ``start`` and ``limit``. After a run, xippios-core's testing plugin prints the requests they
 sent in one line, ``requests sent by the live run: <n>``: in the log of ``live.yml``, that line
@@ -17,7 +17,7 @@ attribute chain of a record that holds personal data (a ``Result``, ``Profile``,
 ``Message``, ``DecodedMessage`` or preview, whose repr carries the address and the
 Message-IDs), and ``as_kind`` checks a record's type without printing it.
 
-The write tasks need demo's write grant (``gmail.modify``) and are tested in three
+The write tasks need demo's write grant (``gmail.modify``) and are tested in four
 sequences under the write safety rule (``CLAUDE.md``, Gmail specifics): demo writes to
 itself only, its own address read from ``users.getProfile`` at runtime (``own_address``),
 never written down; ``self_addressed`` refuses, before any write, a To, Cc or Bcc other
@@ -37,6 +37,15 @@ sender, and a message's preview the message as a search shows it. The message it
 carries an HTML part and one small text file, which ``get_message`` reads back with
 ``include_html`` and ``get_attachment`` reads as the text that was sent.
 
+The sender sequence writes from demo's alias, the first address that ``list_send_as`` holds as
+``accepted`` and not as the primary, read at runtime (``accepted_alias``) and never printed,
+and fails where the list holds none: it previews and creates a draft from the alias, reads it
+back, updates it without naming a sender, which keeps the From, reads it back again, sends it,
+reads the sent message and trashes it, then sends a message from the alias, reads it and trashes
+it (https://github.com/xippios/sdk-google-mail/issues/150). Each read-back compares its From's
+address with the alias's at runtime, as a named boolean. It sweeps nothing itself: every
+message and draft it writes carries ``MARK``, which the sweeps of the other two find.
+
 The label sequence holds to the same rule for labels: every label it makes carries ``MARK`` in
 its name. It sweeps first, deleting the user labels whose name carries ``MARK`` that an earlier
 run left (``sweep_labels``), and no other label; then it previews and makes one marked label,
@@ -45,6 +54,7 @@ and previews and confirms its deletion, in a ``finally`` through the wrapper.
 """
 
 import base64
+from collections.abc import Sequence
 from datetime import timedelta
 from email.utils import getaddresses
 from typing import cast
@@ -76,6 +86,7 @@ from xippios.google.mail.models import (
     SearchPage,
     SearchRow,
     SendAs,
+    VerificationStatus,
 )
 
 KEPT = {name.lower() for name in HEADERS}
@@ -546,6 +557,117 @@ def test_a_message_to_demo_itself_is_sent_read_back_relabelled_and_trashed(
         for message_id in (reply_id, None if trashed else sent.id):
             if message_id is not None:
                 sync(api.messages_trash)(client_for(demo_account), message_id)
+
+
+def accepted_alias(rows: Sequence[SendAs]) -> SendAs | None:
+    """The first row of demo's send-as list that Gmail holds as an accepted alias.
+
+    In the list's order, ``accepted`` and not the primary, as the recorder fills
+    ``send_as_email`` with ``--from-alias``; ``None`` where the list holds none.
+    """
+    return next(
+        (
+            row
+            for row in rows
+            if row.is_primary is not True and row.verification_status == VerificationStatus.ACCEPTED
+        ),
+        None,
+    )
+
+
+def from_address(view: DecodedMessage, address: str) -> bool:
+    """Whether the view's From names ``address`` alone, compared without regard to case."""
+    found = getaddresses([header_value(view.headers, "From") or ""])
+    return len(found) == 1 and found[0][1].lower() == address.lower()
+
+
+def test_a_draft_and_a_message_go_out_from_demo_s_alias(
+    demo_account: str, own_address: str
+) -> None:
+    """Fifteen requests and 529 units, beside ``own_address``'s one.
+
+    ``settings.sendAs.list`` for the alias (1 unit), the create's preview read of the list
+    (1), the create's read of the list (1) and ``drafts.create`` (10), ``drafts.get`` with
+    ``format=full`` (60), the update's read of the draft's headers (20) and ``drafts.update``
+    (15), ``drafts.get`` again (60), ``drafts.send`` (100), ``messages.get`` with
+    ``format=full`` (60) and ``messages.trash`` (20), the send's read of the list (1) and
+    ``messages.send`` (100), ``messages.get`` (60) and ``messages.trash`` (20)
+    (``docs/upstream/pages/quota.md``); each read is tried four times at most, each write once.
+    """
+    rows = tasks.list_send_as(demo_account).data
+    alias = accepted_alias(rows)
+    has_alias = alias is not None
+    assert has_alias, "demo's send-as list holds an accepted alias beside the primary address"
+    sender = as_kind(alias, SendAs, "the alias").send_as_email
+    to, subject = [own_address], f"{MARK} alias"
+    self_addressed(own_address, to=to, subject=subject)
+    previewed = tasks_write.create_draft(
+        demo_account, to=to, subject=subject, body=BODY, send_as_email=sender
+    ).data
+    preview = as_kind(previewed, ComposePreview, "the answer without confirm")
+    preview_reads = preview.reads
+    assert preview_reads == ["gmail.users.settings.sendAs.list"], "in the place of the profile"
+    shows_alias = (preview.from_ or "").lower() == sender.lower()
+    assert shows_alias, "the preview shows the alias as the sender"
+    self_addressed(own_address, to=to, subject=subject)
+    created = tasks_write.create_draft(
+        demo_account, to=to, subject=subject, body=BODY, send_as_email=sender, confirm=True
+    ).data
+    draft = as_kind(created, Draft, "the confirmed answer")
+    draft_left: str | None = draft.id
+    sent: list[str] = []
+    try:
+        stored = tasks.get_draft(demo_account, draft.id).data
+        stored_from = from_address(as_kind(stored, DecodedDraft, "the read-back").message, sender)
+        assert stored_from, "the draft's From is the alias"
+        self_addressed(own_address, to=to, subject=subject)
+        changed = tasks_write.update_draft(
+            demo_account, draft.id, to=to, subject="", body=CHANGED, confirm=True
+        ).data
+        kept_id = as_kind(changed, Draft, "the update's answer").id == draft.id
+        assert kept_id, "the draft keeps its id"
+        updated = as_kind(
+            tasks.get_draft(demo_account, draft.id).data, DecodedDraft, "the updated draft"
+        )
+        kept_from = from_address(updated.message, sender)
+        assert kept_from, "the update that named no sender kept the alias as the From"
+        kept_subject = subject_of(updated.message) == subject
+        assert kept_subject, "the empty subject kept the draft's"
+        delivered = tasks_write.send_draft(demo_account, draft.id, confirm=True).data
+        draft_left = None
+        sent_draft = as_kind(delivered, Message, "the send's answer").id
+        sent.append(sent_draft)
+        view = tasks.get_message(demo_account, sent_draft).data
+        draft_went = from_address(as_kind(view, DecodedMessage, "the sent draft"), sender)
+        assert draft_went, "the draft went out from the alias"
+        moved = tasks_write.trash_message(demo_account, sent_draft, confirm=True).data
+        moved_labels = as_kind(moved, Message, "the trash's answer").label_ids
+        assert "TRASH" in moved_labels
+        sent.remove(sent_draft)
+        send_subject = f"{MARK} alias send"
+        self_addressed(own_address, to=to, subject=send_subject)
+        answer = tasks_write.send_message(
+            demo_account,
+            to=to,
+            subject=send_subject,
+            body=BODY,
+            send_as_email=sender,
+            confirm=True,
+        ).data
+        message_id = as_kind(answer, Message, "the send's answer").id
+        sent.append(message_id)
+        read = tasks.get_message(demo_account, message_id).data
+        message_went = from_address(as_kind(read, DecodedMessage, "the sent message"), sender)
+        assert message_went, "the message went out from the alias"
+        again = tasks_write.trash_message(demo_account, message_id, confirm=True).data
+        again_labels = as_kind(again, Message, "the second trash's answer").label_ids
+        assert "TRASH" in again_labels
+        sent.remove(message_id)
+    finally:
+        if draft_left is not None:
+            sync(api.drafts_delete)(client_for(demo_account), draft_left)
+        for left in sent:
+            sync(api.messages_trash)(client_for(demo_account), left)
 
 
 def sweep_labels(account: str) -> int:

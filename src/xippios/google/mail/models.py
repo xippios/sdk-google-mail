@@ -584,11 +584,13 @@ class ComposePreview(UpstreamModel):
     RFC 2047 encoded. For ``send_draft`` they are those of the draft's message as Gmail
     stores it, read with ``drafts.get``, and the lines those of its plain-text part, as
     ``get_draft`` decodes it, none for a draft of HTML alone, whose ``text`` ``get_draft``
-    takes from its HTML part. ``From`` is not among them: Gmail sets it from the account,
-    whose address the preview of the three tasks that compose reads and shows in
-    ``from_``. An HTML part is named, not shown, and each attachment by its name, type and
-    size, never its content. What the confirmed call would lose or leave empty stands in
-    ``warnings``, one sentence each
+    takes from its HTML part. ``From`` is among them where the message sets it: a chosen
+    sender's, ``send_as_email``, built from its row of the send-as list, or the one that
+    ``update_draft`` keeps of its draft, and for ``send_draft`` the stored draft's; else Gmail
+    sets it from the account, whose address the preview reads and shows in ``from_``
+    (https://github.com/xippios/sdk-google-mail/issues/179). An HTML part is named, not
+    shown, and each attachment by its name, type and size, never its content. What the
+    confirmed call would lose or leave empty stands in ``warnings``, one sentence each
     (https://github.com/xippios/sdk-google-mail/issues/119,
     https://github.com/xippios/sdk-google-mail/issues/131).
 
@@ -604,18 +606,22 @@ class ComposePreview(UpstreamModel):
             ``update_draft`` replaces and ``send_draft`` sends, ``gmail.users.messages.get``
             for a reply, whose headers and thread are the original's, and
             ``gmail.users.getProfile`` for a message that ``create_draft``, ``update_draft``
-            or ``send_message`` composes, whose sender it shows.
-        from_: The address the message goes out from, which Gmail sets as From: the
-            account's own, read as ``get_profile`` reads it, for the three tasks that compose;
-            ``None`` for ``send_draft``, which shows the draft as Gmail stores it. An answer
-            names it ``from_``, as Python does, for the reason ``SearchRow.from_`` gives.
+            or ``send_message`` composes, whose sender it shows, or in its place
+            ``gmail.users.settings.sendAs.list`` where the call names ``send_as_email``.
+        from_: The address the message goes out from, for the three tasks that compose:
+            ``send_as_email``'s, as its row of the send-as list names it; for ``update_draft``
+            without it, the address of the From that it keeps of the draft; else the
+            account's own, read as ``get_profile`` reads it, which Gmail sets as From.
+            ``None`` for ``send_draft``, which shows the draft's From among ``headers``, as
+            Gmail stores it. An answer names it ``from_``, as Python does, for the reason
+            ``SearchRow.from_`` gives.
         thread_id: The ``threadId`` the confirmed call sends, the original's for a
             reply; for ``update_draft`` without an original the draft's own where the draft
             answers a message, which the update keeps; for ``send_draft`` the draft's
             message's, as Gmail stores it; ``None`` for a new conversation.
-        headers: The message's To, Cc, Bcc, Subject, In-Reply-To and References, each
-            only when set, in that order; for ``update_draft`` without an original the
-            Subject, In-Reply-To and References that it keeps of the draft among them.
+        headers: The message's From, To, Cc, Bcc, Subject, In-Reply-To and References,
+            each only when set, in that order; for ``update_draft`` without an original the
+            From, Subject, In-Reply-To and References that it keeps of the draft among them.
         body_lines: The plain text's first lines, ``PREVIEW_LINES`` (10) at most; ``[]``
             for a message without a plain-text part.
         body_line_count: How many lines the plain text has, so a cut preview says so.
@@ -630,8 +636,10 @@ class ComposePreview(UpstreamModel):
             give again, named as ``attachments`` names a file, the draft's HTML part where
             the call gives no ``html``, the count of the draft's Cc and of its Bcc recipients
             that the call gives in none of ``to``, ``cc`` and ``bcc``, never an address,
-            and the draft's conversation kept under another subject; for the three tasks
-            that compose a subject that stays empty. ``[]`` for ``send_draft``, which sends
+            the draft's conversation kept under another subject, and, for an update that
+            names an original and no sender, a draft that went from another address than
+            the account's, whose From the update does not keep; for the three tasks that
+            compose a subject that stays empty. ``[]`` for ``send_draft``, which sends
             the draft as it stands.
     """
 
@@ -671,9 +679,9 @@ class ActionPreview(UpstreamModel):
             ``["gmail.users.messages.get"]`` for ``trash_message`` and ``untrash_message``, and
             ``["gmail.users.messages.get", "gmail.users.labels.list"]`` for
             ``modify_message``, which reads the mailbox's labels too.
-        headers: The To, Cc, Bcc, Subject, In-Reply-To and References of a draft's message,
-            each only when set, in that order and as Gmail gives them, for ``delete_draft``;
-            ``[]`` for the others.
+        headers: The From, To, Cc, Bcc, Subject, In-Reply-To and References of a draft's
+            message, each only when set, in that order and as Gmail gives them, for
+            ``delete_draft``; ``[]`` for the others.
         message: The message as ``search_messages`` shows it, its sender, subject, date and
             the labels it carries now, for ``modify_message``, ``trash_message`` and
             ``untrash_message``; ``None`` for ``delete_draft``.

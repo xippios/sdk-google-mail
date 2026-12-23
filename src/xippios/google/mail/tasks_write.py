@@ -12,13 +12,15 @@ and ``0`` into ``False``, and refuses anything else.
 
 - **Preview.** Without ``confirm`` a task sends nothing to the write endpoint. Its
   ``Result`` holds a preview: for ``create_draft``, ``send_message`` and ``update_draft`` a
-  ``ComposePreview``, the message's To, Cc, Bcc, Subject, In-Reply-To and References as
+  ``ComposePreview``, the message's From where it sets one, a chosen sender's or the one an
+  update keeps of its draft, and its To, Cc, Bcc, Subject, In-Reply-To and References as
   the standard library renders them (``_compose``), the body's first ``PREVIEW_LINES``
   (10) lines and its line count, whether it carries a plain-text and an HTML part, each
   attachment's name, media type and size, the ``threadId`` and ``warnings``, a sentence for
   each thing the confirmed call would lose: a file or an HTML part of the draft that an update
   does not give again, by their count the Cc and Bcc recipients of the draft that it gives in
-  none of ``to``, ``cc`` and ``bcc``, a kept conversation under another subject, and a
+  none of ``to``, ``cc`` and ``bcc``, a kept conversation under another subject, a draft's
+  other sender that an update naming an original does not keep, and a
   subject that stays empty; for ``send_draft`` the same
   of the stored draft, as Gmail gives it, so a draft of HTML alone shows no line and says
   that it has no plain text; for ``delete_draft``, ``modify_message``, ``trash_message``
@@ -41,20 +43,27 @@ and ``0`` into ``False``, and refuses anything else.
   modify's preview reads the mailbox's labels too (``labels.list``, 1 quota unit) and refuses a
   label id that no label has. The previews of ``create_draft``, ``update_draft`` and
   ``send_message`` read the account's address, as ``tasks.get_profile`` does
-  (``users.getProfile``, 1 quota unit), and show it in ``from_``.
+  (``users.getProfile``, 1 quota unit), and show it in ``from_``, or, where the call names a
+  sender, ``send_as_email``, the mailbox's send-as list in its place (``settings.sendAs.list``,
+  1 quota unit), which the confirmed call reads too, and refuse an address that the list does
+  not hold as the primary or as an accepted alias
+  (https://github.com/xippios/sdk-google-mail/issues/179).
   A reply's headers are the original's, so its preview reads the original once
   (``messages.get``, ``format=metadata`` with Message-ID, References and Subject, 20 quota
   units), and the confirmed call reads it again. The preview of ``create_label`` reads
-  nothing; no confirmed call reads but a reply's and an update's of a draft.
+  nothing; no confirmed call reads but a reply's, an update's of a draft and a chosen
+  sender's.
 - **Confirmed.** With ``confirm=True`` a task sends the write and returns upstream's
   answer: the ``Draft`` stored or changed, the ``Message`` sent, modified, trashed or
   restored, the ``Label`` made or changed, as Gmail answers them, and for a draft's or a
   label's deletion, which upstream answers without a body, ``DraftDeleted`` or
   ``LabelDeleted``.
 - **Before any request** every argument is checked (``_compose.addresses``,
-  ``check_recipients``, ``check_subject``, ``check_html``, ``check_attachments``, ``_check_id``,
+  ``check_recipients``, ``check_subject``, ``check_html``, ``check_attachments``,
+  ``check_sender``, ``_check_id``,
   ``_labels``, ``_label_fields``) and the account looked up: an undeclared account, a
-  recipient that is not one address, more than 500 recipients in To, Cc and Bcc together, a
+  recipient that is not one address, a sender that is not one bare address, more than 500
+  recipients in To, Cc and Bcc together, a
   header value with a line break, an attachment that is no file in base64, an empty modify,
   a blank label name, a visibility outside upstream's values, a colour without both of its
   hex strings or a label change that names no field is an ``InvalidRequestError`` and
@@ -64,17 +73,17 @@ and ``0`` into ``False``, and refuses anything else.
 ``meta.endpoint`` is the write operation's id in the discovery document
 (``gmail.users.messages.send``), for the preview as for the confirmed call, and
 ``meta.tenant`` the account. ``meta.request`` is ``account`` and the parameters: a draft's
-``id``, ``to``, ``cc``, ``bcc``, ``subject``, ``in_reply_to_message_id`` and each
-attachment's ``filename`` and ``mime_type`` under the task's names and the ``threadId``
-sent, for a modify ``id``, ``addLabelIds`` and ``removeLabelIds`` under upstream's, for a
-label its ``id`` and the fields sent, ``name``, ``messageListVisibility``,
-``labelListVisibility`` and ``color``, under upstream's; never
+``id``, ``to``, ``cc``, ``bcc``, ``subject``, ``in_reply_to_message_id``, ``send_as_email``
+and each attachment's ``filename`` and ``mime_type`` under the task's names and the
+``threadId`` sent, for a modify ``id``, ``addLabelIds`` and ``removeLabelIds`` under
+upstream's, for a label its ``id`` and the fields sent, ``name``,
+``messageListVisibility``, ``labelListVisibility`` and ``color``, under upstream's; never
 the message's ``body``, its ``html`` or an attachment's ``data``, which go to upstream
 inside ``raw`` and nowhere else (sdk-core ADR-0017; conventions §4). ``meta.retrieved_at``
 is the time of the oldest answer that the call read: of a preview the oldest of its reads, of
 a reply's confirmed call the original's, of a confirmed update's that names no original the
-draft's; of every other call it is when the task answered,
-since core's ``post_json`` gives no time and a call without a read has none.
+draft's, and the send-as list's where it is older; of every other call it is when the task
+answered, since core's ``post_json`` gives no time and a call without a read has none.
 ``published_at`` and ``vintage`` stay empty.
 
 Quota units (``docs/upstream/pages/quota.md``): ``create_draft`` 10, ``update_draft`` 15,
@@ -86,7 +95,8 @@ Quota units (``docs/upstream/pages/quota.md``): ``create_draft`` 10, ``update_dr
 ``update_draft``, ``send_draft`` and ``delete_draft`` 60 for the draft's read, that of
 ``update_label`` and ``delete_label`` 1 for the label's, that of ``modify_message``,
 ``trash_message`` and ``untrash_message`` 20 for the message's, a modify's 1 more for the
-labels, and that of a composing task 1 for the profile.
+labels, and that of a composing task 1 for the profile or, with a sender, 1 for the send-as
+list, which a confirmed call with a sender reads too.
 """
 
 from collections import Counter
@@ -115,10 +125,12 @@ from xippios.google.mail._compose import (
     check_attachments,
     check_html,
     check_recipients,
+    check_sender,
     check_subject,
     compose,
     encode_raw,
     preview_headers,
+    sender_address,
     stored_headers,
 )
 from xippios.google.mail._decode import header_value
@@ -138,6 +150,7 @@ from xippios.google.mail.api.messages_modify import ENDPOINT as MESSAGES_MODIFY
 from xippios.google.mail.api.messages_send import ENDPOINT as MESSAGES_SEND
 from xippios.google.mail.api.messages_trash import ENDPOINT as MESSAGES_TRASH
 from xippios.google.mail.api.messages_untrash import ENDPOINT as MESSAGES_UNTRASH
+from xippios.google.mail.api.settings_send_as_list import ENDPOINT as SEND_AS_LIST
 from xippios.google.mail.models import (
     ActionPreview,
     AttachedFile,
@@ -154,6 +167,8 @@ from xippios.google.mail.models import (
     Message,
     MessageListVisibility,
     OutgoingAttachment,
+    SendAs,
+    VerificationStatus,
 )
 from xippios.google.mail.tasks import (
     DRAFT_ID,
@@ -247,6 +262,7 @@ class _Given:
     original_id: str | None
     html: str | None
     files: list[File]
+    sender: str | None
 
 
 def _given(
@@ -258,6 +274,7 @@ def _given(
     in_reply_to_message_id: object,
     html: object,
     files: object,
+    send_as_email: object,
 ) -> _Given:
     """The message's arguments checked, in this order, before any request."""
     recipients = addresses("to", to, required=True)
@@ -280,27 +297,156 @@ def _given(
         original_id,
         check_html(html),
         check_attachments(files),
+        check_sender(send_as_email),
     )
 
 
-async def _compose(
-    account: str, given: _Given, kept: Kept | None = None
-) -> tuple[EmailMessage, Reply | Kept | None, datetime | None]:
-    """The message, the conversation it joins and when the original was read.
+@dataclass(frozen=True)
+class _Read:
+    """A read that a composing call sends before the send-as list's, as a refusal words it.
 
-    The account is looked up before the one request a reply makes, the original's
-    ``format=metadata`` read. ``kept``, what an update keeps of its draft, is the
-    conversation where the call names no original. The time is when the original's read was
-    answered, ``None`` for a message that answers none.
+    Attributes:
+        what: What was read, e.g. ``"the draft"``.
+        operation: The operation, by its method id minus ``gmail.users.``.
+        units: Its quota units.
+    """
+
+    what: str
+    operation: str
+    units: int
+
+
+DRAFT_READ = _Read("the draft", "drafts.get", 60)
+"""An update's preview's read of its draft, ``format=full``, as ``get_draft`` reads it."""
+KEPT_READ = _Read("the draft's headers", "drafts.get", 20)
+"""An update's confirmed read of its draft's headers, ``format=metadata`` (``_read_kept``)."""
+ORIGINAL_READ = _Read("the original's headers", "messages.get", 20)
+"""A reply's read of its original's headers, ``format=metadata``."""
+
+
+def _sender_read(before: Sequence[_Read]) -> str:
+    """What a refusal of ``send_as_email`` says was sent, the reads ``before`` it first.
+
+    Then the list's read, and that nothing was written (conventions §5), e.g. "The draft and
+    the mailbox's send-as list were read, a drafts.get of 60 quota units and a
+    settings.sendAs.list of 1, and nothing was written."
+    """
+    if not before:
+        return (
+            "The mailbox's send-as list was read, one settings.sendAs.list request of 1 quota "
+            "unit, and nothing was written."
+        )
+    reads = [*before, _Read("the mailbox's send-as list", "settings.sendAs.list", 1)]
+    first, *rest = reads
+    what = _listed([each.what for each in reads])
+    costs = _listed(
+        [
+            f"a {first.operation} of {first.units} quota units",
+            *(f"a {each.operation} of {each.units}" for each in rest),
+        ]
+    )
+    return f"{what[0].upper()}{what[1:]} were read, {costs}, and nothing was written."
+
+
+def _listed(items: Sequence[str]) -> str:
+    """``items`` joined as a sentence lists them: ``a``, ``a and b``, ``a, b and c``."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+async def _read_sender(
+    account: str, send_as_email: str, before: Sequence[_Read] = ()
+) -> tuple[SendAs, datetime]:
+    """The row of the send-as list that names ``send_as_email``, and when the list was read.
+
+    One ``settings.sendAs.list``, 1 quota unit, as ``tasks.list_send_as`` reads it. The
+    address is compared without regard to case, and only the primary address or an alias that
+    Gmail holds as ``accepted`` is a sender
+    (https://github.com/xippios/sdk-google-mail/issues/179, point (b)). ``before`` are the
+    reads that the call sent ahead of the list's, which a refusal words with it.
+
+    Raises:
+        InvalidRequestError: The list lacks the address, or holds it as an alias that is not
+            accepted, after the read; the refusal names the argument, never the address, and
+            words every read that the call sent.
+    """
+    answer = await api.settings_send_as_list(client_for(account))
+    wanted = send_as_email.lower()
+    rows = answer.payload.send_as
+    row = next((each for each in rows if each.send_as_email.lower() == wanted), None)
+    listing = (
+        "list_send_as (over MCP, the tool google_mail_list_send_as on the read server) lists "
+        "them, each alias with its verification status"
+    )
+    if row is None:
+        raise refused_after(
+            f"send_as_email is not an address that account {account} sends as: the mailbox's "
+            f"send-as list holds it neither as its primary address nor as an alias; {listing}",
+            _sender_read(before),
+        )
+    if row.is_primary is not True and row.verification_status != VerificationStatus.ACCEPTED:
+        status = (
+            "with no verification status"
+            if row.verification_status is None
+            else f"whose verification status is {row.verification_status.value}"
+        )
+        raise refused_after(
+            f"send_as_email names an alias of account {account} {status}, not accepted, so "
+            f"Gmail does not send from it; {listing}",
+            _sender_read(before),
+        )
+    return row, answer.retrieved_at
+
+
+@dataclass(frozen=True)
+class _Composed:
+    """A composing call's message and what it read to build it.
+
+    Attributes:
+        message: The message to send or store.
+        joined: The conversation it joins: a reply's original, what an update keeps of its
+            draft, or ``None``.
+        read_at: When the original's read was answered; ``None`` for a message that answers
+            none.
+        sender: The row of the send-as list that ``send_as_email`` named; ``None`` where the
+            call names no sender.
+        sender_at: When that list was read; ``None`` where it was not.
+    """
+
+    message: EmailMessage
+    joined: Reply | Kept | None
+    read_at: datetime | None
+    sender: SendAs | None
+    sender_at: datetime | None
+
+
+async def _compose(
+    account: str, given: _Given, kept: Kept | None = None, read_first: Sequence[_Read] = ()
+) -> _Composed:
+    """The message, the conversation it joins and the reads that built it.
+
+    The account is looked up before the requests, a reply's read of the original's headers
+    (``format=metadata``) and, for a chosen sender, the send-as list's read, which refuses
+    an address that the mailbox does not send as, wording ``read_first``, what the call read
+    before it came here, and the original's read with its own. ``kept``, what an update keeps
+    of its draft, is the conversation where the call names no original, and its From the
+    message's where the call names no sender.
     """
     client = client_for(account)
     joined: Reply | Kept | None = kept
     read_at = None
+    before = list(read_first)
     if given.original_id is not None:
         original = await api.messages_get(
             client, given.original_id, format="metadata", metadata_headers=REPLY_HEADERS
         )
         joined, read_at = Reply.of(original.payload), original.retrieved_at
+        before.append(ORIGINAL_READ)
+    row: SendAs | None = None
+    row_at: datetime | None = None
+    sender: Address | None = joined.sender if isinstance(joined, Kept) else None
+    if given.sender is not None:
+        row, row_at = await _read_sender(account, given.sender, before)
+        sender = sender_address(row)
     message = compose(
         to=given.to,
         cc=given.cc,
@@ -310,8 +456,9 @@ async def _compose(
         reply=joined,
         html=given.html,
         files=given.files,
+        sender=sender,
     )
-    return message, joined, read_at
+    return _Composed(message, joined, read_at, row, row_at)
 
 
 async def _read_kept(account: str, id: str) -> tuple[Kept, datetime]:
@@ -348,12 +495,13 @@ def _sent(
     in_reply_to_message_id: object,
     files: Sequence[File],
     reply: Reply | Kept | None,
+    send_as_email: object,
 ) -> dict[str, Any]:
     """``meta.request`` of a composing task, ``account`` aside, never a body or a file's content.
 
     Each attachment is named by its ``filename`` and ``mime_type``; the html and the files'
     data go inside ``raw`` alone. ``threadId`` is the one sent, a reply's original's or the
-    one an update keeps of its draft.
+    one an update keeps of its draft; ``send_as_email`` the sender as the call names it.
     """
     named = [
         {"filename": file.filename, "mime_type": f"{file.maintype}/{file.subtype}"}
@@ -366,16 +514,68 @@ def _sent(
         "subject": subject,
         "in_reply_to_message_id": in_reply_to_message_id,
         "attachments": named or None,
+        "send_as_email": send_as_email,
         "threadId": None if reply is None else reply.thread_id,
     }
+
+
+@dataclass(frozen=True)
+class _Shown:
+    """The sender a composing preview shows, and what it read to show it.
+
+    Attributes:
+        address: ``from_``: the address the message goes out from.
+        own: The account's address as ``users.getProfile`` answered it; ``None`` where the
+            preview read the send-as list in its place.
+        read_at: When that read was answered.
+    """
+
+    address: str
+    own: str | None
+    read_at: datetime | None
+
+
+async def _shown(account: str, composed: _Composed) -> _Shown:
+    """The sender of ``composed`` as its preview shows it.
+
+    A chosen sender is its row's address, read with the send-as list, which the preview read in
+    the place of the account's address. Else the preview reads the account's address, as
+    0.5.0's did (``users.getProfile``, 1 quota unit), and shows the From that an update keeps of
+    its draft where it keeps one, and the account's address, which Gmail sets as From, where
+    the message carries none.
+    """
+    if composed.sender is not None:
+        return _Shown(composed.sender.send_as_email, None, composed.sender_at)
+    profile, profile_at = await _read_profile(account)
+    kept = composed.joined.sender if isinstance(composed.joined, Kept) else None
+    address = profile.email_address if kept is None else kept.addr_spec
+    return _Shown(address, profile.email_address, profile_at)
+
+
+def _another_sender(stored: Kept, given: _Given, shown: _Shown) -> list[str]:
+    """The warning of an update with an original and no sender, of a draft from elsewhere.
+
+    Where the draft went from another address than the account's
+    (https://github.com/xippios/sdk-google-mail/issues/179, point (d)): such an update reads
+    no draft when confirmed and writes no From, so Gmail sets the account's address. The
+    warning names no address.
+    """
+    if given.original_id is None or given.sender is not None or shown.own is None:
+        return []
+    if stored.sender is None or stored.sender.addr_spec.lower() == shown.own.lower():
+        return []
+    return [
+        "The draft's From is another address than the account's, and an update that names "
+        "in_reply_to_message_id writes no From unless send_as_email is given, so Gmail sets "
+        "the account's address; give send_as_email to keep the draft's sender."
+    ]
 
 
 def _compose_preview(
     endpoint: str,
     action: str,
-    message: EmailMessage,
+    composed: _Composed,
     given: _Given,
-    reply: Reply | Kept | None,
     sender: str,
     *,
     empty_subject: str,
@@ -384,17 +584,20 @@ def _compose_preview(
 ) -> ComposePreview:
     """The preview of a composed message from ``sender``.
 
-    ``reads`` names ``read_first``, then a reply's read, then the profile's, in the order the
-    preview read them. ``warnings`` holds ``lost``, what an update drops of its draft or puts
-    at risk, then ``empty_subject`` where the message carries no subject.
+    ``reads`` names ``read_first``, then a reply's read, then the send-as list's for a chosen
+    sender or else the profile's, in the order the preview read them. ``warnings`` holds
+    ``lost``, what an update drops of its draft or puts at risk, then ``empty_subject`` where
+    the message carries no subject.
     """
+    message, reply = composed.message, composed.joined
     lines = given.text.splitlines()
     subject = message["Subject"]
     untitled = subject is None or not str(subject).strip()
+    replied = [MESSAGES_GET] if isinstance(reply, Reply) else []
     return ComposePreview(
         endpoint=endpoint,
         action=action,
-        reads=[*read_first, *([MESSAGES_GET] if isinstance(reply, Reply) else []), GET_PROFILE],
+        reads=[*read_first, *replied, SEND_AS_LIST if composed.sender else GET_PROFILE],
         from_=sender,
         thread_id=None if reply is None else reply.thread_id,
         headers=preview_headers(message),
@@ -514,21 +717,22 @@ async def create_draft_async(
     in_reply_to_message_id: str | None = None,
     html: str | None = None,
     attachments: list[OutgoingAttachment] | None = None,
+    send_as_email: str | None = None,
     confirm: bool = False,
 ) -> Result[DraftOutcome]:
     r"""Store a new message as a draft in an account's mailbox, sending nothing.
 
-    The draft waits in the mailbox's Drafts until someone sends it from Gmail or
-    ``google_mail_delete_draft`` deletes it by the ``id`` this tool returns. Gmail sets
-    From to the account's address. Without ``confirm=true`` nothing is stored: the answer
-    is a preview (``performed`` false) with the sender, the headers, the body's first 10
-    lines, the attachments and ``warnings``; call again with ``confirm=true``. 10 quota
-    units. The preview reads the account's address, as ``google_mail_get_profile`` does, 1
-    unit, and shows it as ``from_``; a reply reads the original first, 20 units more. The
-    preview sends 1 request in 4 attempts, retries counted, 2 in 8 for a reply, and the
-    confirmed call 1, 2 in 5 for a reply; the preview's ``reads`` names what it read. If
-    the confirmed call fails, ``google_mail_list_drafts`` on the read server, by ``q``,
-    e.g. ``q="subject:lunch"``, shows whether it was applied.
+    The draft waits in Drafts until it is sent from Gmail or ``google_mail_delete_draft``
+    deletes it by the ``id`` returned. Gmail sets From to the account's address, or
+    ``send_as_email``'s, and adds no signature. Without ``confirm=true`` nothing is
+    stored: the answer is a preview (``performed`` false) with the sender, the headers, the
+    body's first 10 lines, the attachments and ``warnings``; call again with
+    ``confirm=true``. 10 quota units. The preview reads the account's address, as
+    ``google_mail_get_profile`` does, 1 unit, and shows it as ``from_``; a reply reads the
+    original first, 20 units more. The preview sends 1 request in 4 attempts, retries
+    counted, 2 in 8 for a reply, and the confirmed call 1, 2 in 5 for a reply; the preview's
+    ``reads`` names what it read. If the confirmed call fails, ``google_mail_list_drafts`` on
+    the read server, by ``q``, e.g. ``q="subject:lunch"``, shows whether it was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -552,31 +756,46 @@ async def create_draft_async(
             ``data``, the content in base64, e.g. ``[{"filename": "invoice.pdf",
             "mime_type": "application/pdf", "data": "JVBERi0xLjQK..."}]``; the preview
             names each with its type and size.
+        send_as_email: The address to send from, bare, e.g. ``"sales@example.com"``: the
+            mailbox's primary address or an alias whose ``verification_status`` is
+            ``accepted``, as ``google_mail_list_send_as`` on the read server lists them,
+            compared without regard to case. The From carries that row's ``display_name`` and
+            address. An address that the list lacks or holds as an alias not accepted is
+            refused after the list's read, and a display name or a line break before any
+            request. The preview reads the send-as list, 1 unit, in the place of the account's
+            address, and the confirmed call reads it too, one request more in 4 attempts. No
+            signature is added, which Gmail adds in its web interface alone. Omitted, Gmail
+            sets From to the account's address, for a reply too: the reply does not take the
+            address that the original was sent to, which its To names.
         confirm: ``true`` stores the draft; ``false`` (the default) only previews it.
     """
-    given = _given(to, subject, body, cc, bcc, in_reply_to_message_id, html, attachments)
-    message, reply, read_at = await _compose(account, given)
-    sent = _sent(to, subject, cc, bcc, in_reply_to_message_id, given.files, reply)
+    given = _given(
+        to, subject, body, cc, bcc, in_reply_to_message_id, html, attachments, send_as_email
+    )
+    composed = await _compose(account, given)
+    sent = _sent(
+        to, subject, cc, bcc, in_reply_to_message_id, given.files, composed.joined, send_as_email
+    )
+    read_at = _oldest(composed.read_at, composed.sender_at)
     if confirm is not True:
-        profile, profile_at = await _read_profile(account)
+        shown = await _shown(account, composed)
         action = (
             f"store this message as a draft in the mailbox of account {account}; nothing is sent"
         )
         preview = _compose_preview(
             DRAFTS_CREATE,
             action,
-            message,
+            composed,
             given,
-            reply,
-            profile.email_address,
+            shown.address,
             empty_subject="The subject is empty, so the draft is stored without one.",
         )
         return Result[DraftOutcome](
             data=preview,
-            meta=_meta(account, DRAFTS_CREATE, sent, retrieved_at=_oldest(read_at, profile_at)),
+            meta=_meta(account, DRAFTS_CREATE, sent, retrieved_at=_oldest(read_at, shown.read_at)),
         )
     draft = await api.drafts_create(
-        client_for(account), raw=encode_raw(message), thread_id=sent["threadId"]
+        client_for(account), raw=encode_raw(composed.message), thread_id=sent["threadId"]
     )
     return Result[DraftOutcome](
         data=draft, meta=_meta(account, DRAFTS_CREATE, sent, retrieved_at=read_at)
@@ -593,7 +812,7 @@ async def delete_draft_async(
 
     The draft is not moved to the trash: it is gone (``drafts.delete``). Without
     ``confirm=true`` nothing is deleted: the answer is a preview (``performed`` false)
-    naming the draft and showing its To, Cc, Bcc and Subject; call again with
+    naming the draft and showing its From, To, Cc, Bcc and Subject; call again with
     ``confirm=true`` to delete it. 10 quota units. The preview reads the draft first, as
     ``google_mail_get_draft`` does, 60 units, and refuses an id that names no draft: it
     sends 1 request in 4 attempts, retries counted, and the confirmed call 1; the
@@ -646,15 +865,16 @@ async def send_message_async(
     in_reply_to_message_id: str | None = None,
     html: str | None = None,
     attachments: list[OutgoingAttachment] | None = None,
+    send_as_email: str | None = None,
     confirm: bool = False,
 ) -> Result[SendOutcome]:
     r"""Send a message from an account to its To, Cc and Bcc recipients, 500 at most.
 
-    Gmail sets From to the account's address and keeps the message in its Sent label; a
-    message sent cannot be called back. Without ``confirm=true`` nothing is sent: the
-    answer is a preview (``performed`` false) with the sender, the headers, the body's
-    first 10 lines, the attachments and ``warnings``, which names a subject left empty; call
-    again with ``confirm=true``. 100 quota units.
+    Gmail sets From to the account's address, or ``send_as_email``'s, adds no signature and
+    keeps the message in its Sent label; a message sent cannot be called back. Without
+    ``confirm=true`` nothing is sent: the answer is a preview (``performed`` false) with the
+    sender, the headers, the body's first 10 lines, the attachments and ``warnings``, which
+    names a subject left empty; call again with ``confirm=true``. 100 quota units.
     The preview reads the account's address, as ``google_mail_get_profile`` does, 1 unit,
     and shows it as ``from_``; a reply reads the original first, 20 units more. The preview
     sends 1 request in 4 attempts, retries counted, 2 in 8 for a reply, and the confirmed
@@ -686,13 +906,29 @@ async def send_message_async(
             ``data``, the content in base64, e.g. ``[{"filename": "invoice.pdf",
             "mime_type": "application/pdf", "data": "JVBERi0xLjQK..."}]``; the preview
             names each with its type and size.
+        send_as_email: The address to send from, bare, e.g. ``"sales@example.com"``: the
+            mailbox's primary address or an alias whose ``verification_status`` is
+            ``accepted``, as ``google_mail_list_send_as`` on the read server lists them,
+            compared without regard to case. The From carries that row's ``display_name`` and
+            address. An address that the list lacks or holds as an alias not accepted is
+            refused after the list's read, and a display name or a line break before any
+            request. The preview reads the send-as list, 1 unit, in the place of the account's
+            address, and the confirmed call reads it too, one request more in 4 attempts. No
+            signature is added, which Gmail adds in its web interface alone. Omitted, Gmail
+            sets From to the account's address, for a reply too: the reply does not take the
+            address that the original was sent to, which its To names.
         confirm: ``true`` sends the message; ``false`` (the default) only previews it.
     """
-    given = _given(to, subject, body, cc, bcc, in_reply_to_message_id, html, attachments)
-    message, reply, read_at = await _compose(account, given)
-    sent = _sent(to, subject, cc, bcc, in_reply_to_message_id, given.files, reply)
+    given = _given(
+        to, subject, body, cc, bcc, in_reply_to_message_id, html, attachments, send_as_email
+    )
+    composed = await _compose(account, given)
+    sent = _sent(
+        to, subject, cc, bcc, in_reply_to_message_id, given.files, composed.joined, send_as_email
+    )
+    read_at = _oldest(composed.read_at, composed.sender_at)
     if confirm is not True:
-        profile, profile_at = await _read_profile(account)
+        shown = await _shown(account, composed)
         action = (
             f"send this message from account {account} to its To, Cc and Bcc recipients; "
             "once sent it cannot be called back"
@@ -700,18 +936,17 @@ async def send_message_async(
         preview = _compose_preview(
             MESSAGES_SEND,
             action,
-            message,
+            composed,
             given,
-            reply,
-            profile.email_address,
+            shown.address,
             empty_subject="The subject is empty, so the message is sent without one.",
         )
         return Result[SendOutcome](
             data=preview,
-            meta=_meta(account, MESSAGES_SEND, sent, retrieved_at=_oldest(read_at, profile_at)),
+            meta=_meta(account, MESSAGES_SEND, sent, retrieved_at=_oldest(read_at, shown.read_at)),
         )
     answer = await api.messages_send(
-        client_for(account), raw=encode_raw(message), thread_id=sent["threadId"]
+        client_for(account), raw=encode_raw(composed.message), thread_id=sent["threadId"]
     )
     return Result[SendOutcome](
         data=answer, meta=_meta(account, MESSAGES_SEND, sent, retrieved_at=read_at)
@@ -733,21 +968,23 @@ async def update_draft_async(
     in_reply_to_message_id: str | None = None,
     html: str | None = None,
     attachments: list[OutgoingAttachment] | None = None,
+    send_as_email: str | None = None,
     confirm: bool = False,
 ) -> Result[DraftOutcome]:
-    r"""Replace the message of a stored draft, sending nothing.
+    r"""Replace a stored draft's message, sending nothing.
 
-    The draft keeps its ``id`` and, without ``in_reply_to_message_id``, its conversation,
-    under its own subject; ``warnings`` names what of the draft the call drops or puts at
-    risk. Without ``confirm=true`` nothing changes: the answer is a preview;
-    call again with ``confirm=true``. 15 quota units. The preview reads the draft first, as
+    The draft keeps its ``id`` and, without ``in_reply_to_message_id``, its conversation and
+    From, or ``send_as_email``'s, with no signature; ``warnings`` names what it drops or
+    risks. Without ``confirm=true`` nothing changes: the answer is a preview; call again with
+    ``confirm=true``. 15 quota units. The preview reads the draft first, as
     ``google_mail_get_draft`` does, 60 units, and refuses an id that names no draft, then the
     account's address, as ``google_mail_get_profile`` does, 1 unit, and shows it as
-    ``from_``; a reply reads the original too, 20 units more. The confirmed call reads the
-    draft's headers first, 20 units, or a reply's original. The preview sends 2 requests in 8
-    attempts, retries counted, 3 in 12 for a reply, and the confirmed call 2 in 5; the
-    preview's ``reads`` names what it read. If the confirmed call fails,
-    ``google_mail_get_draft`` on the read server, by ``id``, shows whether it was applied.
+    ``from_``, or the From that it keeps; a reply reads the original too, 20 units. The
+    confirmed call reads the draft's headers first, 20 units, or a reply's original. The
+    preview sends 2 requests in 8 attempts, retries counted, 3 in 12 for a reply, and the
+    confirmed call 2 in 5; the preview's ``reads`` names what it read. If the confirmed call
+    fails, ``google_mail_get_draft`` on the read server, by ``id``, shows whether it was
+    applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
@@ -755,8 +992,7 @@ async def update_draft_async(
         id: The draft's ``id``, e.g. ``"r-1234567890123456789"``, from
             ``google_mail_list_drafts`` on the read server; not the id of its message.
         to: The recipients, a list of one address at least, e.g.
-            ``["alice@example.com"]`` or ``["Alice <alice@example.com>", "bob@example.com"]``;
-            Gmail sets From to the account's address.
+            ``["alice@example.com"]`` or ``["Alice <alice@example.com>", "bob@example.com"]``.
         subject: The subject, e.g. ``"Lunch on Friday"``; ``""`` keeps the draft's subject,
             or, with ``in_reply_to_message_id``, takes ``Re: `` and the original's subject.
             Another subject in a kept conversation is a risk, which the preview warns of:
@@ -784,37 +1020,58 @@ async def update_draft_async(
             "mime_type": "application/pdf", "data": "JVBERi0xLjQK..."}]``; the preview
             names each with its type and size. A file of the draft that is not given again,
             by its ``filename``, is removed, which the preview warns of.
+        send_as_email: The address to send from, bare, e.g. ``"sales@example.com"``: the
+            mailbox's primary address or an alias whose ``verification_status`` is
+            ``accepted``, as ``google_mail_list_send_as`` on the read server lists them,
+            compared without regard to case; the From carries that row's ``display_name``
+            and address. An address that the list lacks or holds as an alias not accepted is
+            refused after the list's read, and a display name or a line break before any
+            request. The preview reads the send-as list, 1 unit, in the place of the account's
+            address, and the confirmed call reads it too, one request more in 4 attempts. No
+            signature is added, which Gmail adds in its web interface alone. Omitted, the
+            draft keeps the From it holds, whose address the preview shows as ``from_``; with
+            ``in_reply_to_message_id`` the confirmed call reads no draft, so Gmail sets From
+            to the account's address, and the preview warns where the draft had another.
         confirm: ``true`` replaces the draft's message; ``false`` (the default) only
             previews it.
     """
     _check_id("id", id, DRAFT_ID)
-    given = _given(to, subject, body, cc, bcc, in_reply_to_message_id, html, attachments)
+    given = _given(
+        to, subject, body, cc, bcc, in_reply_to_message_id, html, attachments, send_as_email
+    )
     if confirm is not True:
         draft, draft_read_at = await _read_draft(account, id, include_html=True)
         stored = draft.message
         kept = Kept.of(stored.thread_id, stored.headers)
-        message, joined, read_at = await _compose(account, given, kept)
+        composed = await _compose(account, given, kept, read_first=[DRAFT_READ])
+        joined = composed.joined
         sent = {
             "id": id,
-            **_sent(to, subject, cc, bcc, in_reply_to_message_id, given.files, joined),
+            **_sent(
+                to, subject, cc, bcc, in_reply_to_message_id, given.files, joined, send_as_email
+            ),
         }
-        profile, profile_at = await _read_profile(account)
+        shown = await _shown(account, composed)
         action = (
             f"replace the message of the draft {id} of account {account} with this message"
             f"{_keeping(joined, given)}; nothing is sent"
         )
+        lost = [
+            *_lost(stored, given),
+            *_another_subject(joined, given),
+            *_another_sender(kept, given, shown),
+        ]
         preview = _compose_preview(
             DRAFTS_UPDATE,
             action,
-            message,
+            composed,
             given,
-            joined,
-            profile.email_address,
+            shown.address,
             empty_subject="The subject stays empty, so the draft is stored without one.",
             read_first=[DRAFTS_GET],
-            lost=[*_lost(stored, given), *_another_subject(joined, given)],
+            lost=lost,
         )
-        oldest = _oldest(draft_read_at, read_at, profile_at)
+        oldest = _oldest(draft_read_at, composed.read_at, composed.sender_at, shown.read_at)
         return Result[DraftOutcome](
             data=preview, meta=_meta(account, DRAFTS_UPDATE, sent, retrieved_at=oldest)
         )
@@ -822,14 +1079,28 @@ async def update_draft_async(
     kept_at: datetime | None = None
     if given.original_id is None:
         confirmed_kept, kept_at = await _read_kept(account, id)
-    message, joined, read_at = await _compose(account, given, confirmed_kept)
-    sent = {"id": id, **_sent(to, subject, cc, bcc, in_reply_to_message_id, given.files, joined)}
-    changed = await api.drafts_update(
-        client_for(account), id, raw=encode_raw(message), thread_id=sent["threadId"]
+    composed = await _compose(
+        account, given, confirmed_kept, read_first=[] if confirmed_kept is None else [KEPT_READ]
     )
+    sent = {
+        "id": id,
+        **_sent(
+            to,
+            subject,
+            cc,
+            bcc,
+            in_reply_to_message_id,
+            given.files,
+            composed.joined,
+            send_as_email,
+        ),
+    }
+    changed = await api.drafts_update(
+        client_for(account), id, raw=encode_raw(composed.message), thread_id=sent["threadId"]
+    )
+    oldest = _oldest(kept_at, composed.read_at, composed.sender_at)
     return Result[DraftOutcome](
-        data=changed,
-        meta=_meta(account, DRAFTS_UPDATE, sent, retrieved_at=_oldest(kept_at, read_at)),
+        data=changed, meta=_meta(account, DRAFTS_UPDATE, sent, retrieved_at=oldest)
     )
 
 
@@ -839,16 +1110,17 @@ update_draft = sync(update_draft_async)
 async def send_draft_async(account: str, id: str, *, confirm: bool = False) -> Result[SendOutcome]:
     """Send a stored draft of an account to its To, Cc and Bcc recipients, as it stands.
 
-    Gmail sends the draft's message from the account's address, keeps it in its Sent label
-    and removes the draft; a message sent cannot be called back. Without ``confirm=true``
-    nothing is sent: the answer is a preview (``performed`` false) with the draft's To, Cc,
-    Bcc, Subject, In-Reply-To and References, its body's first 10 lines, whether it has a
-    plain text and an HTML part, and its attachments; call again with ``confirm=true``. 100
-    quota units. The preview reads the draft first, as ``google_mail_get_draft`` does, 60
-    units, and refuses an id that names no draft: it sends 1 request in 4 attempts, retries
-    counted, and the confirmed call 1; the preview's ``reads`` names that read. If the
-    confirmed call fails, ``google_mail_search_messages`` on the read server with
-    ``q="in:sent"`` shows whether it was applied.
+    Gmail sends the draft's message from the From that it holds, the account's address where
+    it holds none, keeps it in its Sent label and removes the draft; a message sent cannot be
+    called back. Without ``confirm=true`` nothing is sent: the answer is a preview
+    (``performed`` false) with the draft's From, To, Cc, Bcc, Subject, In-Reply-To and
+    References, its body's first 10 lines, whether it has a plain text and an HTML part, and
+    its attachments; call again with ``confirm=true``. 100 quota units. The preview reads the
+    draft first, as ``google_mail_get_draft`` does, 60 units, and refuses an id that names no
+    draft: it sends 1 request in 4 attempts, retries counted, and the confirmed call 1; the
+    preview's ``reads`` names that read. If the confirmed call fails,
+    ``google_mail_search_messages`` on the read server with ``q="in:sent"`` shows whether it
+    was applied.
 
     Args:
         account: A declared account's name, e.g. ``demo`` or ``work``;
