@@ -33,9 +33,10 @@ and ``0`` into ``False``, and refuses anything else.
   draft's ``id`` read the draft first, as ``tasks.get_draft`` does (``drafts.get``,
   ``format=full``, 60 quota units), so a draft that does not exist is refused there by
   Gmail's answer, before any write. The confirmed ``update_draft`` that names no original
-  reads the draft's headers (``format=metadata``, 20 quota units), whose conversation and
-  subject it keeps (``_compose.Kept``); the confirmed ``send_draft`` and ``delete_draft`` do
-  not read it. The previews of
+  reads the draft's headers (``format=metadata``, 20 quota units) and keeps the draft's
+  conversation, its subject where the call's ``subject`` is empty and its From where it
+  names one address and the call names no sender (``_compose.Kept``); the confirmed
+  ``send_draft`` and ``delete_draft`` do not read it. The previews of
   ``update_label`` and ``delete_label`` read the label the same way, as ``tasks.get_label``
   does (``labels.get``, 1 quota unit), and those of ``modify_message``, ``trash_message`` and
   ``untrash_message`` the message, as ``tasks.search_messages`` reads one (``messages.get``,
