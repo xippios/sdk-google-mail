@@ -85,6 +85,7 @@ from xippios.google.mail.models import (
 )
 
 __all__ = [
+    "LIST_SEND_AS",
     "MAX_RECIPIENTS",
     "POLICY",
     "PREVIEW_HEADERS",
@@ -117,6 +118,9 @@ REPLY_HEADERS = ["Message-ID", "References", "Subject"]
 MAX_RECIPIENTS = 500
 """Gmail's limit: "there's also a limit of 500 recipients per email message"
 (``docs/upstream/pages/quota.md``), To, Cc and Bcc together."""
+LIST_SEND_AS = "list_send_as (over MCP, the tool google_mail_list_send_as on the read server)"
+"""How every refusal of a sender names the list to choose from: the task and its MCP tool
+(sdk-core conventions §8), on the read server, since the write tools that refuse serve none."""
 _REGISTRY = HeaderRegistry()
 _MEDIA_TYPE = re.compile(
     r"(?P<main>[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*)/(?P<sub>[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*)"
@@ -209,14 +213,15 @@ def check_sender(value: object) -> str | None:
 
     Raises:
         InvalidRequestError: ``value`` is not text, holds a line break, or is not one address
-            with a domain and nothing else; the refusal names the argument, never the value.
+            with a domain and nothing else; the refusal names the argument, never the value,
+            and, but for a line break, the list to choose from (``LIST_SEND_AS``).
     """
     if value is None:
         return None
     if not isinstance(value, str) or not value.strip():
         raise refused(
             "send_as_email is one bare address that the mailbox sends as, e.g. "
-            "'alias@example.com', as list_send_as lists them"
+            f"'alias@example.com', as {LIST_SEND_AS} lists them"
         )
     if _breaks_a_line(value):
         raise refused("send_as_email must not hold a line break")
@@ -234,7 +239,7 @@ def check_sender(value: object) -> str | None:
         raise refused(
             "send_as_email is one bare address, e.g. 'alias@example.com', without a display "
             "name or angle brackets: the From takes its name from the mailbox's send-as list, "
-            "which list_send_as lists"
+            f"which {LIST_SEND_AS} lists"
         )
     return value.strip()
 

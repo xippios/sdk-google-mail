@@ -32,6 +32,7 @@ import base64
 import email
 import email.policy
 import json
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from email.headerregistry import Address
@@ -52,7 +53,7 @@ from xippios.core.testing import (
 )
 
 from xippios.google.mail import tasks, tasks_write
-from xippios.google.mail._client import DEMO, SOURCE
+from xippios.google.mail._client import DEMO, SOURCE, client_for
 from xippios.google.mail._compose import (
     POLICY,
     addresses,
@@ -106,6 +107,9 @@ DRAFT_ORIGINAL_THEN_LIST = (
     "written."
 )
 COMPOSING = ("create_draft", "send_message", "update_draft")
+LISTING = "list_send_as (over MCP, the tool google_mail_list_send_as on the read server)"
+"""How a refusal of a sender names the list to choose from: the task, then its MCP tool, which
+the read server serves, since the write tools that refuse serve no list (conventions §8)."""
 ANOTHER_SENDER = (
     "The draft's From is another address than the account's, and an update that names "
     "in_reply_to_message_id writes no From unless send_as_email is given, so Gmail sets the "
@@ -289,6 +293,18 @@ def test_check_sender_takes_one_bare_address_and_none() -> None:
     assert check_sender("  Sales@Example.com ") == "Sales@Example.com"
 
 
+@pytest.mark.parametrize("value", ["", "Sales <sales@example.org>"], ids=["no-text", "not-bare"])
+def test_a_sender_refused_before_any_request_names_the_list_s_tool(value: str) -> None:
+    """Conventions §8: a refusal that names the list task names its MCP tool too, and the
+    refusal of an address that the list lacks names both alike
+    (``test_an_address_the_list_lacks_is_refused_after_its_read``). Each value is an input of
+    the test, not an answer from Gmail."""
+    with pytest.raises(InvalidRequestError) as info:
+        check_sender(value)
+    assert LISTING in info.value.message
+    assert "example.org" not in info.value.message
+
+
 # The preview reads the send-as list in the place of the account's address ---------------
 
 
@@ -380,8 +396,7 @@ def test_an_address_the_list_lacks_is_refused_after_its_read(
     text = info.value.message
     assert text.startswith(
         "send_as_email is not an address that account demo sends as: the mailbox's send-as "
-        "list holds it neither as its primary address nor as an alias; list_send_as (over MCP, "
-        "the tool google_mail_list_send_as on the read server) lists them"
+        f"list holds it neither as its primary address nor as an alias; {LISTING} lists them"
     )
     assert text.endswith(said)
     assert "example.org" not in text
@@ -781,6 +796,68 @@ async def test_each_composing_tool_says_how_to_choose_the_sender(name: str) -> N
     description = " ".join((tool.description or "").split())
     assert "``send_as_email``" in description
     assert "signature" in description
+
+
+def stated_counts(name: str) -> dict[str, list[tuple[int, int]]]:
+    """The requests and attempts that ``name``'s description states, of the preview and of the
+    confirmed call, each as ``(requests, attempts)``, a lone ``1`` of a write left out."""
+    tool = getattr(tasks_write, name)
+    description = " ".join((tool.__doc__ or "").split("Args:")[0].split())
+    preview = re.search(r"The preview sends (.*?)(?:, and the confirmed call|;)", description)
+    confirmed = re.search(r"[Tt]he confirmed call (?!fails)([^.;]*)", description)
+    assert preview is not None, description
+    assert confirmed is not None, description
+    return {
+        clause: [
+            (int(requests), int(attempts))
+            for requests, attempts in re.findall(r"(\d+)(?: requests?)? in (\d+)", found[1])
+        ]
+        for clause, found in (("preview", preview), ("confirmed", confirmed))
+    }
+
+
+@pytest.mark.parametrize("confirm", [False, True], ids=["preview", "confirmed"])
+@pytest.mark.parametrize("reply", [False, True], ids=["new", "reply"])
+@pytest.mark.parametrize("name", COMPOSING)
+def test_a_call_with_a_sender_sends_what_its_description_states(
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    name: str,
+    reply: bool,
+    confirm: bool,
+) -> None:
+    """Conventions §8: a description states the most requests that one call spends, retries
+    counted. Counted here from what a call with ``send_as_email`` sends: each read at the
+    client's attempts and the write once (sdk-core ADR-0011), the token's refresh left out, as
+    every count of the package leaves it. The count stands in the description's sentence of the
+    preview or of the confirmed call, and a reply's, the most that the sentence states.
+
+    NOT RECORDED as such: ``get_draft/ok``, recorded with ``format=full``, answers the
+    confirmed update's ``format=metadata`` read of the same draft, whose ``threadId`` and
+    headers, all the call reads, the two forms hold alike (conventions §10, kind 3).
+    """
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("list_send_as", "ok")
+    given: dict[str, Any] = {"send_as_email": alias_row()["sendAsEmail"], "confirm": confirm}
+    if reply:
+        replay_fixture("create_draft", "reply")
+        given["in_reply_to_message_id"] = answer("create_draft", "reply")["id"]
+    if name == "update_draft" and not (reply and confirm):
+        replay_fixture("get_draft", "ok")
+    if confirm:
+        replay_fixture(name, "ok")
+    compose_call(name, **given)
+    methods = [
+        call.request.method
+        for call in respx_mock.calls
+        if call.request.url.host == "gmail.googleapis.com"
+    ]
+    per_read = client_for(DEMO).config.retry.max_attempts
+    counted = (len(methods), sum(per_read if method == "GET" else 1 for method in methods))
+    stated = stated_counts(name)["confirmed" if confirm else "preview"]
+    assert counted in stated, (counted, stated)
+    if reply:
+        assert max(stated) == counted, "a reply with a sender spends the most"
 
 
 @pytest.mark.anyio

@@ -189,19 +189,30 @@ def test_every_write_task_names_the_read_that_shows_whether_it_was_applied(
 )
 def test_a_composing_task_states_the_most_it_sends(name: str, reads: int) -> None:
     """A preview's reads, the sender's and ``update_draft``'s draft, and a reply's original,
-    each at the client's attempts; confirmed, a reply's read and the write, which is sent once,
-    and for ``update_draft`` the draft's read in the place of the original's
-    (conventions §6, §8; https://github.com/xippios/sdk-google-mail/issues/131)."""
+    each at the client's attempts; confirmed, a reply's read, the send-as list's with
+    ``send_as_email`` and the write, which is sent once, and for ``update_draft`` the draft's
+    read in the place of the original's (conventions §6, §8;
+    https://github.com/xippios/sdk-google-mail/issues/131,
+    https://github.com/xippios/sdk-google-mail/issues/189)."""
     attempts = client_for(DEMO).config.retry.max_attempts
     requests = "1 request" if reads == 1 else f"{reads} requests"
-    confirmed = (
-        f"2 in {attempts + 1}" if name == "update_draft" else f"1, 2 in {attempts + 1} for a reply"
-    )
-    assert (
+    preview = (
         f"The preview sends {requests} in {reads * attempts} attempts, retries counted, "
-        f"{reads + 1} in {(reads + 1) * attempts} for a reply, and the confirmed call "
-        f"{confirmed};"
-    ) in description(WRITE_TASKS[name])
+        f"{reads + 1} in {(reads + 1) * attempts} for a reply"
+    )
+    if name == "update_draft":
+        stated = [
+            f"{preview};",
+            "The confirmed call reads the draft's headers first, 20 units, or the original, "
+            f"and sends 2 in {attempts + 1}, 3 in {2 * attempts + 1} with a sender.",
+        ]
+    else:
+        stated = [
+            f"{preview}, and the confirmed call 1, 2 in {attempts + 1} for a reply or with a "
+            f"sender, 3 in {2 * attempts + 1} for both;"
+        ]
+    for sentence in stated:
+        assert sentence in description(WRITE_TASKS[name])
 
 
 @pytest.mark.parametrize("name", ["create_draft", "update_draft", "send_draft", "delete_draft"])
@@ -626,9 +637,9 @@ def test_every_write_task_says_what_its_preview_reads(task: Callable[..., Any]) 
         ) in text
     if name in COMPOSING_TASKS:
         assert (
-            "the account's address, as ``google_mail_get_profile`` does, 1 unit, and shows "
-            "it as ``from_``"
-        ) in text
+            "the account's address, as ``google_mail_get_profile`` does, or with "
+            "``send_as_email`` the send-as list, 1 unit, and shows it as ``from_``"
+        ) in text, "with a sender, the send-as list in the place of the account's address"
         assert "a reply reads the original" in text
     if name == "create_label":
         assert "The preview sends no request, and its ``reads`` is empty." in text

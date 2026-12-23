@@ -110,14 +110,16 @@ tests/
                    in the place of the account's address, an address it lacks and an alias not
                    accepted refused after it, the From from the row's name and address on
                    every Python that CI runs, the confirmed calls' From, the From an update
-                   keeps and the warning of a reply's update, and what the tools say
+                   keeps and the warning of a reply's update, and what the tools say, the
+                   requests that a call with a sender sends, counted, among it
   test_tasks_send_as.py  list_send_as: its wrapper's answer, its models' fields against the
                    discovery document's SendAs and SmtpMsa, a relay's username and password
                    left out, its tool of the read server and its HTTP route, and the replays
                    of the recorded list, its time and its MCP call
   test_record_fixture.py  the recorder's step, its check, the refused reads it records, a
                    spent quota's 403 not among them, a send-as list's placeholders and fixed
-                   words, and its write safety rule, an update's empty subject that keeps
+                   words, the values it returns and a name that stands elsewhere refused,
+                   and its write safety rule, an update's empty subject that keeps
                    the draft's marked one and a recording from demo's alias among it, and the
                    commands of the recordings of a chosen sender, offline
   test_refresh_upstream.py  the capture script's declaration and its hook, offline

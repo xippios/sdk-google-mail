@@ -1895,14 +1895,44 @@ def test_a_send_as_name_signature_and_smtp_host_become_fixed_words(recorder: Mod
     )
 
 
-def test_the_send_as_step_returns_the_addresses_and_the_smtp_credential(
+def test_the_send_as_step_returns_every_value_that_it_replaced(recorder: ModuleType) -> None:
+    """What core looks for in the fixture afterwards (sdk-core ADR-0066, decisions 1 and 2;
+    https://github.com/xippios/sdk-google-mail/issues/190): the addresses, the relay's username
+    and password, and the name, the signature and the host that became fixed words. An empty
+    name or signature stays empty, and a value that is its fixed word already is no
+    replacement, so neither is returned."""
+    listing = made_up_send_as()
+    primary, alias = listing["sendAs"]
+    _, replaced = recorder.step(fixture_from_response(send_as_exchange(listing)))
+    assert set(replaced) == {
+        PRIMARY,
+        ALIAS,
+        "Demo.Inbox@example.net",
+        SMTP_USER,
+        SMTP_PASSWORD,
+        "Demo Inbox",
+        primary["signature"],
+        "smtp.corp.example.org",
+    }
+    primary.update(displayName="User", signature="Signature")
+    alias["smtpMsa"]["host"] = "smtp.example.com"
+    _, replaced = recorder.step(fixture_from_response(send_as_exchange(listing)))
+    assert set(replaced) == {PRIMARY, ALIAS, "Demo.Inbox@example.net", SMTP_USER, SMTP_PASSWORD}
+
+
+def test_a_send_as_name_that_stands_elsewhere_in_the_answer_refuses_the_recording(
     recorder: ModuleType,
 ) -> None:
-    """What core looks for in the fixture afterwards (sdk-core ADR-0066, decisions 1 and 2): no
-    name, signature or host alone, which may stand elsewhere by right and which ``check`` holds
-    to its fixed word instead."""
-    _, replaced = recorder.step(fixture_from_response(send_as_exchange(made_up_send_as())))
-    assert set(replaced) == {PRIMARY, ALIAS, "Demo.Inbox@example.net", SMTP_USER, SMTP_PASSWORD}
+    """Core searches the whole fixture for each value that the step returned, as a plain
+    substring in its letter case, keys and fixed words among it (sdk-core ADR-0066, decision 2),
+    so a display name that is also a word of the answer, ``Alias`` in the key ``treatAsAlias``,
+    refuses the recording, which writes nothing and names no value: it fails closed. The list
+    is ``made_up_send_as`` with that name, an input of the test, not an answer from Gmail."""
+    listing = made_up_send_as()
+    listing["sendAs"][1]["displayName"] = "Alias"
+    with pytest.raises(ValueError, match="a value the rewrite step replaced") as info:
+        scrubbed(recorder, send_as_exchange(listing))
+    assert "Alias" not in str(info.value)
 
 
 def test_a_scrubbed_send_as_list_passes_the_step_again_unchanged(recorder: ModuleType) -> None:

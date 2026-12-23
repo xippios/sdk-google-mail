@@ -279,12 +279,15 @@ under one placeholder, and a name, a signature or a host other than its fixed wo
 and a relay's username or password that is not ``REDACTED``.
 The step returns every value that it replaced, as it stood: a request's ``raw``, a token,
 an address, a ``Name <addr>``, a Message-ID, a link to leave a list, an attachment id, a
-picture's URL, a ``body.data`` and a relay's username or password, and no header that it
-left out, which ``check`` refuses by name, nor a send-as row's name, signature or host,
-which ``check`` holds to its fixed word. Core then refuses the exchange where one of them
-still stands. Any refusal means nothing is written and the exit status is 1; it names what,
-never a value. Only the status, the method, the scrubbed URL, the quota units and the id
-that a write's answer names are printed, so no send-as address is.
+picture's URL, a ``body.data``, a relay's username or password, and a send-as row's name,
+signature and host, one that is empty or its fixed word already aside, and no header that
+it left out, which ``check`` refuses by name. Core then refuses the exchange where one of
+them still stands, as a plain substring in its letter case anywhere in the fixture, keys
+and fixed words among it: a send-as name that is also a word of the answer, ``Alias`` in
+``treatAsAlias``, refuses the recording. Any refusal means nothing is written and the exit
+status is 1; it names what, never a value. Only the status, the method, the scrubbed URL,
+the quota units and the id that a write's answer names are printed, so no send-as address
+is.
 """
 
 import argparse
@@ -754,15 +757,19 @@ class MessageScrub:
     def send_as_row(self, row: dict[str, Any]) -> dict[str, Any]:
         """One row: a name, a signature and a host as their fixed words, an SMTP login redacted.
 
-        An empty name or signature stays empty, since Gmail tells by it a row without one; a
-        name, a signature or a host alone is not noted as replaced, since it may stand
-        elsewhere by right, and ``check`` holds each to its fixed word instead.
+        An empty name or signature stays empty, since Gmail tells by it a row without one.
+        Each name, signature and host that the row held is noted as replaced, an empty one
+        and one that is its fixed word already aside, so core refuses the fixture where it
+        still stands (sdk-core ADR-0066, decision 2), and ``check`` holds each to its fixed
+        word too. Core looks for a value as a plain substring anywhere in the fixture, so a
+        name that is also a word of the answer, ``Alias`` in the key ``treatAsAlias``,
+        refuses the recording: it fails closed.
         """
         fixed = {"displayName": SEND_AS_NAME, "signature": SEND_AS_SIGNATURE}
         scrubbed: dict[str, Any] = {}
         for key, value in row.items():
             if key in fixed and isinstance(value, str):
-                scrubbed[key] = fixed[key] if value else value
+                scrubbed[key] = self._noted(value, fixed[key]) if value else value
             elif key == "smtpMsa" and isinstance(value, dict):
                 scrubbed[key] = self.smtp_msa(value)
             else:
@@ -770,11 +777,14 @@ class MessageScrub:
         return scrubbed
 
     def smtp_msa(self, relay: dict[str, Any]) -> dict[str, Any]:
-        """An ``smtpMsa``: its ``host`` ``SEND_AS_HOST``, a username or password ``REDACTED``."""
+        """An ``smtpMsa``: its ``host`` ``SEND_AS_HOST``, a username or password ``REDACTED``.
+
+        Each value replaced is noted, an empty host and ``SEND_AS_HOST`` itself aside.
+        """
         scrubbed: dict[str, Any] = {}
         for key, value in relay.items():
             if key == "host" and isinstance(value, str):
-                scrubbed[key] = SEND_AS_HOST
+                scrubbed[key] = self._noted(value, SEND_AS_HOST) if value else SEND_AS_HOST
             elif key in SMTP_SECRETS:
                 self.replaced.extend(text for text in _strings(value) if text != REDACTED)
                 scrubbed[key] = REDACTED
