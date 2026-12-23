@@ -41,7 +41,7 @@ from xippios.core.testing import (
 
 from xippios.google.mail._client import DEMO, TENANTS
 from xippios.google.mail._decode import HEADERS
-from xippios.google.mail.models import OutgoingAttachment
+from xippios.google.mail.models import ListSendAsResponse, OutgoingAttachment
 
 ROOT = Path(__file__).resolve().parents[1]
 REFRESH = "1//made-up/refresh+token"  # pragma: allowlist secret
@@ -918,12 +918,28 @@ def test_an_answer_s_raw_is_dropped_and_refused(recorder: ModuleType, raw: str) 
         ["send_message", "ok", "subject=", "body=b", "confirm=true"],
         ["send_draft", "ok", "confirm=true"],
         ["send_draft", "ok", "id=r-1", "to=other@example.org", "confirm=true"],
+        ["create_draft", "ok", "subject=xippios-live", "body=b", "send_as_email=a@example.org"],
+        [
+            "send_message",
+            "ok",
+            "subject=xippios-live",
+            "body=b",
+            "send_as_email=a@example.org",
+            "--from-alias",
+            "confirm=true",
+        ],
+        ["update_draft", "ok", "id=r-1", "subject=", "body=b", "send_as_email=a@example.org"],
+        ["send_draft", "alias", "id=r-1", "--from-alias", "confirm=true"],
+        ["get_draft", "alias", "id=r-1", "--from-alias"],
+        ["trash_message", "alias", "id=m1", "--from-alias", "confirm=true"],
+        ["get_profile", "ok", "--from-alias"],
     ],
 )
 def test_a_write_recording_refuses_before_any_request(
     recorder: ModuleType, respx_mock: respx.MockRouter, argv: list[str]
 ) -> None:
-    """No recipient is ever named on the command line, and every subject carries the marker."""
+    """No recipient and no sender is ever named on the command line, ``--from-alias`` goes with a
+    composing task alone, and every subject carries the marker."""
     with pytest.raises(SystemExit) as info:
         recorder.main(argv)
     assert info.value.code == 2
@@ -1959,3 +1975,226 @@ def test_the_send_as_list_is_a_read_task_of_one_unit(recorder: ModuleType) -> No
     assert recorder.TASKS["list_send_as"].__name__ == "list_send_as_async"
     assert "list_send_as" not in recorder.WRITE_TASKS
     assert recorder.units_of(SEND_AS_URL) == 1
+
+
+# A composing recording from demo's alias ----------------------------------------------
+
+DEMO_ALIAS = "Alias.Sender@corp.example.org"
+PENDING = "pending.alias@corp.example.org"
+
+
+def made_up_aliases(*, accepted: bool = True) -> dict[str, Any]:
+    """Demo's send-as list: its primary, an alias that Gmail has not accepted, and, where
+    ``accepted`` holds, an accepted alias with a name, in the discovery document's
+    ``ListSendAsResponse`` and ``SendAs`` shapes with made-up values (conventions §10,
+    kind 2)."""
+    rows: list[dict[str, Any]] = [
+        {"sendAsEmail": OWN, "displayName": "Demo Inbox", "isPrimary": True, "isDefault": True},
+        {"sendAsEmail": PENDING, "displayName": "Pending", "verificationStatus": "pending"},
+    ]
+    if accepted:
+        rows.append(
+            {
+                "sendAsEmail": DEMO_ALIAS,
+                "displayName": "Demo Sales",
+                "isDefault": False,
+                "treatAsAlias": True,
+                "verificationStatus": "accepted",
+            }
+        )
+    return {"sendAs": rows}
+
+
+@pytest.mark.parametrize(("task", "write"), [("create_draft", "ok"), ("send_message", "ok")])
+@pytest.mark.parametrize("confirm", [True, False], ids=["confirmed", "preview"])
+def test_a_recording_from_demo_s_alias_fills_the_sender_and_prints_no_address(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    task: str,
+    write: str,
+    confirm: bool,
+) -> None:
+    """``--from-alias``: the check reads the profile and the send-as list through demo's client,
+    neither recorded, and fills the first accepted alias, never the pending one; the task then
+    reads the list again, in the place of the profile, and that read is recorded, each address
+    under a placeholder of its own, before the write. Neither the output nor a file holds an
+    address, the alias's name or the message. The profile and the list are made up (conventions
+    §10, kind 2), as ``made_up_aliases`` says.
+    """
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    counts = {"messagesTotal": 3, "threadsTotal": 3, "historyId": "1353"}
+    token = replay_fixture("oauth2_token", "write")
+    profile = respx_mock.get(f"{GMAIL}/profile").respond(200, json={"emailAddress": OWN, **counts})
+    listing = respx_mock.get(SEND_AS_URL).respond(200, json=made_up_aliases())
+    sent = replay_fixture(task, write)
+    argv = [task, "alias", "subject=xippios-live alias", "body=Marmalade", "--from-alias"]
+    assert recorder.main([*argv, *(["confirm=true"] if confirm else [])]) == 0
+    out = capsys.readouterr().out
+    assert (token.call_count, profile.call_count, listing.call_count) == (2, 1, 2)
+    assert "checked: GET the send-as list (1 quota unit)" in out.splitlines()
+    files = sorted(each.name for each in (tmp_path / "fixtures" / task).iterdir())
+    assert files == (["alias.json", "alias_2.json"] if confirm else ["alias.json"])
+    recorded_list = load_fixture(tmp_path / "fixtures" / task / "alias.json")
+    assert [row["sendAsEmail"] for row in json.loads(recorded_list.response.body)["sendAs"]] == [
+        "send-as-1@example.com",
+        "send-as-2@example.com",
+        "send-as-3@example.com",
+    ]
+    texts = [(tmp_path / "fixtures" / task / name).read_text() for name in files]
+    for word in ("demo.inbox", "corp.example.org", "Demo Sales", "Marmalade"):
+        assert word.lower() not in out.lower()
+        assert not [text for text in texts if word.lower() in text.lower()]
+    if not confirm:
+        assert sent.call_count == 0, "a preview writes nothing"
+        return
+    assert sent.call_count == 1
+    raw = sent_bodies(sent)[-1]
+    message = email.message_from_bytes(
+        unb64url(raw.get("message", raw)["raw"]), policy=email.policy.default
+    )
+    assert isinstance(message, EmailMessage)
+    (sender,) = message["From"].addresses
+    assert (sender.display_name, sender.addr_spec) == ("Demo Sales", DEMO_ALIAS)
+    assert message["To"] == OWN, "to demo's own address alone"
+
+
+def test_a_recording_from_an_alias_that_demo_lacks_is_refused_before_any_write(
+    recorder: ModuleType,
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A list without an accepted alias beside the primary refuses the recording, which then
+    neither skips nor sends from another address; nothing is written. The profile and the list
+    are made up (conventions §10, kind 2), as ``made_up_aliases`` says."""
+    monkeypatch.setattr(recorder, "ROOT", tmp_path)
+    monkeypatch.setattr(recorder, "FIXTURES", tmp_path / "fixtures")
+    replay_fixture("oauth2_token", "write")
+    counts = {"messagesTotal": 3, "threadsTotal": 3, "historyId": "1353"}
+    respx_mock.get(f"{GMAIL}/profile").respond(200, json={"emailAddress": OWN, **counts})
+    listing = respx_mock.get(SEND_AS_URL).respond(200, json=made_up_aliases(accepted=False))
+    write = respx_mock.post(f"{GMAIL}/messages/send").respond(200, json={})
+    argv = ["send_message", "alias", "subject=xippios-live alias", "body=b", "--from-alias"]
+    assert recorder.main([*argv, "confirm=true"]) == 1
+    out = capsys.readouterr().out
+    assert (
+        "nothing written: send_message refused: demo's send-as list holds no alias that Gmail "
+        "accepted beside the primary address"
+    ) in out
+    assert (listing.call_count, write.call_count) == (1, 0)
+    assert not (tmp_path / "fixtures").exists()
+    assert "corp.example.org" not in out
+
+
+def test_alias_of_takes_the_first_accepted_address_beside_the_primary(
+    recorder: ModuleType,
+) -> None:
+    """In the list's order; the rows are inputs of the test, not answers from Gmail."""
+    rows = ListSendAsResponse.model_validate(made_up_aliases()).send_as
+    assert recorder.alias_of(rows) == DEMO_ALIAS
+    assert recorder.alias_of(rows[:2]) is None, "the primary and a pending alias"
+    assert recorder.alias_of([]) is None
+
+
+def test_a_draft_read_from_demo_s_alias_keeps_neither_its_name_nor_its_address(
+    recorder: ModuleType,
+) -> None:
+    """The read-backs of run C: a draft or a message from demo's alias is scrubbed as any
+    other, its From ``User <user@example.com>``, and passes the check. The message is made up,
+    an input of the test, not an answer from Gmail."""
+    message = made_up_message()
+    for header in message["payload"]["headers"]:
+        if header["name"] == "From":
+            header["value"] = f"Demo Sales <{DEMO_ALIAS}>"
+    url = f"{GMAIL}/drafts/r-1234567890123456789"
+    fixture = scrubbed(
+        recorder, message_exchange({"id": "r-1234567890123456789", "message": message}, url)
+    )
+    body = json.loads(fixture.response.body)
+    headers = {h["name"]: h["value"] for h in body["message"]["payload"]["headers"]}
+    assert headers["From"] == "User <user@example.com>"
+    text = fixture_text(fixture)
+    assert recorder.check(text, fixture) == []
+    assert DEMO_ALIAS.lower() not in text.lower()
+    assert "Demo Sales" not in text
+
+
+DRAFT_ID = "r-1234567890123456789"
+MESSAGE_ID = "18f0000000000007"
+"""Ids in the shapes Gmail gives them, made up for the commands below."""
+
+
+@pytest.mark.parametrize(
+    ("argv", "alias", "arguments"),
+    [
+        (["list_send_as", "alias"], False, set()),
+        (
+            [
+                "create_draft",
+                "alias_preview",
+                "subject=xippios-live alias",
+                "body=b",
+                "--from-alias",
+            ],
+            True,
+            {"subject", "body"},
+        ),
+        (
+            [
+                "create_draft",
+                "alias",
+                "subject=xippios-live alias",
+                "body=b",
+                "--from-alias",
+                "confirm=true",
+            ],
+            True,
+            {"subject", "body", "confirm"},
+        ),
+        (["get_draft", "alias", f"id={DRAFT_ID}"], False, {"id"}),
+        (
+            ["update_draft", "alias", f"id={DRAFT_ID}", "subject=", "body=b", "confirm=true"],
+            False,
+            {"id", "subject", "body", "confirm"},
+        ),
+        (["get_draft", "alias_updated", f"id={DRAFT_ID}"], False, {"id"}),
+        (["send_draft", "alias", f"id={DRAFT_ID}", "confirm=true"], False, {"id", "confirm"}),
+        (["get_message", "alias", f"id={MESSAGE_ID}"], False, {"id"}),
+        (["trash_message", "alias", f"id={MESSAGE_ID}", "confirm=true"], False, {"id", "confirm"}),
+        (
+            [
+                "send_message",
+                "alias",
+                "subject=xippios-live alias send",
+                "body=b",
+                "--from-alias",
+                "confirm=true",
+            ],
+            True,
+            {"subject", "body", "confirm"},
+        ),
+        (["get_message", "alias_sent", f"id={MESSAGE_ID}"], False, {"id"}),
+        (
+            ["trash_message", "alias_sent", f"id={MESSAGE_ID}", "confirm=true"],
+            False,
+            {"id", "confirm"},
+        ),
+    ],
+)
+def test_the_recordings_of_a_chosen_sender_are_admitted_as_the_module_lists_them(
+    recorder: ModuleType, argv: list[str], alias: bool, arguments: set[str]
+) -> None:
+    """The commands of the module doc, in its order, offline: each task is known and its
+    arguments fill, and none names a sender, which ``--from-alias`` fills at the moment it
+    records. The ids are inputs of the test, not answers from Gmail."""
+    args = recorder.parse_args(argv)
+    assert args.from_alias is alias
+    assert set(args.task_arguments) == arguments
+    assert recorder.SENDER not in args.task_arguments

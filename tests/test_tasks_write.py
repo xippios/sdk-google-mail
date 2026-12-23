@@ -87,6 +87,7 @@ from xippios.google.mail.models import (
     LabelPreview,
     Message,
     SearchRow,
+    SendAs,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1583,3 +1584,19 @@ def test_the_live_tests_write_to_demo_alone_with_the_marker(
     assert "example.org" not in str(info.value), "the refusal names no address"
     assert not respx_mock.calls, "refused before any request"
     live.self_addressed(OWN, to=[f"Demo <{OWN.upper()}>"], subject=f"{MARK} send")
+
+
+def test_the_live_tests_send_from_the_first_accepted_alias(live: ModuleType) -> None:
+    """The write safety rule's alias, read at runtime: ``list_send_as/ok``, demo's list,
+    names its accepted alias, and a list of the primary alone names none, which fails the live
+    test rather than skip it (https://github.com/xippios/sdk-google-mail/issues/150)."""
+    recorded_rows = answer("list_send_as", "ok")["sendAs"]
+    rows = [SendAs.model_validate(row) for row in recorded_rows]
+    alias = live.accepted_alias(rows)
+    assert alias is not None
+    assert alias.send_as_email == next(
+        row["sendAsEmail"]
+        for row in recorded_rows
+        if row.get("verificationStatus") == "accepted" and row.get("isPrimary") is not True
+    )
+    assert live.accepted_alias([row for row in rows if row.is_primary]) is None

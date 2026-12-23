@@ -67,6 +67,10 @@ from xippios.google.mail.models import (
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 OWN = "user@example.com"
+STORED_FROM = "User <user@example.com>"
+"""The From of every recorded draft, demo's address and name as the recorder's scrub wrote
+them, which an update that names no original keeps
+(https://github.com/xippios/sdk-google-mail/issues/179)."""
 MARK = "xippios-live"
 BODY = "Hello from the draft tests.\nA second line."
 DRAFTS_GET = "gmail.users.drafts.get"
@@ -576,7 +580,8 @@ async def test_get_draft_s_tool_takes_start_and_limit(replay_fixture: ReplayFixt
 def test_update_draft_s_preview_reads_the_draft_and_writes_nothing(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
-    """The draft first, then the sender, the account's address, which the preview shows."""
+    """The draft first, then the account's address; the preview shows the From that the
+    draft keeps and its address as the sender (https://github.com/xippios/sdk-google-mail/issues/179)."""
     draft_id, _ = stored(replay_fixture)
     subject = f"{MARK} draft changed"
     result = tasks_write.update_draft(DEMO, draft_id, to=[OWN], subject=subject, body=BODY)
@@ -585,7 +590,11 @@ def test_update_draft_s_preview_reads_the_draft_and_writes_nothing(
     assert preview.endpoint == "gmail.users.drafts.update"
     assert preview.reads == [DRAFTS_GET, GET_PROFILE]
     assert preview.from_ == OWN
-    assert [(h.name, h.value) for h in preview.headers] == [("To", OWN), ("Subject", subject)]
+    assert [(h.name, h.value) for h in preview.headers] == [
+        ("From", STORED_FROM),
+        ("To", OWN),
+        ("Subject", subject),
+    ]
     assert preview.body_lines == BODY.splitlines()
     assert preview.thread_id is None
     assert preview.action == (
@@ -634,6 +643,7 @@ def test_send_draft_s_preview_reads_the_draft_and_sends_nothing(
     assert preview.reads == [DRAFTS_GET]
     assert preview.thread_id == expected["message"]["threadId"], "the draft's, as stored"
     assert [(h.name, h.value) for h in preview.headers] == [
+        ("From", STORED_FROM),
         ("To", OWN),
         ("Subject", f"{MARK} draft"),
     ]
@@ -657,6 +667,7 @@ def test_delete_draft_s_preview_reads_the_draft_and_deletes_nothing(
     assert isinstance(preview, ActionPreview)
     assert preview.reads == [DRAFTS_GET]
     assert [(h.name, h.value) for h in preview.headers] == [
+        ("From", STORED_FROM),
         ("To", OWN),
         ("Subject", f"{MARK} draft"),
     ]
@@ -783,7 +794,9 @@ def test_update_draft_puts_the_new_message_under_the_draft_s_id(
 ) -> None:
     """Gmail keeps the draft's id and gives its new message an id of its own. The draft
     answers no message, so the update sends no ``threadId``, and Gmail gave the new message a
-    conversation of its own, which held the draft alone before."""
+    conversation of its own, which held the draft alone before. The new message keeps the
+    draft's From, which the read of its headers gives
+    (https://github.com/xippios/sdk-google-mail/issues/179)."""
     replay_fixture("oauth2_token", "write")
     read = read_stored(replay_fixture)
     route = replay_fixture("update_draft", "ok")
@@ -803,7 +816,7 @@ def test_update_draft_puts_the_new_message_under_the_draft_s_id(
     assert sent["id"] == draft_id
     assert set(sent["message"]) == {"raw"}, "no threadId for a new conversation"
     message = decoded(sent["message"]["raw"])
-    assert (message["To"], message["Subject"], message["From"]) == (OWN, subject, None)
+    assert (message["To"], message["Subject"], message["From"]) == (OWN, subject, STORED_FROM)
     assert (message["In-Reply-To"], message["References"]) == (None, None)
     assert gmail_calls(respx_mock) == [f"GET drafts/{draft_id}", f"PUT drafts/{draft_id}"]
     assert httpx.URL(sent_urls(read)[-1]).params.get("format") == "metadata", "20 units"
@@ -944,9 +957,9 @@ def test_an_update_without_its_original_keeps_the_draft_s_conversation_and_subje
     """https://github.com/xippios/sdk-google-mail/issues/131 and
     https://github.com/xippios/sdk-google-mail/issues/119: the preview reads the reply draft
     (``update_draft/preview``) and the sender (``update_draft/preview_2``), shows the thread,
-    the In-Reply-To, the References and the subject of the draft, which the update keeps, says
-    so in its action, warns of the file and the HTML part that the call does not give again,
-    and writes nothing."""
+    the From, the In-Reply-To, the References and the subject of the draft, which the update
+    keeps, says so in its action, warns of the file and the HTML part that the call does not
+    give again, and writes nothing."""
     replay_fixture("oauth2_token", "write")
     read = replay_fixture("update_draft", "preview")
     replay_fixture("update_draft", "preview_2")
@@ -959,6 +972,7 @@ def test_an_update_without_its_original_keeps_the_draft_s_conversation_and_subje
     assert preview.from_ == OWN
     assert preview.thread_id == thread
     assert shown(preview) == [
+        ("From", STORED_FROM),
         ("To", OWN),
         ("Subject", KEPT_SUBJECT),
         ("In-Reply-To", ANSWERED),
@@ -990,7 +1004,8 @@ def test_the_confirmed_update_reads_the_draft_s_headers_and_keeps_its_conversati
 ) -> None:
     """The confirmed call reads the draft with ``format=metadata``, 20 units, as a reply's
     confirmed call reads its original (``update_draft/kept``), and sends its thread, its
-    In-Reply-To, its References and its subject again (``update_draft/kept_2``): Gmail keeps
+    In-Reply-To, its References, its subject and its From again (``update_draft/kept_2``;
+    https://github.com/xippios/sdk-google-mail/issues/179 for the From): Gmail keeps
     the draft's ``id``, gives its message a new one and keeps that in the conversation.
     ``meta.retrieved_at`` is the time of that read (conventions §4)."""
     replay_fixture("oauth2_token", "write")
@@ -1020,6 +1035,7 @@ def test_the_confirmed_update_reads_the_draft_s_headers_and_keeps_its_conversati
         ANSWERED,
         ANSWERED,
     )
+    assert message["From"] == STORED_FROM, "the draft's sender, which no argument named"
     assert message.get_content_type() == "text/plain", "the call's message, whole"
     assert result.meta.retrieved_at == AT
     assert_meta(
@@ -1065,7 +1081,7 @@ def test_an_empty_subject_keeps_the_subject_of_a_draft_that_answers_nothing(
     preview = result.data
     assert isinstance(preview, ComposePreview)
     assert preview.thread_id is None
-    assert shown(preview) == [("To", OWN), ("Subject", f"{MARK} draft")]
+    assert shown(preview) == [("From", STORED_FROM), ("To", OWN), ("Subject", f"{MARK} draft")]
     assert preview.action == (
         f"replace the message of the draft {draft_id} of account demo with this message, "
         "which keeps the draft's subject; nothing is sent"
@@ -1178,6 +1194,7 @@ def test_an_update_warns_of_another_subject_in_a_kept_conversation(
     preview = update(other)
     assert preview.thread_id == answer("send_message", "kept")["threadId"], "still sent"
     assert shown(preview) == [
+        ("From", STORED_FROM),
         ("To", OWN),
         ("Subject", other),
         ("In-Reply-To", ANSWERED),
