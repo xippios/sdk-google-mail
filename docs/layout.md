@@ -122,6 +122,10 @@ docs/
                    amendments of point (e): a text past the result cap read in parts by
                    get_message and get_draft, and get_thread's every text whole, a message
                    whose row alone passes the cap named in a note
+  adr/0003-a-chosen-sender-from-the-send-as-list.md  the rules of a chosen sender: the
+                   send-as listing, send_as_email and its two refusals, the From from the
+                   listing's row with no signature, the From that an update keeps and a reply
+                   that writes none unless a sender is given
   upstream/OBSERVED.md  what Gmail and Google's token endpoint do that no page of the
                    documentation states, each note with its probe: the one file under
                    docs/upstream/ written by hand, which test_observed.py holds

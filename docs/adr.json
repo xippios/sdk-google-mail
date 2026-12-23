@@ -47,6 +47,20 @@
       ],
       "other": [],
       "superseded_by": null
+    },
+    {
+      "id": "ADR-0003",
+      "number": 3,
+      "title": "A chosen sender from the send-as list",
+      "path": "docs/adr/0003-a-chosen-sender-from-the-send-as-list.md",
+      "status": "Accepted",
+      "date": "2026-12-23",
+      "decided_by": "https://github.com/xippios/sdk-google-mail/issues/179",
+      "amended": [],
+      "amends": [],
+      "supersedes": [],
+      "other": [],
+      "superseded_by": null
     }
   ]
 }
