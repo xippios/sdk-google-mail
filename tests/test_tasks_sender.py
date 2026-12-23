@@ -12,7 +12,18 @@ writes no From unless a sender is given.
 The tests replay ``list_send_as/ok``, demo's list of 2026-12-22, its primary address with no
 name and an accepted alias, each under a placeholder of its own, read from the fixture and
 never pinned; ``get_profile/ok`` and the draft and write recordings of the other test modules
-serve the reads and the writes around it. A form of the list or of a draft that was not
+serve the reads and the writes around it. The recordings of 2026-12-23, one run of the demo
+account under its write grant, hold a chosen sender through every task that writes or reads
+it, in this order: the preview of a draft from the alias (``create_draft/alias_preview``), the
+draft (``create_draft/alias``, the list, and ``create_draft/alias_2``) and its read
+(``get_draft/alias``), its update that names no sender (``update_draft/alias``, the draft's
+headers, and ``update_draft/alias_2``) and its read (``get_draft/alias_updated``), its send
+(``send_draft/alias``), the sent message's read (``get_message/alias``) and trash
+(``trash_message/alias``), then a message from the alias (``send_message/alias`` and
+``send_message/alias_2``), its read (``get_message/alias_sent``) and trash
+(``trash_message/alias_sent``). The recorder writes every address of a message as
+``user@example.com``, so a read back names the sender as it names any address; the address
+that went out is compared at runtime by the live test. A form of the list or of a draft that was not
 recorded, an alias not accepted or a name with a line break, is built from a recording and
 names its kind (conventions §10), and a row handed to the composer is an input of its test.
 """
@@ -40,7 +51,7 @@ from xippios.core.testing import (
     sent_bodies,
 )
 
-from xippios.google.mail import tasks_write
+from xippios.google.mail import tasks, tasks_write
 from xippios.google.mail._client import DEMO, SOURCE
 from xippios.google.mail._compose import (
     POLICY,
@@ -52,7 +63,14 @@ from xippios.google.mail._compose import (
     sender_address,
 )
 from xippios.google.mail.mcp_write import server as write_server
-from xippios.google.mail.models import ComposePreview, Draft, Message, SendAs
+from xippios.google.mail.models import (
+    ComposePreview,
+    DecodedDraft,
+    DecodedMessage,
+    Draft,
+    Message,
+    SendAs,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -691,3 +709,192 @@ async def test_each_composing_tool_says_how_to_choose_the_sender(name: str) -> N
     description = " ".join((tool.description or "").split())
     assert "``send_as_email``" in description
     assert "signature" in description
+
+
+# The recordings of 2026-12-23 ------------------------------------------------------------
+
+RECORDED_SUBJECT = f"{MARK} alias"
+RECORDED_SEND = f"{MARK} alias send"
+WRITTEN = "Written by the xippios-google-mail fixture recorder."
+CHANGED = "Changed by the xippios-google-mail fixture recorder."
+"""The subjects and texts that the recorder was given, inputs of the recordings."""
+
+
+def recorded_draft_id() -> str:
+    """The draft that ``create_draft/alias_2`` stored, which the later recordings name."""
+    return str(answer("create_draft", "alias_2")["id"])
+
+
+def test_the_recorded_preview_from_the_alias_reads_the_list_alone(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``create_draft/alias_preview``: the one read of the preview, the list, which names the
+    alias as ``list_send_as/ok`` does."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("create_draft", "alias_preview")
+    assert answer("create_draft", "alias_preview") == answer("list_send_as", "ok")
+    alias = alias_row()
+    result = tasks_write.create_draft(
+        DEMO, to=[OWN], subject=RECORDED_SUBJECT, body=WRITTEN, send_as_email=alias["sendAsEmail"]
+    )
+    preview = result.data
+    assert isinstance(preview, ComposePreview)
+    assert preview.reads == [SEND_AS_LIST]
+    assert preview.from_ == alias["sendAsEmail"]
+    assert shown(preview)[0] == ("From", from_of(alias))
+    assert gmail_calls(respx_mock) == ["GET settings/sendAs"]
+
+
+@pytest.mark.parametrize(
+    ("name", "subject", "write"),
+    [
+        ("create_draft", RECORDED_SUBJECT, "POST drafts"),
+        ("send_message", RECORDED_SEND, "POST messages/send"),
+    ],
+)
+def test_the_recorded_writes_from_the_alias_read_the_list_then_write(
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    name: str,
+    subject: str,
+    write: str,
+) -> None:
+    """``create_draft/alias`` and ``send_message/alias``, the list, then ``_2``, the write,
+    whose recorded request holds ``REDACTED`` in the place of ``raw``: what was sent is read
+    from the route, the From that the row makes."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture(name, "alias")
+    route = replay_fixture(name, "alias_2")
+    expected = answer(name, "alias_2")
+    alias = alias_row()
+    task = getattr(tasks_write, name)
+    result = task(
+        DEMO,
+        to=[OWN],
+        subject=subject,
+        body=WRITTEN,
+        send_as_email=alias["sendAsEmail"],
+        confirm=True,
+    )
+    assert isinstance(result.data, Draft | Message)
+    assert result.data.id == expected["id"]
+    assert gmail_calls(respx_mock) == ["GET settings/sendAs", write]
+    sent = sent_bodies(route)[-1]
+    message = decoded(sent.get("message", sent)["raw"])
+    assert message["From"] == from_of(alias)
+    assert (message["To"], message["Subject"]) == (OWN, subject)
+    if name == "send_message":
+        assert isinstance(result.data, Message)
+        assert {"SENT", "INBOX"} <= set(result.data.label_ids), "to the mailbox itself"
+
+
+@pytest.mark.parametrize(
+    ("case", "text", "message_of"),
+    [
+        ("alias", WRITTEN, "create_draft/alias_2"),
+        ("alias_updated", CHANGED, "update_draft/alias_2"),
+    ],
+)
+def test_the_recorded_draft_reads_back_with_its_text_and_a_from(
+    replay_fixture: ReplayFixture, case: str, text: str, message_of: str
+) -> None:
+    """``get_draft/alias`` and ``get_draft/alias_updated``: the draft that the alias stored,
+    under its marked subject, before and after the update that named no sender and an empty
+    subject. Its From reads ``User <user@example.com>``, as the recorder writes any address."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("get_draft", case)
+    draft = tasks.get_draft(DEMO, recorded_draft_id()).data
+    assert isinstance(draft, DecodedDraft)
+    endpoint, of = message_of.split("/")
+    assert draft.message.id == answer(endpoint, of)["message"]["id"]
+    headers = {header.name: header.value for header in draft.message.headers}
+    assert headers["Subject"] == RECORDED_SUBJECT
+    assert headers["From"] == "User <user@example.com>"
+    assert (draft.message.text or "").strip() == text
+
+
+def test_the_recorded_update_without_a_sender_writes_the_draft_s_from_again(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``update_draft/alias``, the draft's headers with ``format=metadata``, then
+    ``update_draft/alias_2``: the update sends the From and the subject that the draft holds,
+    under its id, and Gmail gives its message a new id."""
+    replay_fixture("oauth2_token", "write")
+    read = replay_fixture("update_draft", "alias")
+    route = replay_fixture("update_draft", "alias_2")
+    draft_id = recorded_draft_id()
+    result = tasks_write.update_draft(
+        DEMO, draft_id, to=[OWN], subject="", body=CHANGED, confirm=True
+    )
+    draft = result.data
+    assert isinstance(draft, Draft)
+    assert draft.id == draft_id
+    assert draft.message is not None
+    assert draft.message.id != answer("create_draft", "alias_2")["message"]["id"], "a new id"
+    assert gmail_calls(respx_mock) == [f"GET drafts/{draft_id}", f"PUT drafts/{draft_id}"]
+    assert httpx.URL(str(read.calls[0].request.url)).params.get("format") == "metadata"
+    stored = {
+        header["name"]: header["value"]
+        for header in answer("update_draft", "alias")["message"]["payload"]["headers"]
+    }
+    message = decoded(sent_bodies(route)[-1]["message"]["raw"])
+    assert (message["From"], message["Subject"]) == (stored["From"], RECORDED_SUBJECT)
+    assert result.meta.request.get("send_as_email") is None
+
+
+def test_the_recorded_draft_is_sent_into_its_message_s_thread(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """``send_draft/alias``: the sent message has an id of its own, in the thread of the
+    updated draft's message, and is filed to the mailbox itself."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("send_draft", "alias")
+    expected = answer("send_draft", "alias")
+    result = tasks_write.send_draft(DEMO, recorded_draft_id(), confirm=True)
+    sent = result.data
+    assert isinstance(sent, Message)
+    assert sent.id == expected["id"]
+    assert sent.thread_id == answer("update_draft", "alias_2")["message"]["threadId"]
+    assert {"SENT", "INBOX"} <= set(sent.label_ids)
+
+
+@pytest.mark.parametrize(
+    ("case", "sent_by", "subject", "text"),
+    [
+        ("alias", "send_draft/alias", RECORDED_SUBJECT, CHANGED),
+        ("alias_sent", "send_message/alias_2", RECORDED_SEND, WRITTEN),
+    ],
+)
+def test_the_recorded_messages_from_the_alias_read_back(
+    replay_fixture: ReplayFixture, case: str, sent_by: str, subject: str, text: str
+) -> None:
+    """``get_message/alias`` and ``get_message/alias_sent``: each message that the alias
+    sent, with its subject, its text and a From, which reads ``User <user@example.com>``."""
+    replay_fixture("oauth2_token", "ok")
+    replay_fixture("get_message", case)
+    endpoint, of = sent_by.split("/")
+    message_id = answer(endpoint, of)["id"]
+    view = tasks.get_message(DEMO, message_id).data
+    assert isinstance(view, DecodedMessage)
+    assert view.id == message_id
+    headers = {header.name: header.value for header in view.headers}
+    assert headers["Subject"] == subject
+    assert headers["From"] == "User <user@example.com>"
+    assert (view.text or "").strip() == text
+    assert {"SENT", "INBOX"} <= set(view.label_ids)
+
+
+@pytest.mark.parametrize("case", ["alias", "alias_sent"])
+def test_the_recorded_messages_from_the_alias_are_trashed(
+    replay_fixture: ReplayFixture, case: str
+) -> None:
+    """``trash_message/alias`` and ``trash_message/alias_sent``: each sent message in the
+    trash, out of the inbox."""
+    replay_fixture("oauth2_token", "write")
+    replay_fixture("trash_message", case)
+    expected = answer("trash_message", case)
+    result = tasks_write.trash_message(DEMO, expected["id"], confirm=True)
+    assert isinstance(result.data, Message)
+    assert result.data.id == expected["id"]
+    assert "TRASH" in result.data.label_ids
+    assert "INBOX" not in result.data.label_ids
