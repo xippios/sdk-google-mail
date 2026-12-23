@@ -275,7 +275,8 @@ make, change and delete a label (`google_mail_create_label`, `google_mail_update
 called with `confirm=true`, and `reads` names what the preview read. The preview of a
 message to send or to store shows the address that it goes out from, `from_`, which it reads
 as `google_mail_get_profile` does, or as the mailbox's send-as list holds it where
-`send_as_email` names one, its From where the message carries one, To, Cc, Bcc, Subject,
+`send_as_email` names one, or as the draft holds it where `google_mail_update_draft` keeps its
+From, its From where the message carries one, To, Cc, Bcc, Subject,
 In-Reply-To and References and the body's first 10 lines. The tools that change, trash and restore a message read it first,
 as `google_mail_search_messages` shows one, show its sender, subject and labels and refuse an
 id that names no message; `google_mail_modify_message` reads the mailbox's labels too and
@@ -314,7 +315,9 @@ then carries that row's display name and address, and no signature, which Gmail 
 web interface alone. A display name or a line break in `send_as_email` is refused before any
 request, and an address that the list lacks or holds as an alias not accepted after the
 list's read, 1 quota unit in the place of the account's address, which the confirmed call
-reads too (https://github.com/xippios/sdk-google-mail/issues/150).
+reads too, and the refusal names each read that the call sent, the draft's or the
+original's among them (https://github.com/xippios/sdk-google-mail/issues/150).
+`google_mail_send_draft` sends a draft from the From that it holds.
 `google_mail_update_draft` without `send_as_email` keeps the From of its draft, and with
 `in_reply_to_message_id` writes none, so Gmail sets the account's address, which its preview
 warns of where the draft went from another. A reply (`in_reply_to_message_id`) joins the
