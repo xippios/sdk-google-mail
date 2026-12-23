@@ -6,7 +6,7 @@ module and its function carry the operation's id in the discovery document minus
 prefix every method shares, ``gmail.users.``, in snake case (conventions §2):
 ``gmail.users.messages.attachments.get`` is ``messages_attachments_get``.
 
-The nine wrappers that read return core's ``Answer``: ``payload`` the model, ``retrieved_at``
+The ten wrappers that read return core's ``Answer``: ``payload`` the model, ``retrieved_at``
 the time that the task's ``meta`` states (conventions §4). The eleven that write,
 ``drafts_create``, ``drafts_update``, ``drafts_send``, ``drafts_delete``, ``labels_create``,
 ``labels_patch``, ``labels_delete``, ``messages_send``, ``messages_modify``,
@@ -33,6 +33,7 @@ from xippios.google.mail.api.messages_modify import messages_modify
 from xippios.google.mail.api.messages_send import messages_send
 from xippios.google.mail.api.messages_trash import messages_trash
 from xippios.google.mail.api.messages_untrash import messages_untrash
+from xippios.google.mail.api.settings_send_as_list import settings_send_as_list
 from xippios.google.mail.api.threads_get import threads_get
 
 __all__ = [
@@ -55,5 +56,6 @@ __all__ = [
     "messages_send",
     "messages_trash",
     "messages_untrash",
+    "settings_send_as_list",
     "threads_get",
 ]

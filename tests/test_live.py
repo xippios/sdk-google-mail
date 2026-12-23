@@ -75,6 +75,7 @@ from xippios.google.mail.models import (
     Profile,
     SearchPage,
     SearchRow,
+    SendAs,
 )
 
 KEPT = {name.lower() for name in HEADERS}
@@ -137,6 +138,25 @@ def test_list_labels_answers_for_demo(demo_account: str) -> None:
     assert "INBOX" in ids
     tenant, endpoint = result.meta.tenant, result.meta.endpoint
     assert (tenant, endpoint) == (demo_account, "gmail.users.labels.list")
+
+
+def test_list_send_as_answers_for_demo(demo_account: str) -> None:
+    """One ``settings.sendAs.list``: "Every Gmail account has exactly one primary address" and
+    "exactly one default send-as address" (``schemas.SendAs``), and every row an address,
+    counted and never printed."""
+    result = tasks.list_send_as(demo_account)
+    rows = result.data
+    every_row = all(isinstance(row, SendAs) for row in rows)
+    assert every_row, "every item is a SendAs"
+    primaries = sum(1 for row in rows if row.is_primary)
+    defaults = sum(1 for row in rows if row.is_default)
+    assert primaries == 1, "one primary address"
+    assert defaults == 1, "one default send-as address"
+    addressed = all("@" in row.send_as_email for row in rows)
+    assert addressed, "every send_as_email is an address"
+    tenant, request, endpoint = result.meta.tenant, result.meta.request, result.meta.endpoint
+    assert (tenant, request) == (demo_account, {"account": demo_account})
+    assert endpoint == "gmail.users.settings.sendAs.list"
 
 
 def first_message_id(account: str) -> tuple[str, str]:

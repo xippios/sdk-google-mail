@@ -20,6 +20,7 @@ from xippios.google.mail.tasks import (
     list_drafts,
     list_labels,
     list_messages,
+    list_send_as,
     search_messages,
 )
 from xippios.google.mail.tasks_write import (
@@ -52,6 +53,7 @@ __all__ = [
     "list_drafts",
     "list_labels",
     "list_messages",
+    "list_send_as",
     "modify_message",
     "search_messages",
     "send_draft",

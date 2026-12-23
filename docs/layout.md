@@ -34,7 +34,8 @@ src/xippios/google/mail/api/
   <operation>.py   one module per operation, named by its method id minus the shared
                    gmail.users. (conventions §2): the reads get_profile, labels_list,
                    labels_get, messages_list, messages_get, threads_get, drafts_list,
-                   drafts_get and messages_attachments_get, and the writes drafts_create,
+                   drafts_get, messages_attachments_get and settings_send_as_list, the
+                   mailbox's send-as addresses, and the writes drafts_create,
                    drafts_update, drafts_send, drafts_delete, labels_create, labels_patch,
                    labels_delete, messages_send, messages_modify, messages_trash and
                    messages_untrash
@@ -43,8 +44,9 @@ scripts/
                      or every exchange of a task run for demo, a read's 400, 403 or 404 among
                      them and a write task under the write safety rule, naming the id of a
                      write it sent; core's Scrub takes the credentials in their every form,
-                     then its own step the addresses, names, ids, links and tokens, inside
-                     core's frame
+                     then its own step the addresses, names, ids, links and tokens, a
+                     send-as address's placeholder of its own and a send-as row's name,
+                     signature and SMTP host as fixed words among them, inside core's frame
 tests/
   fixtures/        recorded responses, never hand-written: <wrapper>/<case>.json, or
                    <task>/<case>.json for an exchange recorded through a task (conventions
@@ -99,9 +101,14 @@ tests/
                    named for the check after a draft call that failed, the composer,
                    replays and MCP calls of the confirmed tools, a restore among them, the
                    write server (core's assert_write_tools) and the live tests' safety helper
+  test_tasks_send_as.py  list_send_as: its wrapper's answer, its models' fields against the
+                   discovery document's SendAs and SmtpMsa, a relay's username and password
+                   left out, its tool of the read server and its HTTP route, and the replays
+                   of the recorded list, its time and its MCP call
   test_record_fixture.py  the recorder's step, its check, the refused reads it records, a
-                   spent quota's 403 not among them, and its write safety rule, an update's
-                   empty subject that keeps the draft's marked one among it, offline
+                   spent quota's 403 not among them, a send-as list's placeholders and fixed
+                   words, and its write safety rule, an update's empty subject that keeps
+                   the draft's marked one among it, offline
   test_refresh_upstream.py  the capture script's declaration and its hook, offline
   test_observed.py  docs/upstream/OBSERVED.md: each note's operation, recording and date, no
                    recorded answer with a quota header, no dated note outside the file and no

@@ -53,6 +53,8 @@ from xippios.google.mail.models import (
     LabelType,
     MessageListVisibility,
     Profile,
+    SecurityMode,
+    VerificationStatus,
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -633,11 +635,15 @@ DISCOVERY = json.loads(
     (Path(__file__).resolve().parents[1] / "docs/upstream/discovery.json").read_text("utf-8")
 )
 LABEL = DISCOVERY["schemas"]["Label"]["properties"]
+SEND_AS = DISCOVERY["schemas"]["SendAs"]["properties"]
+SMTP_MSA = DISCOVERY["schemas"]["SmtpMsa"]["properties"]
 USERS = DISCOVERY["resources"]["users"]["resources"]
 VALUE_SETS: dict[str, tuple[list[str], dict[str, Any], set[str]]] = {
     "LabelType": ([*LabelType], LABEL["type"], set()),
     "LabelListVisibility": ([*LabelListVisibility], LABEL["labelListVisibility"], set()),
     "MessageListVisibility": ([*MessageListVisibility], LABEL["messageListVisibility"], set()),
+    "VerificationStatus": ([*VerificationStatus], SEND_AS["verificationStatus"], set()),
+    "SecurityMode": ([*SecurityMode], SMTP_MSA["securityMode"], set()),
     # raw is left out: no task reads a message as its RFC 2822 text
     # (https://github.com/xippios/sdk-google-mail/issues/27).
     "MessageFormat": (

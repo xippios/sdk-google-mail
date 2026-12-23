@@ -55,9 +55,9 @@ def method_names(resource: dict[str, Any]) -> Iterator[str]:
 
 def test_the_readme_s_scope_names_every_method_of_the_discovery_document() -> None:
     """The first paragraph names the methods that the package wraps, and what follows those that
-    it leaves out, each item beside an issue of this repository; the settings, which the package
-    leaves out whole, stand there by their count. A capture that brings a method, or a wrapper
-    that takes one, changes the section."""
+    it leaves out, each item beside an issue of this repository; the settings that the package
+    leaves out, all but ``settings.sendAs.list``, stand there by their count. A capture that
+    brings a method, or a wrapper that takes one, changes the section."""
     document = json.loads((ROOT / "docs/upstream/discovery.json").read_text(encoding="utf-8"))
     methods = set(method_names(document))
     wrapped = {
@@ -66,7 +66,8 @@ def test_the_readme_s_scope_names_every_method_of_the_discovery_document() -> No
         )
         for name in api.__all__
     }
-    settings = {name for name in methods if name.startswith("settings.")}
+    settings = {name for name in methods if name.startswith("settings.")} - wrapped
+    assert "settings.sendAs.list" in wrapped
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "\n## Scope\n" in readme
     scope = readme.split("\n## Scope\n", 1)[1].split("\n## ", 1)[0]
@@ -75,7 +76,7 @@ def test_the_readme_s_scope_names_every_method_of_the_discovery_document() -> No
     assert f"{len(wrapped)} of the {len(methods)} methods" in " ".join(wraps.split())
     assert methods & set(span.findall(wraps)) == wrapped
     assert methods & set(span.findall(rest)) == methods - wrapped - settings
-    assert f"the {len(settings)} methods under `settings`" in " ".join(rest.split())
+    assert f"the {len(settings)} other methods under `settings`" in " ".join(rest.split())
     items = [item for block in rest.split("\n\n") for item in re.split(r"(?m)^- ", block)[1:]]
     assert items
     for item in items:
@@ -157,6 +158,7 @@ POSITIONAL: dict[str, list[str]] = {
     "get_attachment": ["account", "message_id", "id"],
     "list_drafts": ["account"],
     "get_draft": ["account", "id"],
+    "list_send_as": ["account"],
     "create_draft": ["account"],
     "update_draft": ["account", "id"],
     "send_draft": ["account", "id"],

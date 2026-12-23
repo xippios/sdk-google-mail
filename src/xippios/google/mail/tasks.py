@@ -33,7 +33,8 @@ that view of its message, ``search_messages`` a ``SearchPage`` of one ``SearchRo
 message, and ``get_attachment`` an ``AttachmentContent``, one attachment's content as
 ``_decode.decode_attachment`` reads it (this package's ADR-0002, decision 3 (a)).
 ``list_drafts`` and ``list_messages`` return upstream's page as it comes, ``list_labels``
-upstream's labels and ``get_label`` upstream's label with its counts.
+upstream's labels, ``get_label`` upstream's label with its counts and ``list_send_as``
+upstream's send-as addresses, the primary among them.
 """
 
 import json
@@ -60,6 +61,7 @@ from xippios.google.mail.api.labels_list import ENDPOINT as LABELS_LIST
 from xippios.google.mail.api.messages_attachments_get import ENDPOINT as ATTACHMENTS_GET
 from xippios.google.mail.api.messages_get import ENDPOINT as MESSAGES_GET
 from xippios.google.mail.api.messages_list import ENDPOINT as MESSAGES_LIST
+from xippios.google.mail.api.settings_send_as_list import ENDPOINT as SEND_AS_LIST
 from xippios.google.mail.api.threads_get import ENDPOINT as THREADS_GET
 from xippios.google.mail.models import (
     AttachmentContent,
@@ -72,6 +74,7 @@ from xippios.google.mail.models import (
     Profile,
     SearchPage,
     SearchRow,
+    SendAs,
 )
 
 __all__ = [
@@ -85,6 +88,7 @@ __all__ = [
     "list_drafts",
     "list_labels",
     "list_messages",
+    "list_send_as",
     "search_messages",
 ]
 
@@ -433,6 +437,29 @@ async def get_label_async(account: str, id: str) -> Result[Label]:
 
 
 get_label = sync(get_label_async)
+
+
+async def list_send_as_async(account: str) -> Result[list[SendAs]]:
+    """List the addresses an account's mailbox sends as: its primary and its send-as aliases.
+
+    One row per address, Gmail's "Send mail as" list: ``send_as_email``, ``display_name``
+    (empty for an alias that takes the primary's name), ``reply_to_address``,
+    ``is_primary`` and ``is_default`` (one row each), an alias's ``verification_status``
+    (``accepted`` is ready to send from, ``pending`` awaits its owner) and
+    ``treat_as_alias``, the HTML ``signature`` of Gmail's web interface, and ``smtp_msa``,
+    the relay of an alias's mail, without its username and password. One call, one quota
+    unit.
+
+    Args:
+        account: A declared account's name, e.g. ``demo`` or ``work``;
+            ``google_mail_list_accounts`` lists them.
+    """
+    answer = await api.settings_send_as_list(client_for(account))
+    meta = _meta(account, SEND_AS_LIST, {}, retrieved_at=answer.retrieved_at)
+    return Result(data=answer.payload.send_as, meta=meta)
+
+
+list_send_as = sync(list_send_as_async)
 
 
 async def list_messages_async(

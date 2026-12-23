@@ -182,7 +182,7 @@ def test_every_address_becomes_the_placeholder(recorder: ModuleType) -> None:
     assert recorder.check(fixture_text(fixture), fixture) == []
     raw = fixture_from_response(profile_exchange())
     leaks = recorder.check(fixture_text(raw), raw)
-    assert leaks == ["an e-mail address other than user@example.com"]
+    assert leaks == ["an e-mail address other than user@example.com and send-as-<n>@example.com"]
 
 
 def test_a_token_field_left_in_an_answer_is_refused(recorder: ModuleType) -> None:
@@ -300,6 +300,7 @@ def test_a_task_s_arguments_are_typed_by_its_signature(recorder: ModuleType) -> 
     args = recorder.parse_args(["get_message", "ok", "id=abc", "include_html=true"])
     assert args.task_arguments == {"id": "abc", "include_html": True}
     assert recorder.parse_args(["list_labels", "ok"]).task_arguments == {}
+    assert recorder.parse_args(["list_send_as", "ok"]).task_arguments == {}
     args = recorder.parse_args(["get_attachment", "text", "message_id=m1", "id=a1"])
     assert args.task_arguments == {"message_id": "m1", "id": "a1"}
 
@@ -362,6 +363,7 @@ def test_a_file_to_attach_that_is_not_there_is_refused(
         ("drafts/r-1", 60),
         ("drafts/r-1?format=full", 60),
         ("drafts/r-1?format=metadata", 20),
+        ("settings/sendAs", 1),
         ("history", None),
     ],
 )
@@ -572,7 +574,7 @@ def test_an_unscrubbed_message_is_refused(recorder: ModuleType) -> None:
     raw = fixture_from_response(message_exchange(made_up_message()))
     leaks = recorder.check(fixture_text(raw), raw)
     assert leaks == [
-        "an e-mail address other than user@example.com",
+        "an e-mail address other than user@example.com and send-as-<n>@example.com",
         "a <...@...> other than <n@example.com> and <user@example.com>, in the fixture's "
         "text and a decoded body.data",
         "a MIME header outside the allowlist (ARC-Seal, Content-Disposition, "
@@ -592,7 +594,7 @@ def test_an_address_left_in_a_decoded_body_is_refused(recorder: ModuleType) -> N
     )
     assert "bob@x.example" not in fixture_text(left)
     leaks = recorder.check(fixture_text(left), left)
-    assert leaks == ["an e-mail address other than user@example.com"]
+    assert leaks == ["an e-mail address other than user@example.com and send-as-<n>@example.com"]
 
 
 def test_an_answer_the_message_step_leaves_alone_keeps_upstream_s_text(
@@ -1784,3 +1786,176 @@ def test_the_units_of_a_label_s_call_follow_the_quota_page(
     """``labels.patch`` has no row of its own: ``labels.update``'s 5, the same change; the
     recorder sends no ``labels.update``."""
     assert recorder.units_of(f"{GMAIL}/{path}", method) == units
+
+
+# The send-as list ----------------------------------------------------------------------
+
+SEND_AS_URL = f"{GMAIL}/settings/sendAs"
+PRIMARY, ALIAS = "demo.inbox@example.net", "Alias.Sender@corp.example.org"
+SMTP_USER, SMTP_PASSWORD = "alias.sender", "made-up-smtp-password"  # pragma: allowlist secret
+
+
+def made_up_send_as() -> dict[str, Any]:
+    """A ``settings.sendAs.list`` answer in the discovery document's ``ListSendAsResponse`` and
+    ``SendAs`` shapes, with made-up values: the primary with a name and a signature, then an
+    alias with neither, whose reply-to is the primary's address in other letter cases and whose
+    SMTP relay carries the two fields that Gmail never fills."""
+    return {
+        "sendAs": [
+            {
+                "sendAsEmail": PRIMARY,
+                "displayName": "Demo Inbox",
+                "replyToAddress": "",
+                "signature": f'<div>Demo Inbox, <a href="mailto:{PRIMARY}">mail</a></div>',
+                "isPrimary": True,
+                "isDefault": True,
+            },
+            {
+                "sendAsEmail": ALIAS,
+                "displayName": "",
+                "replyToAddress": "Demo.Inbox@example.net",
+                "signature": "",
+                "isDefault": False,
+                "treatAsAlias": True,
+                "verificationStatus": "accepted",
+                "smtpMsa": {
+                    "host": "smtp.corp.example.org",
+                    "port": 587,
+                    "securityMode": "starttls",
+                    "username": SMTP_USER,
+                    "password": SMTP_PASSWORD,
+                },
+            },
+        ]
+    }
+
+
+def send_as_exchange(body: Any) -> httpx.Response:
+    """A ``settings.sendAs.list`` answered with ``body``, a list made up in memory.
+
+    The exchange is an input of the test, not an answer from Gmail.
+    """
+    return httpx.Response(200, json=body, request=httpx.Request("GET", SEND_AS_URL))
+
+
+def test_each_send_as_address_gets_a_placeholder_of_its_own(recorder: ModuleType) -> None:
+    """Numbered in the list's order, so a replay tells the rows apart, and the same address in
+    another field, compared without regard to case, the same placeholder."""
+    fixture = scrubbed(recorder, send_as_exchange(made_up_send_as()))
+    primary, alias = json.loads(fixture.response.body)["sendAs"]
+    assert (primary["sendAsEmail"], alias["sendAsEmail"]) == (
+        "send-as-1@example.com",
+        "send-as-2@example.com",
+    )
+    assert alias["replyToAddress"] == "send-as-1@example.com", "the primary's, in other cases"
+    assert primary["replyToAddress"] == ""
+    assert (primary["isPrimary"], primary["isDefault"]) == (True, True)
+    assert (alias["verificationStatus"], alias["treatAsAlias"]) == ("accepted", True)
+    assert recorder.check(fixture_text(fixture), fixture) == []
+    text = fixture_text(fixture)
+    assert PRIMARY not in text
+    assert ALIAS.lower() not in text.lower()
+
+
+def test_a_send_as_name_signature_and_smtp_host_become_fixed_words(recorder: ModuleType) -> None:
+    """An empty name or signature stays empty, which tells a row without one; the relay keeps
+    its port and security mode, and its username and password, which Gmail never fills, are
+    redacted should they come."""
+    fixture = scrubbed(recorder, send_as_exchange(made_up_send_as()))
+    primary, alias = json.loads(fixture.response.body)["sendAs"]
+    assert (primary["displayName"], primary["signature"]) == ("User", "Signature")
+    assert (alias["displayName"], alias["signature"]) == ("", "")
+    assert alias["smtpMsa"] == {
+        "host": "smtp.example.com",
+        "port": 587,
+        "securityMode": "starttls",
+        "username": REDACTED,
+        "password": REDACTED,
+    }
+    assert (recorder.SEND_AS_NAME, recorder.SEND_AS_SIGNATURE, recorder.SEND_AS_HOST) == (
+        "User",
+        "Signature",
+        "smtp.example.com",
+    )
+
+
+def test_the_send_as_step_returns_the_addresses_and_the_smtp_credential(
+    recorder: ModuleType,
+) -> None:
+    """What core looks for in the fixture afterwards (sdk-core ADR-0066, decisions 1 and 2): no
+    name, signature or host alone, which may stand elsewhere by right and which ``check`` holds
+    to its fixed word instead."""
+    _, replaced = recorder.step(fixture_from_response(send_as_exchange(made_up_send_as())))
+    assert set(replaced) == {PRIMARY, ALIAS, "Demo.Inbox@example.net", SMTP_USER, SMTP_PASSWORD}
+
+
+def test_a_scrubbed_send_as_list_passes_the_step_again_unchanged(recorder: ModuleType) -> None:
+    """So the step reads a recording of the list as it wrote it."""
+    fixture = scrubbed(recorder, send_as_exchange(made_up_send_as()))
+    assert '"sendAsEmail": "send-as-2@example.com"' in fixture.response.body
+    again, replaced = recorder.step(fixture)
+    assert replaced == []
+    assert fixture_text(again) == fixture_text(fixture)
+
+
+def scrubbed_send_as(recorder: ModuleType, **changed: Any) -> Fixture:
+    """The scrubbed list of ``made_up_send_as``, its alias's row then ``changed`` in memory.
+
+    The changed row is an input of the test, not an answer from Gmail.
+    """
+    fixture = scrubbed(recorder, send_as_exchange(made_up_send_as()))
+    body = json.loads(fixture.response.body)
+    body["sendAs"][1].update(changed)
+    return fixture.model_copy(
+        update={"response": fixture.response.model_copy(update={"body": json.dumps(body)})}
+    )
+
+
+@pytest.mark.parametrize(
+    ("changed", "leak"),
+    [
+        (
+            {"sendAsEmail": "user@example.com"},
+            "a send-as row whose sendAsEmail is not send-as-<n>@example.com",
+        ),
+        (
+            {"sendAsEmail": "send-as-1@example.com"},
+            "two send-as rows under one placeholder",
+        ),
+        ({"displayName": "Kai"}, "a send-as displayName other than User"),
+        ({"signature": "<div>Kai</div>"}, "a send-as signature other than Signature"),
+        (
+            {"smtpMsa": {"host": "smtp.corp.example.org", "port": 587}},
+            "an SMTP host other than smtp.example.com",
+        ),
+        (
+            {"smtpMsa": {"host": "smtp.example.com", "password": SMTP_PASSWORD}},
+            "an SMTP username or password that is not REDACTED",
+        ),
+    ],
+    ids=["address", "shared", "name", "signature", "host", "password"],
+)
+def test_the_check_refuses_a_send_as_row_that_the_step_did_not_make(
+    recorder: ModuleType, changed: dict[str, Any], leak: str
+) -> None:
+    left = scrubbed_send_as(recorder, **changed)
+    assert recorder.check(fixture_text(left), left) == [leak]
+
+
+def test_an_unscrubbed_send_as_list_is_refused(recorder: ModuleType) -> None:
+    raw = fixture_from_response(send_as_exchange(made_up_send_as()))
+    assert recorder.check(fixture_text(raw), raw) == [
+        "an e-mail address other than user@example.com and send-as-<n>@example.com",
+        "a send-as displayName other than User",
+        "a send-as row whose sendAsEmail is not send-as-<n>@example.com",
+        "a send-as signature other than Signature",
+        "an SMTP host other than smtp.example.com",
+        "an SMTP username or password that is not REDACTED",
+    ]
+
+
+def test_the_send_as_list_is_a_read_task_of_one_unit(recorder: ModuleType) -> None:
+    """Recorded through the task, ``settings.sendAs.list`` at 1 unit (``quota.md``)."""
+    assert recorder.TASKS["list_send_as"].__name__ == "list_send_as_async"
+    assert "list_send_as" not in recorder.WRITE_TASKS
+    assert recorder.units_of(SEND_AS_URL) == 1
