@@ -56,8 +56,8 @@ An update of a draft that names no original keeps what the draft holds (``Kept``
 draft's ``drafts.get`` read): a draft that answers a message stays in its conversation, its
 ``threadId``, In-Reply-To and References sent again as they stand, an empty Subject keeps
 the draft's (https://github.com/xippios/sdk-google-mail/issues/131), and its From goes again
-where the call chooses no sender (https://github.com/xippios/sdk-google-mail/issues/179, point
-(d)).
+where it names one address and the call chooses no sender
+(https://github.com/xippios/sdk-google-mail/issues/179, point (d)).
 """
 
 import base64
@@ -482,8 +482,10 @@ def _stated(value: str | None) -> str | None:
 def _stored_sender(value: str | None) -> Address | None:
     """A stored From as one address, on one line, a domain outside ASCII in its IDNA form.
 
-    ``None`` where ``value`` is empty or names no single address with a domain, which the
-    update then does not write.
+    ``None`` where ``value`` is empty or names no single address with a domain, and where
+    that one address's domain is outside ASCII and has no IDNA form by UTS #46 and IDNA
+    2008, which the composer cannot write: the update then writes no From, and Gmail sets
+    the account's.
     """
     line = _stated(value)
     if line is None:

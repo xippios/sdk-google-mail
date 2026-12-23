@@ -610,8 +610,9 @@ class ComposePreview(UpstreamModel):
             ``gmail.users.settings.sendAs.list`` where the call names ``send_as_email``.
         from_: The address the message goes out from, for the three tasks that compose:
             ``send_as_email``'s, as its row of the send-as list names it; for ``update_draft``
-            without it, the address of the From that it keeps of the draft; else the
-            account's own, read as ``get_profile`` reads it, which Gmail sets as From.
+            without it, the address of the From that it keeps of the draft, where that From
+            names one address; else the account's own, read as ``get_profile`` reads it,
+            which Gmail sets as From.
             ``None`` for ``send_draft``, which shows the draft's From among ``headers``, as
             Gmail stores it. An answer names it ``from_``, as Python does, for the reason
             ``SearchRow.from_`` gives.

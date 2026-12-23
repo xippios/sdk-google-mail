@@ -6,8 +6,8 @@ https://github.com/xippios/sdk-google-mail/issues/179, points (b) to (e): a disp
 line break is refused before any request; the mailbox's send-as list is read, 1 unit, in the
 place of the account's address, and an address that it lacks, or holds as an alias not
 accepted, is refused after that read; the From is built from the row, its ``display_name`` and
-its ``send_as_email``; an update that names no sender keeps the From of its draft; a reply
-writes no From unless a sender is given.
+its ``send_as_email``; an update that names no sender keeps the From of its draft where it
+names one address; a reply writes no From unless a sender is given.
 
 The tests replay ``list_send_as/ok``, demo's list of 2026-12-23, its primary address with no
 name and an accepted alias, each under a placeholder of its own, read from the fixture and
@@ -871,6 +871,20 @@ async def test_the_draft_tools_say_that_a_draft_goes_out_from_its_from() -> None
     assert "from the account's address," not in send
     update = " ".join((tools["google_mail_update_draft"].description or "").split())
     assert "and shows it as ``from_``, or the From that it keeps;" in update
+
+
+@pytest.mark.anyio
+async def test_update_draft_says_that_it_keeps_a_from_of_one_address_alone() -> None:
+    """Point (d): ``Kept.of`` keeps the draft's From where it names one address and no other
+    (``test_an_update_keeps_a_from_that_names_one_address_and_no_other``), so the tool's
+    description and the line of ``send_as_email`` name that limit
+    (https://github.com/xippios/sdk-google-mail/issues/193)."""
+    tools = {tool.name: tool for tool in await write_server.list_tools()}
+    tool = tools["google_mail_update_draft"]
+    description = " ".join((tool.description or "").split())
+    assert "its conversation and its From where it names one address," in description
+    line = " ".join(str(tool.input_schema["properties"]["send_as_email"]["description"]).split())
+    assert "Omitted, the draft keeps the From it holds where that From names one address" in line
 
 
 # The recordings of 2026-12-23 ------------------------------------------------------------

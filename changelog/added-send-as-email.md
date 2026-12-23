@@ -8,6 +8,6 @@
   not accepted, is told to choose from `list_send_as`, over MCP `google_mail_list_send_as`
   on the read server, while one that holds a line break is refused without the list. An
   update that names neither an original nor a sender keeps the From of its draft where that
-  From names one address, and a preview shows From among the headers where the message or
-  the stored draft carries one.
+  From names one address, else Gmail sets the account's address, and a preview shows From
+  among the headers where the message or the stored draft carries one.
   (ADR-0003, https://github.com/xippios/sdk-google-mail/issues/150)
