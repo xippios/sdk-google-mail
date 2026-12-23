@@ -100,10 +100,11 @@ records through `client_for("demo")` only. Core's `Scrub(secrets=..., response_s
 names demo's refresh token, the client secret and the client id, reads the tokens of a
 refresh answer and redacts each in its every form (sdk-core ADR-0066, decision 11). Then core
 runs the recorder's own step: it redacts the token fields by key, makes every address
-`user@example.com`, refuses the shapes of Google's tokens (`ya29.`, `1//`, `GOCSPX-`,
-`apps.googleusercontent.com`) and returns each value that it replaced, and core refuses the
-file where one still stands (decisions 1 and 2). A message or thread answer is read as JSON
-first (`MessageScrub`; sdk-core ADR-0025), so that the decoded view replays from it:
+`user@example.com` but a send-as list's, refuses the shapes of Google's tokens (`ya29.`,
+`1//`, `GOCSPX-`, `apps.googleusercontent.com`) and returns each value that it replaced, and
+core refuses the file where one still stands (decisions 1 and 2). A message or thread answer
+is read as JSON first (`MessageScrub`; sdk-core ADR-0025), so that the decoded view replays
+from it:
 every part's headers cut to the decoded view's thirteen, Content-Type and MIME-Version, so
 `Received`, `ARC-*`, `DKIM-Signature` and `X-Google-*` go; each id of a Message-ID,
 In-Reply-To or References value numbered `<n@example.com>` within the fixture; in From, To,
@@ -114,9 +115,18 @@ identifies its person as the address does; each link of a List-Unsubscribe value
 `body.data` decoded, its addresses scrubbed and encoded again, `size` as served;
 `attachmentId` to `att-<n>` in the body and the path; a profile-picture URL
 (`lh3.googleusercontent.com/a/...`, shown beside the account a security notice names) to
-`.../a/REDACTED`; message and thread ids kept, since replay matches the path. `raw`, a whole
-message, is dropped from an answer, and a write's request keeps it as `REDACTED`, since a
-recorder redacts a field of a request and drops none (decision 7). A task's name, read or
+`.../a/REDACTED`; message and thread ids kept, since replay matches the path. A send-as list
+is read as JSON too, wherever an answer holds one, a composing task's read of it among them:
+each row's `sendAsEmail` becomes a placeholder of its own, `send-as-<n>@example.com` numbered
+in the list's order, and so does the same address wherever that answer names it, a
+`replyToAddress` among them, so that a replay tells the rows apart and an alias from the
+primary; a `displayName` that is not empty becomes `User`, a `signature` that is not empty
+`Signature`, an `smtpMsa`'s `host` `smtp.example.com`, and its `username` and `password`,
+which Gmail never fills, `REDACTED` should they come; `check` refuses a row that breaks one of
+these. Every other address is made `user@example.com`, an alias's in a message's From among
+them, so no fixture tells which address a From names. `raw`, a whole message, is dropped
+from an answer, and a write's request keeps it as `REDACTED`, since a recorder redacts a
+field of a request and drops none (decision 7). A task's name, read or
 write, records through the task, each Gmail exchange under the task's name (`ok.json`, then
 `ok_2.json`, ...), which is this recorder's own (decision 9): a read's 400, 403 or 404 among
 them (a 403 of a spent quota is a failure, as a 5xx is, and writes nothing), a preview's reads,
@@ -210,17 +220,23 @@ The eleven write tasks (`tasks_write.py`) take `account` first and `confirm: boo
 last; without `confirm=True` (from Python anything else) a task sends nothing to the
 write endpoint and returns a preview, which reads what it shows as the read task that shows
 it does, so an unknown id is refused there by Gmail's answer (sdk-core ADR-0050, decision 2).
-A `ComposePreview` holds the sender, `from_`, read as `get_profile` reads it (`users.getProfile`,
-1 unit; `send_draft`'s none), the message's To, Cc, Bcc, Subject, In-Reply-To and References
-as rendered, the body's first 10 lines and its line count, whether it has a plain text and an
-HTML part, each attachment's name, type and size, the `threadId` and `warnings`, a sentence for
-each thing the confirmed call would lose or leave empty: each file and the HTML part of the
-draft that an update does not give again, the draft's Cc and Bcc recipients that it gives in
-none of `to`, `cc` and `bcc`, by their count and never an address (`_lost`), a kept
-conversation under another subject (`_another_subject`), and a subject that stays empty;
-`update_draft` and `send_draft` read the draft first (`drafts.get`, 60 units), `send_draft`
-showing it as Gmail stores it. An `ActionPreview` holds the id and, for `delete_draft`, the
-draft's headers, read the same way; for `modify_message`, `trash_message` and
+A `ComposePreview` holds the sender, `from_` (`send_draft`'s none): a chosen sender's address
+as its row of the send-as list names it (`settings.sendAs.list`, 1 unit, read in the place of
+the profile); else the preview reads the account's address as `get_profile` does
+(`users.getProfile`, 1 unit) and shows it, since Gmail sets it as From, or the address of the
+From that `update_draft` keeps of its draft. Then the message's From where it sets one, To,
+Cc, Bcc, Subject, In-Reply-To and References as rendered (`PREVIEW_HEADERS`), the body's
+first 10 lines and its line count, whether it has a plain text and an HTML part, each
+attachment's name, type and size, the `threadId` and `warnings`, a sentence for each thing the
+confirmed call would lose or leave empty: each file and the HTML part of the draft that an
+update does not give again, the draft's Cc and Bcc recipients that it gives in none of `to`,
+`cc` and `bcc`, by their count and never an address (`_lost`), a kept conversation under
+another subject (`_another_subject`), a draft's From other than the account's address that an
+update naming an original does not keep, never naming an address (`_another_sender`), and a
+subject that stays empty; `update_draft` and `send_draft` read the draft first (`drafts.get`,
+60 units), `send_draft` showing it as Gmail stores it, its From among the headers. An
+`ActionPreview` holds the id and, for `delete_draft`, the draft's headers, its From among
+them, read the same way; for `modify_message`, `trash_message` and
 `untrash_message` the message as `search_messages` shows it (`tasks._read_row`, 20 units), and
 for a modify the labels, which it checks against the mailbox's (`labels.list`, 1 unit) and
 refuses one that no label has. A
@@ -231,14 +247,16 @@ a reply's original among them (`messages.get` with `format=metadata`, 20 units),
 `meta.retrieved_at` is the oldest of their answers. Confirmed, a task returns upstream's
 answer: the `Draft`, the `Message` (ids and labels), the `Label`, or `DraftDeleted` or
 `LabelDeleted` for a deletion, which Gmail answers with no body; no confirmed call reads but a
-reply's, the original's headers, and an `update_draft`'s that names no original, the draft's
+reply's, the original's headers, an `update_draft`'s that names no original, the draft's
 headers (`drafts.get` with `format=metadata`, 20 units; `_read_kept`), so that call sends 2
-requests in at most 5 attempts. A confirmed write is sent once, after a 429, a 5xx and a 401
-too (sdk-core ADR-0011): `classify` says of a write's 401 that Gmail did nothing and that the call
-can be sent again, and the next one refreshes the token first. `_compose` builds the RFC 2822
-text with `EmailMessage` under `email.policy.SMTP` held to seven bits: no From, Date or
-Message-ID, Bcc kept in the text (`messages.send` reads the recipients from To, Cc and Bcc),
-`raw` base64url without padding; an HTML part goes beside the text as an alternative and
+requests in at most 5 attempts, and one that names a sender, the send-as list (below). A
+confirmed write is sent once, after a 429, a 5xx and a 401 too (sdk-core ADR-0011):
+`classify` says of a write's 401 that Gmail did nothing and that the call can be sent again,
+and the next one refreshes the token first. `_compose` builds the RFC 2822 text with
+`EmailMessage` under `email.policy.SMTP` held to seven bits: no Date or Message-ID, a From
+only from a row of the send-as list (`sender_address`) or as an update keeps its draft's
+(`Kept.sender`), Bcc kept in the text (`messages.send` reads the recipients from To, Cc and
+Bcc), `raw` base64url without padding; an HTML part goes beside the text as an alternative and
 each attachment after them, 500 recipients in To, Cc and Bcc together at most
 (`MAX_RECIPIENTS`), a domain outside ASCII in its IDNA form by UTS #46 and IDNA 2008; a
 recipient, a subject, a file or an HTML part that cannot go out so is refused before any
@@ -249,30 +267,58 @@ joining a thread, each line break of the original's headers taken as a space (`R
 and its confirmed call's `meta.retrieved_at` is the time of the original's read (conventions
 §4). An `update_draft` that names no original keeps what the draft holds (`_compose.Kept`): a
 draft that answers a message keeps its `threadId`, In-Reply-To and References as they stand,
-an empty `subject` keeps the draft's, and the confirmed call's `meta.retrieved_at` is the time
-of the draft's read.
+an empty `subject` keeps the draft's, its From goes again where it names one address and the
+call names no sender, and the confirmed call's `meta.retrieved_at` is the time of the draft's
+read.
 `meta.request` holds the parameters, each attachment's name and type and the `threadId`, never
 the `body`, the `html` or a file's `data` (sdk-core ADR-0017). A message taken out of the
 trash gets back no label that the trash took, `INBOX` among them
 (`docs/upstream/OBSERVED.md`).
 
-The write safety rule binds the recorder and the live tests: demo writes to itself only.
-Its own address comes from `users.getProfile` at runtime (1 unit), never from a file, a
-constant or a variable; a To, Cc or Bcc other than that address is refused before any
-write (`self_only` in the recorder, which takes no `to`, `cc` or `bcc` at all,
-`self_addressed` in the live tests); every message written carries `xippios-live` in its
-Subject, and the recorder modifies, trashes or untrashes only a message whose Subject carries
-it, and changes, sends or deletes only a draft whose Subject carries it, `send_draft` only one
-addressed to demo alone; an `update_draft` that names no original may take an empty `subject`,
-which keeps the draft's marked one (`keeps_subject`). Every label made or renamed carries
-`xippios-live` in its name, and the recorder changes or deletes only a label whose name
-carries it, so never a system label. A live sequence sweeps marked leftovers first: the marked messages that `search_messages`
-finds outside the trash are trashed, the marked drafts of one page of `list_drafts`, each
-read with `format=metadata` first, are deleted, and the user labels with the marker
-(`sweep_labels`) too. It then creates, reads back, and deletes the draft or the label or
-trashes the messages through the task, and in a `finally` through the wrapper; the message
-sequence takes the sent message out of the trash and trashes it again. A write is
-irreversible even on the throwaway mailbox: nothing else is written.
+A sender is chosen by `send_as_email` of `create_draft`, `update_draft` and `send_message`,
+one bare address (this package's ADR-0003): a display name, angle brackets or a line break in
+it is refused before any request (`check_sender`). Given, the preview reads the mailbox's
+send-as list in the place of the account's address, as `list_send_as` does
+(`settings.sendAs.list`, 1 unit, under either scope set), and the confirmed call reads it too,
+one request more in at most 4 attempts; an address that the list lacks, or holds neither as
+the primary nor as an alias whose `verification_status` is `accepted`, compared without regard
+to case, is refused after that read, the refusal naming each read that the call sent and that
+nothing was written (`_read_sender`). The From is built from that row alone, its
+`display_name` and its `send_as_email`, never from the caller's text, an empty name writing
+the bare address (`sender_address`), and carries no signature, which Gmail adds in its web
+interface alone. A reply writes no From unless a sender is given, nor does an update that
+names an original, which reads no draft when confirmed. A call with a sender counts the list's
+read among those whose oldest answer gives `meta.retrieved_at`, and a call without one reads no
+send-as list.
+
+The write safety rule binds the recorder and the live tests: demo writes to itself only, and
+under its own addresses only. Its primary address comes from `users.getProfile` at runtime
+(1 unit), never from a file, a constant or a variable; a To, Cc or Bcc other than that address
+is refused before any write (`self_only` in the recorder, which takes no `to`, `cc` or `bcc`
+at all, `self_addressed` in the live tests). A sender is never given by hand: the recorder
+takes no `send_as_email`, as it takes no `to`, `cc` or `bcc`, and where a recording asks for
+the alias, by `--from-alias`, it fills the first address that `users.settings.sendAs.list`
+holds as `accepted` and not as the primary, read at the moment it records (1 unit, not
+recorded; `alias_of`). The live tests read it the same way (`accepted_alias`) and compare a
+read-back's From with it at runtime. No address is printed, so none reaches a transcript or a
+public log, and a fixture holds each address of a send-as list under a placeholder of its own.
+Where the list holds no accepted alias, a recording by `--from-alias` is refused before any
+write and the live test of the sender fails: neither skips. Every message written carries
+`xippios-live` in its Subject, and the recorder modifies, trashes or untrashes only a message
+whose Subject carries it, and changes, sends or deletes only a draft whose Subject carries it,
+`send_draft` only one addressed to demo alone; an `update_draft` that names no original may
+take an empty `subject`, which keeps the draft's marked one (`keeps_subject`). Every label
+made or renamed carries `xippios-live` in its name, and the recorder changes or deletes only a
+label whose name carries it, so never a system label. The draft and the message sequences
+of the live tests sweep marked leftovers first: the marked messages that `search_messages`
+finds outside the trash are trashed, and the marked drafts of one page of `list_drafts`, each
+read with `format=metadata` first, are deleted (`sweep`); the label sequence deletes the user
+labels with the marker (`sweep_labels`), and the sender sequence sweeps nothing itself, since
+every message and draft it writes carries the marker that the others' sweeps find. Each
+sequence then creates, reads back, and deletes the draft or the label or trashes the messages
+through the task, and in a `finally` through the wrapper; the message sequence takes the sent
+message out of the trash and trashes it again. A write is irreversible even on the throwaway
+mailbox: nothing else is written.
 
 ### Accounts, scopes and errors
 
