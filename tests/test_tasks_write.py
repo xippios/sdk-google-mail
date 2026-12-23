@@ -1548,6 +1548,7 @@ def test_a_confirmed_reply_joins_the_thread(replay_fixture: ReplayFixture) -> No
     message = decoded(sent["message"]["raw"])
     assert message["In-Reply-To"] == headers["message-id"]
     assert message["Subject"] == f"Re: {headers['subject']}"
+    assert message["From"] is None, "no sender given: Gmail sets the account's address"
 
 
 # The live tests' safety rule, offline ------------------------------------------------

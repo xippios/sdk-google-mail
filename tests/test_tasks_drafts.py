@@ -1340,6 +1340,7 @@ def test_the_confirmed_update_that_names_an_original_reads_it_and_not_the_draft(
     assert sent["message"]["threadId"] == original["threadId"]
     message = decoded(sent["message"]["raw"])
     assert (message["Subject"], message["In-Reply-To"]) == (f"Re: {MARK} send", "<1@example.com>")
+    assert message["From"] is None, "a reply writes no From unless send_as_email is given"
 
 
 @pytest.mark.anyio
